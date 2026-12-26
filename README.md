@@ -28,6 +28,17 @@ you've logged, and why. Say “I slept four hours and have 25 minutes” for a s
 lighter session that still counts. Once a week it reviews your training, food, and
 weight trend, and asks before changing your plan.
 
+Tell it your own program, such as push, pull, legs, and it gives you the right session
+each day and shows the week ahead. Goals like running 5 km plan the running too, in
+small steps. Say what equipment you have, or “I'm at a hotel with dumbbells up to
+20 kg until Friday”, and it swaps what's missing.
+
+Bring in years of training from a Hevy, Strong, or FitNotes export, or from your
+notes. It shows what it found before saving. Choose a folder for backups, such as
+one in iCloud Drive or Dropbox, and a copy is kept there after every change. On a new
+computer, ask it to restore from that folder. The copy includes your health and food
+details and isn't encrypted.
+
 Send a photo of a barcode or type its number to look up packaged food in
 [Open Food Facts](https://world.openfoodfacts.org). Only the number is sent. If a
 product is missing, send a photo of its nutrition label and Gym Coach remembers it.

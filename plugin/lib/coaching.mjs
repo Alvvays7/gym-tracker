@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, dayKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
 import { bodyAreas, choice, integer, isRecord as record, number, object, string, tool } from './schema.mjs';
@@ -18,6 +19,8 @@ const planFields = {
   focus: { type: 'array', items: string }, equipment: string, experience: string, track: string,
   habits: { type: 'array', items: string }, by: { type: ['string', 'null'], description: 'Target date, like 2027-06-01. Milestones are only kept when there is one.' },
   milestones: { type: 'array', items: string },
+  cardio: { type: ['object', 'null'], description: 'For goals like running 5 km. The activity, with the distance or time they want to reach.',
+    properties: { activity: string, distanceKm: { type: 'number' }, minutes: { type: 'number' } }, required: ['activity'] },
 };
 
 export const coachingTools = [
@@ -128,7 +131,7 @@ export function coachingContext(state) {
   // Free-text plan fields can contain exercise or diet instructions that the server cannot filter reliably.
   // A pause is temporary, so everything hides. Lasting limits keep habits and milestones, which are the goal itself.
   if (plan && limits.trainingPaused) {
-    plan = { ...plan, reason: '', habits: [], milestones: [], sets: null, reps: null, rest: null, focus: [] };
+    plan = { ...plan, reason: '', habits: [], milestones: [], sets: null, reps: null, rest: null, focus: [], ...(plan.cardio ? { cardio: null } : {}) };
     notices.push('Plan notes, habits, and milestones are hidden while training is paused.');
   } else if (plan && notices.length) {
     if (limits.foodHold || limits.underweight) {
@@ -183,7 +186,7 @@ export function recordLimits(state, text, kind, blockedGroups = []) {
 
 // Say what the limits changed, so the coach can explain it.
 function adjustments(asked, saved) {
-  return Object.keys(asked).filter(key => key !== 'reason' && JSON.stringify(asked[key]) !== JSON.stringify(saved[key]))
+  return Object.keys(asked).filter(key => key !== 'reason' && !isDeepStrictEqual(asked[key] ?? null, saved[key] ?? null))
     .map(key => ({ field: key, asked: asked[key], saved: saved[key] ?? null }));
 }
 

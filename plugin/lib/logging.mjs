@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { cardioImprovements } from './cardio.mjs';
 import { coachingContext, groupsFor, hiddenNumbers as hidden, hidesNumbers, recordLimits } from './coaching.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
 import { convert, dayFromNumber, dayNumber, localDate, weightTrend } from './progress.js';
+import { currentKit, storedEquipment } from './equipment.mjs';
+import { programSummary, storedProgram } from './program.mjs';
 import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
 import { painPatterns } from './pain.mjs';
 import { productFood, productTools, saveProduct, storedProducts } from './products.mjs';
@@ -25,7 +28,7 @@ const nutrition = {
 const itemFields = { name: text(120), amount: number(0.01, 100_000), unit: text(20), ...nutrition };
 const mealFields = { label: text(120), ...nutrition, estimated: flag, assumption: text(400) };
 
-const loggedExercise = { name: text(80), unit: choice(units), sets: list(object(setFields), 1) };
+export const loggedExercise = { name: text(80), unit: choice(units), sets: list(object(setFields), 1) };
 const painInput = { text: text(600), area: choice(bodyAreas), exercise: text(80) };
 
 export const loggingTools = [
@@ -63,8 +66,8 @@ const stored = {
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [] });
-const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts }, [...Object.keys(stored), 'products']);
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [] });
+const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram }, Object.keys(emptyLog()));
 export const validLog = log => !problem(storedLog, log, 'log');
 
 const byDay = (first, second) => first.day.localeCompare(second.day);
@@ -102,7 +105,7 @@ const describeWorkout = ({ exercises, ...workout }) => ({
   ...workout, exercises: Object.fromEntries(exercises.map(({ name, unit, sets }) => [name, sets.map(set => describeSet(set, unit))])),
 });
 
-function readExercises(exercises, workouts) {
+export function readExercises(exercises, workouts) {
   const newest = [...workouts].sort(byDay).reverse().flatMap(workout => workout.exercises);
   return exercises.reduce((all, { name, unit, sets }) => {
     const key = exerciseKey(name);
@@ -177,11 +180,12 @@ function logWorkout(state, args, now) {
     if (dayNumber(dayKey(now)) - dayNumber(day) <= 3) recordLimits(state, pain.text.trim(), 'injury', pain.exercise ? groupsFor(pain.exercise) : []);
   }
 
-  const earlier = repSets(workouts.filter(workout => workout.day < day));
+  const past = workouts.filter(workout => workout.day < day);
+  const earlier = repSets(past);
   const { limits, notices } = coachingContext(state);
   const avoided = entry.exercises.filter(({ name }) => groupsFor(name).some(group => limits.blockedGroups.includes(group))).map(({ name }) => name);
   return {
-    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: improvements(repSets([entry]), earlier),
+    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry]), earlier), ...cardioImprovements(state, entry, past)],
     check: [...workoutChecks(entry, earlier), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(pain ? { painPatterns: painPatterns(state, now) } : {}),
   };
@@ -393,6 +397,8 @@ export function logContext(state, now = new Date()) {
   const eatenToday = log.meals.filter(({ day }) => day === today);
   return {
     today: today + ' ' + new Intl.DateTimeFormat('en', { weekday: 'long' }).format(now),
+    equipment: { now: currentKit(state, today), all: log.equipment },
+    program: programSummary(state, now),
     training: {
       daysThisWeek: new Set(log.workouts.filter(({ day }) => day >= week && day <= today).map(({ day }) => day)).size,
       recent: log.workouts.slice(-6).reverse().map(describeWorkout),

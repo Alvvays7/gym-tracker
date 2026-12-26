@@ -385,8 +385,8 @@ test('charts strength by estimated max, or by reps for bodyweight moves', () => 
     logged('Row', 100, 10, 8), logged('Row', 225, 10, 15, 'lb'),
   ]);
   const byName = (name) => history.find((entry) => entry.name === name);
-  assert.deepEqual(byName('Bench press').points.map(({ value }) => value), [80]);
-  assert.deepEqual(byName('barbell bench press').points.map(({ value }) => Math.round(value * 10) / 10), [78, 84.5]);
+  const bench = history.filter(({ name }) => /bench/i.test(name));
+  assert.deepEqual(bench.map(({ points }) => points.map(({ value }) => Math.round(value * 10) / 10)), [[80, 78, 84.5]]);
   assert.deepEqual([byName('Pull-ups').unit, byName('Pull-ups').points.map(({ value }) => value)], ['reps', [6, 9]]);
   const row = byName('Row');
   assert.equal(row.unit, 'lb');

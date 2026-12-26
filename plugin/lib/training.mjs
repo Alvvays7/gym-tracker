@@ -1,26 +1,26 @@
+import { cardioHistory, cardioMinutes, isCardio, isOffDay, isTired, nextCardio } from './cardio.mjs';
 import { coachingContext, coachProfile, groupsFor } from './coaching.mjs';
 import { describeSet } from './logging.mjs';
+import { currentKit, fitEquipment } from './equipment.mjs';
 import { painPatterns, patternFor } from './pain.mjs';
 import { allowedMoves, dayKey, exerciseKey, plannedMoves, planToday, startOfWeek } from './planner.js';
+import { programSession, weekdayOf } from './program.mjs';
 import { convert, dayFromNumber, dayNumber, estimatedMax } from './progress.js';
 import { choice, flag, integer, list, number, object, problem, text, tool } from './schema.mjs';
 import { bodyweightMoves } from './workout-log.js';
 
 const how = { sleepHours: number(0, 24), energy: choice(['low', 'normal', 'high']) };
-const move = object({ name: text(80), sets: integer(1, 10), reps: list(integer(1, 50), 2, 2) }, ['name']);
+const move = object({ name: text(80), sets: integer(1, 10), reps: list(integer(1, 50), 2, 2), minutes: number(1, 1440), distanceKm: number(0.05, 500) }, ['name']);
 
 export const trainingTools = [
   tool('get_today', 'Plan today’s training with an exact weight and a reason for each exercise. Pass minutes, sleepHours, or energy when the user mentions them, for a session that fits a bad day. '
-    + 'Pass exercises to use your own choice or their usual routine instead. Use anyway when they want to train although it says rest or completed.',
+    + 'It follows their saved program and equipment. Pass exercises only for a different session. Use anyway when they want to train although it says rest or completed.',
   object({ minutes: integer(5, 300), ...how, exercises: list(move, 1, 12), anyway: flag })),
   tool('get_weight', 'Get the exact weight and reps to use next, with the reason, for one or more exercises, such as a swap during a workout.',
     object({ exercises: list(move, 1, 12), ...how }, ['exercises'])),
+  tool('get_week', 'Show the next seven days: which session comes on which day, and the weights known so far. Use it for “what’s tomorrow?” or “what does my week look like?”', object({})),
 ];
 for (const { annotations } of trainingTools) annotations.readOnlyHint = true;
-
-// A short or exhausted session still counts as training, but it says nothing about strength.
-export const isOffDay = workout => Boolean(workout.shortened) || workout.energy === 'low' || workout.sleepHours < 5;
-const isTired = ({ sleepHours, energy }) => energy === 'low' || sleepHours < 5;
 
 const tidy = value => Number(value.toFixed(2));
 const daysBetween = (from, to) => dayNumber(to) - dayNumber(from);
@@ -104,7 +104,7 @@ function repRange(sessions, asked, plan) {
   return usual.every(reps => reps < plan[0]) && fewest < plan[0] - 2 ? [fewest, fewest + 2] : plan;
 }
 
-export function nextLoad(state, name, { reps: asked, range = [8, 12], now = new Date(), sleepHours, energy } = {}) {
+function liftLoad(state, name, { reps: asked, range = [8, 12], now = new Date(), sleepHours, energy } = {}) {
   const today = dayKey(now);
   const { unit, all, lifts } = historyOf(state, name, today);
   const latest = all.at(-1);
@@ -206,11 +206,35 @@ export function nextLoad(state, name, { reps: asked, range = [8, 12], now = new 
   return result('same', weight, Math.min(worst + 1, high), recap + '. Keep the weight and add a rep. It goes up when every set reaches ' + high + '.');
 }
 
+// Dumbbells that stop too early for the weight they need mean more reps instead.
+function withinRack(load, kit) {
+  if (!kit?.heaviestDumbbell || !load.weight || !/\b(?:dumbbells?|db)\b/i.test(load.exercise)) return load;
+  const heaviest = Math.floor(convert(kit.heaviestDumbbell, kit.unit, load.unit) * 10 + 0.01) / 10;
+  if (load.weight <= heaviest) return load;
+  const low = Number.parseInt(load.reps, 10);
+  const aim = Math.max(low, Math.min(25, Math.floor(30 * (load.weight * (1 + low / 30) / heaviest - 1))));
+  return {
+    ...load, weight: heaviest, reps: showReps(low, aim), aim, change: 'same',
+    why: 'They need about ' + load.weight + ' ' + load.unit + ', but the dumbbells here stop at ' + heaviest + '. Do up to ' + aim + ' reps, lowering slowly, and stop with two left.',
+  };
+}
+
+export function nextLoad(state, name, options = {}) {
+  const now = options.now ?? new Date();
+  const today = dayKey(now);
+  if (isCardio(state, name) && (cardioHistory(state.log.workouts, name, today).length || !historyOf(state, name, today).lifts.length)) {
+    return nextCardio(state, name, { ...options, asked: options.cardio });
+  }
+  return withinRack(liftLoad(state, name, options), currentKit(state, today));
+}
+
 const overlap = (first, second) => {
   const shared = first.filter(key => second.includes(key)).length;
   return shared / Math.min(first.length, second.length);
 };
 const keysOf = workout => workout.exercises.map(({ name }) => exerciseKey(name));
+
+const generatedTitles = ['Full-body session', 'Modified session'];
 
 // People with their own routine get that routine back, starting with the session they did longest ago.
 function ownRoutine(workouts, day) {
@@ -218,7 +242,8 @@ function ownRoutine(workouts, day) {
   const library = new Set(plannedMoves.map(exerciseKey));
   const kinds = [];
   let count = 0;
-  for (const workout of workouts.filter(entry => entry.day >= from)) {
+  // Sessions planned here and swapped for a hotel gym aren't a routine they chose.
+  for (const workout of workouts.filter(entry => entry.day >= from && !generatedTitles.includes(entry.title))) {
     const keys = keysOf(workout);
     const kind = kinds.find(known => overlap(known.keys, keys) >= 0.6);
     if (kind) {
@@ -241,15 +266,59 @@ function ownRoutine(workouts, day) {
   };
 }
 
-// The full session for a day, using only what was logged before it.
-function fullSession(state, day) {
+const planned = ({ name, area, sets, reps, range, minutes, distanceKm }) => ({
+  name, area, sets, reps, range, main: isMain(name), ...(minutes || distanceKm ? { cardio: { minutes, distanceKm } } : {}),
+});
+
+// Someone who wants to run further needs days for running and days for strength, one after the other.
+function cardioDay(state, before, day, { plan, workoutDays }) {
+  const activity = plan?.cardio?.activity;
+  if (!activity || groupsFor(activity).some(group => coachProfile(state).blockedGroups.includes(group))) return null;
+  const did = workout => workout.exercises.some(({ name }) => exerciseKey(name) === exerciseKey(activity));
+  const week = before.filter(workout => workout.day >= dayFromNumber(dayNumber(day) - (dayNumber(day) + 3) % 7));
+  const cardio = new Set(week.filter(did).map(workout => workout.day));
+  const other = new Set(week.map(workout => workout.day).filter(date => !cardio.has(date)));
+  const wanted = workoutDays < 3 ? workoutDays : Math.min(4, Math.ceil(workoutDays * 0.6));
+  if (cardio.size >= wanted || (other.size < workoutDays - wanted && before.length && did(before.at(-1)))) return null;
+  return { title: activity[0].toUpperCase() + activity.slice(1), exercises: [planned({ name: activity, sets: 1 })] };
+}
+
+// The full session for a day, using only what was logged before it. Null means their program has a day off.
+function fullSession(state, day, anyway) {
   const before = state.log.workouts.filter(workout => workout.day < day);
-  const own = ownRoutine(before, day);
+  const profile = coachProfile(state);
+  const program = programSession(state, before, day, anyway);
+  if (program) {
+    const { session, missed, next } = program;
+    if (!session) return { exercises: null, missed, next };
+    return { title: session.name, program: true, missed, exercises: session.exercises.map(move => planned({ ...move, sets: move.sets ?? profile.plan?.sets ?? 3 })) };
+  }
+  const own = cardioDay(state, before, day, profile) ?? ownRoutine(before, day);
   if (own) return own;
   const sessions = before.map(workout => ({ kind: 'workout', day: workout.day }));
   const [year, month, date] = day.split('-').map(Number);
-  const { title, exercises } = planToday({ ...coachProfile(state), workoutDays: 8, paused: false }, [], sessions, null, new Date(year, month - 1, date, 12));
-  return { title, exercises: exercises.map(({ name, area, sets, reps }) => ({ name, area, sets, range: reps.split('–').map(Number), main: isMain(name) })) };
+  const { title, exercises } = planToday({ ...profile, workoutDays: 8, paused: false }, [], sessions, null, new Date(year, month - 1, date, 12));
+  return { title, generated: true, exercises: exercises.map(({ reps, ...move }) => planned({ ...move, range: reps.split('–').map(Number) })) };
+}
+
+// Fits a session to the saved limits, the pain history, and the equipment they have.
+function fitSession(state, full, day, patterns, swap = true) {
+  const { blockedGroups } = coachProfile(state);
+  const possible = name => allowedMoves([{ name }], blockedGroups).allowed.length > 0 && !patternFor(patterns, name);
+  const { allowed, removed } = allowedMoves(full.exercises, blockedGroups);
+  const painful = allowed.filter(({ name }) => patternFor(patterns, name));
+  const usable = allowed.filter(({ name }) => !patternFor(patterns, name));
+  // At their usual place, exercises they chose themselves are fine even if the equipment list missed something.
+  const kit = currentKit(state, day);
+  const { moves, swapped, missing } = fitEquipment(usable, swap && (kit?.until || full.generated) ? kit : null, possible);
+  return {
+    kit, moves: moves.map(move => ({ ...move, main: isMain(move.name) })), possible,
+    notes: {
+      ...(removed.length ? { leftOut: removed.map(({ name }) => name) } : {}),
+      ...(painful.length ? { leftOutForPain: painful.map(({ name }) => ({ exercise: name, why: patternFor(patterns, name).summary })) } : {}),
+      ...(kit?.until ? { place: kit.place, until: kit.until } : {}), ...(swapped.length ? { swapped } : {}), ...(missing.length ? { noEquipmentFor: missing } : {}),
+    },
+  };
 }
 
 // Big lifts that a short session left out earlier this week.
@@ -257,7 +326,7 @@ function missedThisWeek(state, monday, today) {
   const week = state.log.workouts.filter(({ day }) => day >= monday && day <= today);
   const done = new Set(week.flatMap(keysOf));
   return week.filter(workout => workout.shortened && workout.day < today)
-    .flatMap(({ day }) => fullSession(state, day).exercises)
+    .flatMap(({ day }) => fullSession(state, day).exercises ?? [])
     .filter(({ name, main }, index, moves) => main && !done.has(exerciseKey(name)) && moves.findIndex(other => exerciseKey(other.name) === exerciseKey(name)) === index);
 }
 
@@ -293,7 +362,7 @@ export function getWeight(state, args, now = new Date()) {
   const { allowed, removed } = allowedMoves(args.exercises, limits.blockedGroups);
   const { plan } = coachProfile(state);
   return {
-    exercises: allowed.map(({ name, sets, reps }) => ({ ...(sets ? { sets } : {}), ...nextLoad(state, name, { ...args, reps, range: plan?.reps, now }) })),
+    exercises: allowed.map(({ name, sets, reps, minutes, distanceKm }) => ({ ...(sets && !isCardio(state, name) ? { sets } : {}), ...nextLoad(state, name, { ...args, reps, cardio: { minutes, distanceKm }, range: plan?.reps, now }) })),
     ...(removed.length ? { leftOut: removed.map(({ name }) => name) } : {}), notices,
   };
 }
@@ -315,47 +384,119 @@ export function getToday(state, args, now = new Date()) {
   const base = { day: today, week, notices };
   const custom = args.exercises;
   if (limits.trainingPaused) return { ...base, type: 'hold', exercises: [], why: 'Training is paused because of a reported injury.' };
-  if (!profile.goal && !custom) return { ...base, type: 'setup', exercises: [], why: 'There’s no goal yet. Ask what they want, or pass the exercises they want to do today.' };
+  if (!profile.goal && !custom && !state.log.program.length) return { ...base, type: 'setup', exercises: [], why: 'There’s no goal yet. Ask what they want, or pass the exercises they want to do today.' };
+  const plan = profile.plan ?? {};
+  const full = custom ? { title: 'Today’s session', exercises: custom.map(move => planned({ ...move, sets: move.sets ?? plan.sets ?? 3 })) } : fullSession(state, today, args.anyway);
   if (!custom && !args.anyway) {
     if (doneToday) return { ...base, type: 'completed', exercises: [], why: 'Today’s training is already logged.' };
-    if (!left) return { ...base, type: 'rest', exercises: [], why: 'All ' + profile.workoutDays + ' planned sessions are done this week.' };
+    const { missed, next } = full;
+    if (!full.exercises) {
+      return { ...base, type: 'rest', exercises: [], ...(missed ? { missed } : {}), next, why: 'Their program has a day off today. Next is ' + next.name + ' on ' + next.weekday + '.' };
+    }
+    // Fixed days are the plan themselves, so an extra swim doesn't cancel Friday.
+    if (!left && !state.log.program[0]?.sessions[0].weekday) return { ...base, type: 'rest', exercises: [], why: 'All ' + profile.workoutDays + ' planned sessions are done this week.' };
   }
 
-  const plan = profile.plan ?? {};
-  const full = custom ? { title: 'Today’s session', exercises: custom.map(({ name, sets, reps }) => ({ name, sets: sets ?? plan.sets ?? 3, reps, main: isMain(name) })) } : fullSession(state, today);
-  const { allowed: fitting, removed } = allowedMoves(full.exercises, limits.blockedGroups);
   // An exercise that keeps coming before pain is left out unless they ask for it.
   // With three or more suspects, dropping them all would gut the session, so their weights are only held.
   const patterns = custom ? [] : painPatterns(state, now).filter(({ exercises }) => exercises.length < 3);
-  const allowed = fitting.filter(({ name }) => !patternFor(patterns, name));
-  const painful = fitting.filter(({ name }) => patternFor(patterns, name)).map(({ name }) => ({ exercise: name, why: patternFor(patterns, name).summary }));
-  if (!allowed.length) return { ...base, type: 'hold', exercises: [], why: 'Nothing in this session fits the saved limits and pain history. Suggest exercises that do.', ...(painful.length ? { leftOutForPain: painful } : {}) };
+  const { kit, moves: allowed, notes, possible } = fitSession(state, full, today, patterns, !custom);
+  if (!allowed.length) return { ...base, type: 'hold', exercises: [], why: 'Nothing in this session fits the saved limits, pain history, and equipment. Suggest exercises that do.', ...notes };
 
   const tired = isTired(args);
-  const missed = missedThisWeek(state, monday, today);
-  let moves = allowed;
-  // A normal day picks up big lifts that a short session missed.
-  const caught = !custom && !tired && !args.minutes ? allowedMoves(missed, limits.blockedGroups).allowed
-    .filter(({ name, area }) => !patternFor(patterns, name) && !moves.some(other => (area && other.area === area) || exerciseKey(other.name) === exerciseKey(name))).slice(0, 2) : [];
-  moves = [...moves, ...caught.map(move => ({ ...move, sets: Math.min(move.sets, 2), caughtUp: true }))];
+  // Under 20 minutes there's no room for both kinds, so the one that comes first stays.
+  const kindOf = ({ name }) => isCardio(state, name);
+  const fits = args.minutes < 20 ? allowed.filter(move => kindOf(move) === kindOf(allowed[0])) : allowed;
+  const cardio = fits.filter(kindOf);
+  const lifts = fits.filter(move => !cardio.includes(move));
+  // A normal day picks up big lifts that a short session missed. A saved program or a running day stays as it is.
+  const missed = custom || tired || args.minutes || full.program || !lifts.length ? [] : allowedMoves(missedThisWeek(state, monday, today), limits.blockedGroups).allowed;
+  const caught = missed.filter(({ name, area }) => possible(name) && !lifts.some(other => (area && other.area === area) || exerciseKey(other.name) === exerciseKey(name))).slice(0, 2);
+  const extra = caught.length ? fitEquipment(caught, kit, possible).moves : [];
+  let moves = [...lifts, ...extra.filter(({ name }) => !lifts.some(other => exerciseKey(other.name) === exerciseKey(name))).map(move => ({ ...move, sets: Math.min(move.sets, 2), caughtUp: true }))];
   if (tired) moves = moves.map(move => ({ ...move, sets: Math.max(Math.min(move.sets, 2), move.sets - 1) }));
   const rest = args.minutes ? Math.min(plan.rest ?? 90, 90) : plan.rest ?? 90;
-  if (args.minutes) moves = fitTime(moves, args.minutes, rest);
-  const cut = allowed.filter(({ name }) => !moves.some(other => other.name === name)).map(({ name }) => name);
-  const shortened = cut.length > 0 || total(moves.map(({ sets }) => sets)) < total(allowed.map(({ sets }) => sets));
+
+  // Cardio gets the time, or half of it when there's lifting too.
+  const loadOf = move => nextLoad(state, move.name, { ...args, reps: move.reps, range: move.range ?? plan.reps, cardio: move.cardio, now });
+  let work = cardio.map(move => ({ ...loadOf(move), cardio: true }));
+  const minutesOf = load => cardioMinutes(load, cardioHistory(state.log.workouts, load.exercise, today));
+  const budget = args.minutes ? (lifts.length ? args.minutes / 2 : Math.max(5, args.minutes - 4)) : Infinity;
+  const share = budget / total(work.map(minutesOf));
+  if (share < 1) {
+    work = work.map(load => ({
+      ...load, ...(load.distanceKm ? { distanceKm: tidy(Math.max(0.05, Math.floor(load.distanceKm * share * 20) / 20)) } : { minutes: Math.max(1, Math.floor(load.minutes * share)) }),
+      why: 'Shortened to fit the time. Keep it easy and it still counts.',
+    }));
+  }
+  const cardioTime = Math.round(total(work.map(minutesOf)));
+  if (args.minutes && moves.length) moves = fitTime(moves, Math.max(5, args.minutes - cardioTime), rest);
+  const cut = allowed.filter(move => !cardio.includes(move) && !moves.some(({ name }) => name === move.name)).map(({ name }) => name);
+  const shortened = share < 1 || cut.length > 0 || total(moves.map(({ sets }) => sets)) < total(lifts.map(({ sets }) => sets));
+  const loads = new Map(moves.map(move => [move.name, {
+    ...loadOf(move), sets: move.sets, restSeconds: restFor(move, rest), ...(move.caughtUp ? { caughtUp: 'Missed in a short session earlier this week.' } : {}),
+  }]));
+  for (const { cardio: _, ...load } of work) loads.set(load.exercise, load);
 
   return {
-    ...base, type: 'train', title: full.title, minutes: lengthOf(moves, rest),
-    exercises: moves.map(({ name, sets, reps, range, main, caughtUp }) => ({
-      ...nextLoad(state, name, { ...args, reps, range: range ?? plan.reps, now }), sets, restSeconds: restFor({ main }, rest),
-      ...(caughtUp ? { caughtUp: 'Missed in a short session earlier this week.' } : {}),
-    })),
-    ...(removed.length ? { leftOut: removed.map(({ name }) => name) } : {}),
-    ...(painful.length ? { leftOutForPain: painful } : {}),
-    ...(cut.length ? { cutForTime: cut } : {}),
+    ...base, type: 'train', title: full.title, minutes: (moves.length ? lengthOf(moves, rest) : 4) + cardioTime,
+    exercises: [...allowed, ...moves.filter(({ caughtUp }) => caughtUp)].filter(({ name }) => loads.has(name)).map(({ name }) => loads.get(name)),
+    ...notes, ...(cut.length ? { cutForTime: cut } : {}), ...(full.missed ? { missed: full.missed } : {}),
     ...(state.log.workouts.some(({ day }) => day === dayFromNumber(dayNumber(today) - 1)) ? { trainedYesterday: true } : {}),
     ...(tired ? { restIsFine: 'Resting or a short walk is a good choice too. Missing one day costs nothing.' } : {}),
-    // Saved with the workout, these keep a bad day from looking like lost strength.
-    ...(tired || args.minutes ? { logWith: { ...(shortened ? { shortened: true } : {}), ...Object.fromEntries(['sleepHours', 'energy'].filter(key => key in args).map(key => [key, args[key]])) } } : {}),
+    // Saved with the workout, the title keeps the program in order, and the rest keeps a bad day from looking like lost strength.
+    ...(tired || args.minutes || full.program || notes.swapped ? {
+      logWith: { ...(full.program || notes.swapped ? { title: full.title } : {}), ...(shortened ? { shortened: true } : {}), ...Object.fromEntries(['sleepHours', 'energy'].filter(key => key in args).map(key => [key, args[key]])) },
+    } : {}),
   };
+}
+
+// Plays the next seven days forward, as if each planned session gets done.
+export function getWeek(state, args, now = new Date()) {
+  checked('get_week', args);
+  const { limits, notices } = coachingContext(state);
+  const profile = coachProfile(state);
+  if (limits.trainingPaused) return { type: 'hold', days: [], why: 'Training is paused because of a reported injury.', notices };
+  if (!profile.goal && !state.log.program.length) return { type: 'setup', days: [], why: 'There’s no goal or program yet. Ask what they want.', notices };
+  const today = dayKey(now);
+  const patterns = painPatterns(state, now).filter(({ exercises }) => exercises.length < 3);
+  const fixed = Boolean(state.log.program[0]?.sessions[0].weekday);
+  const ahead = { ...state, log: { ...state.log, workouts: state.log.workouts.filter(({ day }) => day <= today) } };
+  const shown = new Set();
+  const perWeek = profile.workoutDays;
+  // Four days a week means two on, one off. Six means one day off.
+  const inARow = perWeek >= 7 ? 7 : Math.ceil(perWeek / (7 - perWeek));
+  const days = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const day = dayFromNumber(dayNumber(today) + offset);
+    const weekday = weekdayOf(day);
+    const trained = new Set(ahead.log.workouts.map(workout => workout.day));
+    if (trained.has(day)) {
+      days.push({ day, weekday, done: ahead.log.workouts.filter(workout => workout.day === day).map(({ title }) => title ?? 'Workout').join(', ') });
+      continue;
+    }
+    const position = (dayNumber(day) + 3) % 7;
+    const count = Array.from({ length: position }, (_, back) => dayFromNumber(dayNumber(day) - back - 1)).filter(date => trained.has(date)).length;
+    const left = perWeek - count;
+    let streak = 0;
+    while (trained.has(dayFromNumber(dayNumber(day) - streak - 1))) streak += 1;
+    const full = fixed || (left > 0 && (left >= 7 - position || streak < inARow)) ? fullSession(ahead, day) : null;
+    const { moves, notes } = full?.exercises ? fitSession(state, full, day, patterns) : { moves: [] };
+    if (!moves.length) {
+      days.push({ day, weekday, rest: true, ...notes });
+      continue;
+    }
+    days.push({
+      day, weekday, title: full.title, ...notes,
+      exercises: moves.map(({ name, sets, reps, range, cardio }) => {
+        const first = !shown.has(exerciseKey(name));
+        shown.add(exerciseKey(name));
+        const { distanceKm, minutes, weight, unit, reps: aim, perHand } = nextLoad(state, name, { reps, range: range ?? profile.plan?.reps, cardio, now });
+        const amount = distanceKm ? { distanceKm } : minutes ? { minutes } : { sets, reps: aim, ...(first && weight != null ? { weight, unit, ...(perHand ? { perHand } : {}) } : {}) };
+        return { exercise: name, ...(first || !(distanceKm || minutes) ? amount : { easy: true }) };
+      }),
+    });
+    ahead.log.workouts.push({ id: 'ahead', day, title: full.title, exercises: full.exercises.map(({ name, sets = 1 }) => ({ name, unit: 'kg', sets: Array.from({ length: sets }, () => ({ weight: null, reps: 1 })) })) });
+  }
+  return { type: 'week', days, note: 'Days are a suggestion unless their program has fixed ones. Later weights depend on how the earlier sessions go.', notices };
 }

@@ -1,10 +1,11 @@
 import { daysUntilCheckIn, feelings, mentionsPain, readChanges, reviewWeek, suggestChanges } from './check-in.js';
+import { cardioWeeks, isOffDay } from './cardio.mjs';
 import { coachingContext, coachProfile, hidesNumbers, setPlan } from './coaching.mjs';
 import { repSets } from './logging.mjs';
 import { dayKey, exerciseKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { choice, list, number, object, problem, text, tool } from './schema.mjs';
-import { isOffDay, nextLoad } from './training.mjs';
+import { nextLoad } from './training.mjs';
 
 const changeable = ['workoutDays', 'sets', 'rest', 'calories'];
 const answers = { feeling: choice(Object.keys(feelings)), note: text(600) };
@@ -67,6 +68,7 @@ export function getReview(state, args, now = new Date()) {
   const { review, suggested } = reviewed(state, args.feeling, now);
   return {
     checkIn: checkInStatus(state, now), trainedDays: review.thisWeek, facts: review.facts, missing: review.missing,
+    cardio: cardioWeeks(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayFromNumber(dayNumber(dayKey(now)) - 13)),
     stuck: limits.trainingPaused ? [] : stuckLifts(state, now),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
     notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : ['Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],

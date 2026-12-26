@@ -11,15 +11,19 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
 } from './lib/coaching.mjs';
+import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBackup, restored, setBackup } from './lib/backup.mjs';
+import { equipmentTools, saveEquipment } from './lib/equipment.mjs';
+import { importTools, importWorkouts } from './lib/import-workouts.mjs';
 import { changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
 import { bodyAreas, isRecord } from './lib/schema.mjs';
 import { productTools, searchProduct } from './lib/products.mjs';
+import { programTools, saveProgram } from './lib/program.mjs';
 import { getProgress, progressTools } from './lib/progress-report.mjs';
-import { getToday, getWeight, trainingTools } from './lib/training.mjs';
+import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 5;
-const pluginVersion = '0.5.0';
+const dataVersion = 6;
+const pluginVersion = '0.6.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -53,9 +57,14 @@ const tools = [
   ...trainingTools,
   ...weeklyTools,
   ...progressTools,
+  ...equipmentTools,
+  ...programTools,
+  ...importTools,
+  ...backupTools,
   productTools.find(tool => tool.name === 'find_product'),
 ];
-const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, review_week: getReview, get_progress: getProgress, find_product: searchProduct };
+const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, get_week: getWeek, review_week: getReview, get_progress: getProgress, find_product: searchProduct };
+const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, import_workouts: importWorkouts };
 const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
 
 function validData({ log, ...coaching } = {}) {
@@ -73,20 +82,23 @@ function readData(dataDir) {
   }
   if (!entry.isFile()) throw new Error('~/.gym-coach/data.json must be a regular file.');
 
-  const bytes = readFileSync(dataPath);
-  const invalidData = 'Cannot read ~/.gym-coach/data.json because it is damaged or has an unsupported format.';
+  return parseData(readFileSync(dataPath), '~/.gym-coach/data.json');
+}
+
+function parseData(bytes, what) {
+  const invalidData = 'Cannot read ' + what + ' because it is damaged or has an unsupported format.';
   let data;
   try {
     data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    throw new Error(invalidData);
+    throw Object.assign(new Error(invalidData), { damaged: true });
   }
   if (Number.isInteger(data?.version) && data.version > dataVersion) {
-    throw new Error('Coaching memory uses a newer data format. Update the Gym Coach plugin to read or change it.');
+    throw new Error((what === 'this backup' ? 'This backup' : 'Coaching memory') + ' uses a newer data format. Update the Gym Coach plugin to read or change it.');
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins and version 4 no products.
+    // Version 3 had no check-ins, version 4 no products, and version 5 no equipment or program.
     if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) entry.log = { ...emptyLog(), ...entry.log };
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
@@ -101,7 +113,7 @@ function readData(dataDir) {
       return { state: newState(data.facts), undo: null, undoOf: null };
     }
   }
-  throw new Error(invalidData);
+  throw Object.assign(new Error(invalidData), { damaged: true });
 }
 
 function lockTicket(path) {
@@ -194,9 +206,19 @@ function followUp(state, before, name, args) {
   for (const { text, area, exercise } of reported) recordPain(state, { text, area, exercise: exercise?.slice(0, 80) });
 }
 
+// A damaged file is the moment a backup matters most, so it can't block the restore.
+function readOrStartOver(dataDir) {
+  try {
+    return readData(dataDir);
+  } catch (error) {
+    if (!error.damaged) throw error;
+    return { state: newState(), undo: null, undoOf: null, damaged: true };
+  }
+}
+
 async function changeData(dataDir, name, args) {
   return withDataLock(dataDir, ownerPath => {
-    const { state, undo, undoOf } = readData(dataDir);
+    const { state, undo, undoOf, damaged } = name === 'restore_backup' ? readOrStartOver(dataDir) : readData(dataDir);
     let next = structuredClone(state);
     let previous = state;
     let result;
@@ -208,8 +230,15 @@ async function changeData(dataDir, name, args) {
       result = { undone: true, change: undoOf };
     } else if (isLogging(name)) {
       result = changeLog(next, name, args);
-    } else if (name === 'finish_check_in') {
-      result = saveCheckIn(next, args);
+    } else if (Object.hasOwn(savers, name)) {
+      result = savers[name](next, args);
+    } else if (name === 'restore_backup') {
+      const { file, bytes } = openBackup(dataDir, state, args);
+      const backup = parseData(bytes, 'this backup').state;
+      if (!args.confirm) return { restored: false, file, backup: describeData(backup), savedNow: describeData(state), next: 'Nothing has changed yet. Say what would be replaced, and call again with confirm once they agree.' };
+      const { next: merged, keptLimits } = restored(state, backup);
+      next = merged;
+      result = { restored: true, ...describeData(next), keptLimits, previousCopy: keepCurrent(dataDir, damaged ? null : { version: dataVersion, ...state }) };
     } else {
       result = isFact(name) ? changeFact(next, name, args.fact) : changeCoaching(next, name, args);
       followUp(next, state, name, args);
@@ -217,8 +246,9 @@ async function changeData(dataDir, name, args) {
     enforcePlan(next);
     if (name === 'undo_last_change' || !isDeepStrictEqual(next, state)) {
       writeData(dataDir, ownerPath, { version: dataVersion, ...next, undo: previous, undoOf: previous && name });
+      backUp(dataDir, { version: dataVersion, ...next });
     }
-    return isFact(name) || isLogging(name) || name === 'finish_check_in' ? result : { ...result, ...coachingContext(next) };
+    return isFact(name) || isLogging(name) || Object.hasOwn(savers, name) ? result : { ...result, ...coachingContext(next) };
   });
 }
 
@@ -242,7 +272,10 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
     }
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
       const { state } = readData(dataDir);
-      return toolResult({ ...coachingContext(state), ...logContext(state), checkIn: checkInStatus(state) });
+      return toolResult({ ...coachingContext(state), ...logContext(state), checkIn: checkInStatus(state), backup: backupStatus(dataDir) });
+    }
+    if (name === 'set_backup') {
+      return toolResult(await withDataLock(dataDir, () => setBackup(dataDir, readData(dataDir).state, args, dataVersion)));
     }
     if (Object.hasOwn(readers, name)) return toolResult(await readers[name](readData(dataDir).state, args));
     if ((name === 'remember_fact' || name === 'forget_fact') && Object.keys(args).length === 1 &&
@@ -250,7 +283,7 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
       const fact = name === 'remember_fact' ? args.fact.trim() : args.fact;
       return toolResult(await changeData(dataDir, name, { fact }));
     }
-    if (isLogging(name) || name === 'finish_check_in' || coachingTools.some(tool => tool.name === name)) {
+    if (isLogging(name) || Object.hasOwn(savers, name) || name === 'restore_backup' || coachingTools.some(tool => tool.name === name)) {
       return toolResult(await changeData(dataDir, name, args));
     }
     throw new Error('Unknown tool or invalid tool arguments.');

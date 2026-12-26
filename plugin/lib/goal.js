@@ -62,6 +62,13 @@ export function readPlan(raw, base = defaultPlan) {
   if (experience === 'new') reps[0] = Math.max(5, reps[0]);
   reps[1] = Math.max(reps[0], reps[1]);
   const by = validDate(plan.by);
+  // Someone who wants to run, swim, or ride further needs that in the plan, not only lifting.
+  const activity = words(plan.cardio?.activity, 60);
+  const cardio = activity ? {
+    activity,
+    ...(plan.cardio.distanceKm > 0 ? { distanceKm: between(plan.cardio.distanceKm, 0.2, 500, null) } : {}),
+    ...(plan.cardio.minutes > 0 ? { minutes: between(plan.cardio.minutes, 1, 1440, null) } : {}),
+  } : null;
   return {
     reason: words(plan.reason, 300) || base.reason,
     calories: Math.round(between(plan.calories, -20, 15, base.calories) / 5) * 5,
@@ -76,6 +83,7 @@ export function readPlan(raw, base = defaultPlan) {
     habits: Array.isArray(plan.habits) ? labels(plan.habits, 90) : base.habits,
     by,
     milestones: by ? labels(plan.milestones ?? suggestedMilestones, 120) : [],
+    ...(cardio ? { cardio } : {}),
   };
 }
 

@@ -159,14 +159,30 @@ export function proteinTarget({ weight, height, plan, restrictionNotes }) {
   return Math.round(Math.min(weight, ceiling) * plan.protein / 5) * 5;
 }
 
+// "Morning run", "Jogging", and "Treadmill" are all running, so their history belongs together.
+const cardio = {
+  walking: /^(?:(?:brisk|easy|evening|morning|long|incline|power|nordic|treadmill) )*(?:walk|walks|walking|hike|hikes|hiking)(?: \(?treadmill\)?)?$/i,
+  running: /\b(?:run|runs|running|jog|jogs|jogging|treadmill|parkrun)\b/i,
+  cycling: /\b(?:cycling|cycle|bike|biking|bicycling|spinning|spin class)\b/i,
+  swimming: /\b(?:swim|swims|swimming)\b/i,
+  'rowing machine': /^(?:(?:easy|long|indoor) )*rowing(?: \(?(?:machine|erg|ergometer)\)?)?$|\b(?:rower|erg|ergometer)\b/i,
+  elliptical: /\b(?:elliptical|cross[- ]?trainer)\b/i,
+};
+export const cardioKind = (name) => Object.keys(cardio).find((kind) => cardio[kind].test(name.trim())) ?? null;
+
 // "DB Bench Press" and "Bench press, dumbbells" are the same exercise.
 export function exerciseKey(name) {
+  const kind = cardioKind(name);
+  if (kind) return kind;
   // "Pushups", "push-ups", and "push ups" are one exercise, and so are "bench press" and "bench presses".
   const words = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell')
     .replace(/\b(push|pull|chin|sit|step|muscle)[\s-]*(ups?|downs?|overs?)\b/g, '$1 $2').replace(/\bdead[\s-]+lift/g, 'deadlift')
     .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const singular = (word) => (/(?:ss|sh|ch|x)es$/.test(word) ? word.slice(0, -2) : /[^s]s$/.test(word) && word.length > 2 ? word.slice(0, -1) : word);
-  return words.map(singular).sort().join(' ')
+  const said = words.map(singular).sort();
+  // Someone who only says bench press, squat, or deadlift means the barbell one. A plain curl or row could be anything.
+  const barbellLift = /\b(?:bench press|deadlift|squat|overhead press|military press|hip thrust|bent over row)/.test(words.join(' ')) && !said.includes('split');
+  return said.filter((word) => !barbellLift || (word !== 'barbell' && word !== 'flat')).join(' ')
     || name.toLowerCase();
 }
 
@@ -179,9 +195,9 @@ function previousSet(sets, name) {
 // The AI coach can name any exercise, so match broadly and prefer leaving out too much.
 const movementNames = {
   back: /\b(?:rows?|rowing|rower|pull[- ]?downs?|pull[- ]?ups?|pull[- ]?overs?|chin[- ]?ups?|muscle[- ]?ups?|face pulls?|rack pulls?|dead[- ]?lifts?|rdls?|good[- ]?mornings?|back extensions?|hyper[- ]?extensions?|supermans?|(?:barbell|back|front|goblet|zercher|overhead) squats?|shrugs?|swings?|cleans?|snatch(?:es)?|thrusters?|farmer\S* (?:walks?|carry|carries))\b/i,
-  knees: /\b(?:squats?|lunges?|leg press(?:es)?|leg extensions?|step[- ]?ups?|step[- ]?downs?|pistols?|wall[- ]?sits?|wall[- ]?balls?|burpees?|thrusters?|sled|jump\w*|hops?|skaters?|sprints?|run(?:ning|s)?|jog(?:ging|s)?|stairs?|stair\w*|cycl\w*|bikes?|cleans?|snatch(?:es)?)\b/i,
+  knees: /\b(?:squats?|lunges?|leg press(?:es)?|leg extensions?|step[- ]?ups?|step[- ]?downs?|pistols?|wall[- ]?sits?|wall[- ]?balls?|burpees?|thrusters?|sled|jump\w*|hops?|skaters?|sprints?|run(?:ning|s)?|jog(?:ging|s)?|treadmill|parkrun|stairs?|stair\w*|cycl\w*|bikes?|cleans?|snatch(?:es)?)\b/i,
   shoulders: /(?<!\bleg )(?<!\bcalf )\bpress(?:es)?\b|\b(?:push[- ]?ups?|bench|overhead|ohp|military|shoulders?|dips?|(?:lateral|front|side|rear|arm|delt|y|t) raises?|fly|flys|flyes|flies|upright rows?|pull[- ]?downs?|pull[- ]?ups?|pull[- ]?overs?|chin[- ]?ups?|muscle[- ]?ups?|snatch(?:es)?|jerks?|thrusters?|wall[- ]?balls?|handstands?|burpees?|swings?)\b/i,
-  impact: /\b(?:run(?:ning|s)?|jog(?:ging|s)?|sprints?|jump\w*|hops?|hopping|skipping|skips?|burpees?|plyo\w*|bounds?|bounding|skaters?|double[- ]?unders?|high knees)\b/i,
+  impact: /\b(?:run(?:ning|s)?|jog(?:ging|s)?|treadmill|parkrun|sprints?|jump\w*|hops?|hopping|skipping|skips?|burpees?|plyo\w*|bounds?|bounding|skaters?|double[- ]?unders?|high knees)\b/i,
 };
 
 export function allowedMoves(exercises, blockedGroups) {

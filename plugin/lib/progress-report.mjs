@@ -1,12 +1,12 @@
+import { cardioProgress, isOffDay } from './cardio.mjs';
 import { coachProfile, coachingContext, hidesNumbers, hiddenNumbers } from './coaching.mjs';
 import { describeSet, repSets } from './logging.mjs';
 import { calorieTarget, dayKey, exerciseKey, proteinTarget } from './planner.js';
 import { between, calorieAverage, calorieDays, dayFromNumber, dayNumber, strengthHistory, weightTrend } from './progress.js';
 import { integer, object, problem, text, tool } from './schema.mjs';
-import { isOffDay } from './training.mjs';
 
 export const progressTools = [
-  tool('get_progress', 'Show how far the user has come: lifts then and now, training days, body weight, food, habits, and milestones. Pass exercise for that lift’s history over time.',
+  tool('get_progress', 'Show how far the user has come: lifts and cardio then and now, training days, body weight, food, habits, and milestones. Pass exercise for the history of that lift or activity.',
     object({ weeks: integer(1, 520), exercise: text(80) })),
 ];
 progressTools[0].annotations.readOnlyHint = true;
@@ -35,10 +35,13 @@ export function getProgress(state, args, now = new Date()) {
   const start = dayFromNumber(dayNumber(today) - weeks * 7 + 1);
   const inRange = ({ day }) => day >= start && day <= today;
   // Bad days count as training, but not as a sign of strength.
-  const lifts = strengthHistory(repSets(workouts.filter(workout => inRange(workout) && !isOffDay(workout))));
+  const normal = workouts.filter(workout => inRange(workout) && !isOffDay(workout));
+  const lifts = strengthHistory(repSets(normal));
 
   if (exercise) {
     const lift = lifts.find(({ key }) => key === exerciseKey(exercise));
+    const [cardio] = lift ? [] : cardioProgress(state, normal, exercise);
+    if (cardio) return { weeks, ...cardio };
     if (!lift) return { exercise, weeks, sessions: 0, missing: ['No normal sessions of this exercise in the last ' + weeks + ' weeks.'] };
     return { weeks, ...thenAndNow(lift), history: lift.points.slice(-30).map(setOn) };
   }
@@ -49,6 +52,7 @@ export function getProgress(state, args, now = new Date()) {
   // Someone who started two weeks ago shouldn't be averaged over twelve.
   const firstDay = [trained[0], ...meals.filter(inRange).slice(0, 1).map(({ day }) => day)].filter(Boolean).sort()[0];
   const span = trained.length ? Math.max(1, (dayNumber(today) - dayNumber(trained[0]) + 1) / 7) : 0;
+  const cardio = cardioProgress(state, normal);
   const compared = lifts.filter(({ points }) => points.length > 1).map(thenAndNow);
 
   const trend = quiet ? [] : between(weightTrend(weights, weights.at(-1)?.unit), start, today);
@@ -67,6 +71,7 @@ export function getProgress(state, args, now = new Date()) {
     weeks, from: start, goal: profile.goal || null, firstLogged: firstDay ?? null,
     training: { days: trained.length, perWeek: span ? one(trained.length / span) : 0, planned: profile.workoutDays },
     lifts: compared.sort((first, second) => second.sessions - first.sessions).slice(0, 10),
+    cardio,
     bodyWeight: from && dayNumber(to.day) - dayNumber(from.day) >= 7
       ? { fromAverage: one(from.value), nowAverage: one(to.value), change: one(to.value - from.value), unit: weights.at(-1).unit, since: from.day } : null,
     food: eaten.days || protein.length ? {
@@ -76,7 +81,7 @@ export function getProgress(state, args, now = new Date()) {
     habits: (plan?.habits ?? []).map(label => ({ label, days: goalTicks.filter(tick => tick.kind === 'habit' && tick.label === label).length })),
     milestonesDone: goalTicks.filter(({ kind }) => kind === 'milestone').map(({ label, day }) => ({ label, day })),
     missing: [
-      ...(compared.length ? [] : ['No exercise has two normal sessions in this period yet, so strength can’t be compared.']),
+      ...(compared.length || cardio.length ? [] : ['No exercise has two normal sessions in this period yet, so strength can’t be compared.']),
       ...(quiet || (from && dayNumber(to.day) - dayNumber(from.day) >= 7) ? [] : ['There aren’t weigh-ins at least a week apart, so there’s no weight trend.']),
     ],
     notices: quiet ? [...notices, hiddenNumbers] : notices,
