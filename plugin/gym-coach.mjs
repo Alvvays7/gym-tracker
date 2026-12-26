@@ -11,12 +11,15 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
 } from './lib/coaching.mjs';
-import { bodyAreas, changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
+import { changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
+import { bodyAreas, isRecord } from './lib/schema.mjs';
+import { productTools, searchProduct } from './lib/products.mjs';
+import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 4;
-const pluginVersion = '0.4.0';
+const dataVersion = 5;
+const pluginVersion = '0.5.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -49,8 +52,10 @@ const tools = [
   ...loggingTools,
   ...trainingTools,
   ...weeklyTools,
+  ...progressTools,
+  productTools.find(tool => tool.name === 'find_product'),
 ];
-const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, review_week: getReview };
+const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, review_week: getReview, get_progress: getProgress, find_product: searchProduct };
 const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
 
 function validData({ log, ...coaching } = {}) {
@@ -79,10 +84,10 @@ function readData(dataDir) {
   if (Number.isInteger(data?.version) && data.version > dataVersion) {
     throw new Error('Coaching memory uses a newer data format. Update the Gym Coach plugin to read or change it.');
   }
-  if (data?.version === dataVersion || data?.version === 3) {
+  if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins yet.
-    if (version === 3) for (const { log } of [state, undo ?? {}]) if (log && typeof log === 'object') log.checkIns ??= [];
+    // Version 3 had no check-ins and version 4 no products.
+    if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) entry.log = { ...emptyLog(), ...entry.log };
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
     // Version 2 had goals and limits, but no log yet.
@@ -239,7 +244,7 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
       const { state } = readData(dataDir);
       return toolResult({ ...coachingContext(state), ...logContext(state), checkIn: checkInStatus(state) });
     }
-    if (Object.hasOwn(readers, name)) return toolResult(readers[name](readData(dataDir).state, args));
+    if (Object.hasOwn(readers, name)) return toolResult(await readers[name](readData(dataDir).state, args));
     if ((name === 'remember_fact' || name === 'forget_fact') && Object.keys(args).length === 1 &&
         typeof args.fact === 'string' && args.fact.trim()) {
       const fact = name === 'remember_fact' ? args.fact.trim() : args.fact;

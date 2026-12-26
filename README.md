@@ -28,6 +28,12 @@ you've logged, and why. Say “I slept four hours and have 25 minutes” for a s
 lighter session that still counts. Once a week it reviews your training, food, and
 weight trend, and asks before changing your plan.
 
+Send a photo of a barcode or type its number to look up packaged food in
+[Open Food Facts](https://world.openfoodfacts.org). Only the number is sent. If a
+product is missing, send a photo of its nutrition label and Gym Coach remembers it.
+Ask how you're doing to see then and now. If the same area hurts three separate
+times after the same exercise, it tells you and leaves that exercise out of the plan.
+
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can

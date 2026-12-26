@@ -12,8 +12,9 @@ import { continueIntake, emptyIntake, needsCare, proposeGoal, readPlan, shapePla
 import {
   applyChanges, asksCheckIn, daysUntilCheckIn, emptyCheckIns, finishCheckIn, mentionsPain, readChanges, reviewWeek, suggestChanges,
 } from './plugin/lib/check-in.js';
-import { hasValidCheck, readBarcode, readCode } from './barcode.js';
-import { findProduct, readProduct } from './product-lookup.js';
+import { readBarcode } from './barcode.js';
+import { hasValidCheck, readCode } from './plugin/lib/barcode-number.js';
+import { findProduct, readProduct } from './plugin/lib/product-lookup.js';
 import {
   calorieAverage, calorieBars, calorieDays, chartDates, niceTicks, progressSummary, strengthHistory, weightTrend, withWeight,
 } from './plugin/lib/progress.js';

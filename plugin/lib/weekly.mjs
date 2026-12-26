@@ -1,6 +1,6 @@
 import { daysUntilCheckIn, feelings, mentionsPain, readChanges, reviewWeek, suggestChanges } from './check-in.js';
-import { coachingContext, coachProfile, setPlan } from './coaching.mjs';
-import { hidesNumbers, repSets } from './logging.mjs';
+import { coachingContext, coachProfile, hidesNumbers, setPlan } from './coaching.mjs';
+import { repSets } from './logging.mjs';
 import { dayKey, exerciseKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { choice, list, number, object, problem, text, tool } from './schema.mjs';

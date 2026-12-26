@@ -1,5 +1,7 @@
 import { validDate } from './goal.js';
 
+export const bodyAreas = ['neck', 'shoulder', 'elbow', 'wrist', 'chest', 'upper back', 'lower back', 'hip', 'knee', 'ankle', 'foot', 'other'];
+
 export const string = { type: 'string', minLength: 1 };
 export const text = maxLength => ({ type: 'string', minLength: 1, maxLength });
 export const flag = { type: 'boolean' };

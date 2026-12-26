@@ -1,4 +1,4 @@
-import { createFood } from './plugin/lib/meal-foods.js';
+import { createFood } from './meal-foods.js';
 
 const site = 'https://world.openfoodfacts.org';
 const fields = [
@@ -62,11 +62,11 @@ export function readProduct(payload) {
   };
 }
 
-export async function findProduct(code) {
+export async function findProduct(code, headers) {
   let response;
   try {
     response = await fetch(site + '/api/v2/product/' + encodeURIComponent(code) + '.json?fields=' + fields, {
-      credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000),
+      headers, credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000),
     });
   } catch {
     throw new Error('I couldn’t reach the food database. Check your connection and try again.');

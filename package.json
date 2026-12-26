@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test coach.test.mjs gym-coach.test.mjs training.test.mjs"
+    "test": "node --test coach.test.mjs gym-coach.test.mjs training.test.mjs insight.test.mjs"
   }
 }

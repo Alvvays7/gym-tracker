@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { coachingContext, groupsFor, recordLimits } from './coaching.mjs';
+import { coachingContext, groupsFor, hiddenNumbers as hidden, hidesNumbers, recordLimits } from './coaching.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
 import { convert, dayFromNumber, dayNumber, localDate, weightTrend } from './progress.js';
-import { choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
+import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
+import { painPatterns } from './pain.mjs';
+import { productFood, productTools, saveProduct, storedProducts } from './products.mjs';
 import { bodyweightMoves, improvements, lastSets } from './workout-log.js';
 
 const units = ['kg', 'lb'];
-export const bodyAreas = ['neck', 'shoulder', 'elbow', 'wrist', 'chest', 'upper back', 'lower back', 'hip', 'knee', 'ankle', 'foot', 'other'];
 
 const setFields = {
   weight: number(0, 2000), reps: integer(1, 999), seconds: integer(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
@@ -34,18 +35,19 @@ export const loggingTools = [
     exercises: list(object(loggedExercise, ['name', 'sets']), 1), ...workoutFields, day: date,
     pain: object(painInput, ['text']), addTo: string, workoutId: string, again: flag,
   })),
-  tool('log_meal', 'Save food the user had, after they confirm it. Prefer items with amounts; the totals are added up here. Use null for numbers nobody knows. '
+  tool('log_meal', 'Save food the user had, after they confirm it. Prefer items with amounts; the totals are added up here. For packaged food, set product to its barcode or productId and give only amount and unit. Use null for numbers nobody knows. '
     + 'Set estimated for guesses and say what you assumed. copyOf repeats an earlier meal, scaled by portion. To correct a saved meal use mealId; items then replaces the whole list.',
-  object({ ...mealFields, items: list(object(itemFields, ['name']), 1), day: date, copyOf: string, portion: number(0.1, 10), mealId: string, again: flag })),
+  object({ ...mealFields, items: list(object({ ...itemFields, product: text(60) }), 1), day: date, copyOf: string, portion: number(0.1, 10), mealId: string, again: flag })),
   tool('log_weight', 'Save a body weight the user told you. One per day; a new one replaces that day’s.',
     object({ weight: number(1, 1000), unit: choice(units), day: date }, ['weight', 'unit'])),
   tool('check_off', 'Mark habits or milestones from the current goal as done, using their saved wording. Use done: false to untick.',
     object({ habits: list(string, 1, 3), milestones: list(string, 1, 3), day: date, done: flag })),
   tool('get_log', 'Look up saved entries, newest first, when the recent ones in the coaching context aren’t enough.',
     object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits', 'checkIns']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
-  tool('delete_entry', 'Delete one logged workout, meal, body weight, or pain report by ID when the user asks.', object({ id: string }, ['id']), true),
+  tool('delete_entry', 'Delete one logged workout, meal, body weight, pain report, or saved product by ID when the user asks.', object({ id: string }, ['id']), true),
 ];
 loggingTools.find(({ name }) => name === 'get_log').annotations.readOnlyHint = true;
+loggingTools.push(productTools.find(({ name }) => name === 'save_product'));
 
 const storedSet = object({
   weight: orNull(setFields.weight), reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft,
@@ -61,8 +63,8 @@ const stored = {
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [] });
-const storedLog = object(Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), Object.keys(stored));
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [] });
+const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts }, [...Object.keys(stored), 'products']);
 export const validLog = log => !problem(storedLog, log, 'log');
 
 const byDay = (first, second) => first.day.localeCompare(second.day);
@@ -142,7 +144,10 @@ function workoutChecks(workout, earlier) {
 export function recordPain(state, pain, day = dayKey(), workoutId) {
   const words = pain.text.trim();
   if (state.log.pain.some(entry => entry.day === day && entry.text === words)) return;
-  state.log.pain.push(given({ id: randomUUID(), day, text: words, area: pain.area, exercise: pain.exercise, workoutId }));
+  // Patterns are found by area, so read it from the words when it wasn't given.
+  const area = pain.area ?? bodyAreas.find(name => name !== 'other' && new RegExp('\\b' + name + 's?\\b', 'i').test(words))
+    ?? (/\bmy back\b/i.test(words) ? 'lower back' : undefined);
+  state.log.pain.push(given({ id: randomUUID(), day, text: words, area, exercise: pain.exercise, workoutId }));
   state.log.pain.sort(byDay);
 }
 
@@ -178,6 +183,7 @@ function logWorkout(state, args, now) {
   return {
     saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: improvements(repSets([entry]), earlier),
     check: [...workoutChecks(entry, earlier), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
+    ...(pain ? { painPatterns: painPatterns(state, now) } : {}),
   };
 }
 
@@ -185,10 +191,6 @@ function foodDay(meals, day) {
   const eaten = meals.filter(meal => meal.day === day);
   return { ...foodTotals(eaten.map(createFood)), unknown: eaten.filter(meal => meal.calories === null || meal.partial).length };
 }
-
-// Calorie counts and weight trends can do harm to someone with an eating disorder.
-export const hidesNumbers = state => state.limits.some(({ care }) => care === 'eating');
-const hidden = 'Food and weight numbers are hidden because of a reported eating disorder. Keep the conversation away from them.';
 
 function foodSummary(state, day) {
   const { targets, limits } = coachingContext(state);
@@ -212,7 +214,10 @@ function logMeal(state, args, now) {
     id: saved?.id ?? randomUUID(), day: saved && !args.day ? saved.day : entryDay(args.day, now),
     ...Object.fromEntries(nutrients.map(key => [key, null])), ...pick(base ?? {}, { ...mealFields, partial: flag, items: true }), ...pick(args, mealFields),
   };
-  let foods = args.items?.map(createFood);
+  let foods = args.items?.map(item => {
+    if (!item.product && !item.name) throw new Error('Every item needs a name or a product.');
+    return createFood(item.product ? productFood(state, item) : item);
+  });
   if (source) {
     foods = (source.items ?? [source]).map(createFood);
     scaleFoods(foods, portion);
@@ -333,7 +338,7 @@ function checkOff(state, { habits = [], milestones = [], day, done = true }, now
 
 function deleteEntry(state, { id }) {
   const { log } = state;
-  const kind = ['workouts', 'meals', 'weights', 'pain'].find(key => log[key].some(entry => entry.id === id));
+  const kind = ['workouts', 'meals', 'weights', 'pain', 'products'].find(key => log[key].some(entry => entry.id === id));
   if (!kind) return { deleted: false };
   const entry = log[kind].find(item => item.id === id);
   log[kind] = log[kind].filter(item => item !== entry);
@@ -346,7 +351,7 @@ export function changeLog(state, name, args, now = new Date()) {
   const schema = loggingTools.find(tool => tool.name === name).inputSchema;
   const found = problem(schema, args);
   if (found) throw new Error(found);
-  return { log_workout: logWorkout, log_meal: logMeal, log_weight: logWeight, check_off: checkOff, delete_entry: deleteEntry }[name](state, args, now);
+  return { log_workout: logWorkout, log_meal: logMeal, log_weight: logWeight, check_off: checkOff, delete_entry: deleteEntry, save_product: saveProduct }[name](state, args, now);
 }
 
 export function readLog(state, args) {
@@ -396,10 +401,12 @@ export function logContext(state, now = new Date()) {
       today: { eaten, left, meals: eatenToday.map(({ id, label, calories, protein }) => ({ id, label, calories, protein })) },
       last7Days: { daysWithFullCalories: complete.length, averageCalories: complete.length ? Math.round(complete.reduce((sum, { calories }) => sum + calories, 0) / complete.length) : null },
       usual: usualMeals(log.meals, today),
+      savedProducts: log.products.slice(-8).map(({ id, name }) => ({ productId: id, name })),
     },
     bodyWeight: quiet ? null : weightSummary(log.weights),
     habits: habitSummary(state, now),
     milestones: milestoneSummary(state),
+    painPatterns: painPatterns(state, now),
     recentPain: log.pain.filter(({ day }) => dayNumber(today) - dayNumber(day) <= 60).slice(-6).reverse(),
   };
 }

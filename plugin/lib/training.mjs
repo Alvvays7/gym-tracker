@@ -1,5 +1,6 @@
 import { coachingContext, coachProfile, groupsFor } from './coaching.mjs';
 import { describeSet } from './logging.mjs';
+import { painPatterns, patternFor } from './pain.mjs';
 import { allowedMoves, dayKey, exerciseKey, plannedMoves, planToday, startOfWeek } from './planner.js';
 import { convert, dayFromNumber, dayNumber, estimatedMax } from './progress.js';
 import { choice, flag, integer, list, number, object, problem, text, tool } from './schema.mjs';
@@ -147,6 +148,7 @@ export function nextLoad(state, name, { reps: asked, range = [8, 12], now = new 
   const practised = lifts.filter(session => session.weight >= weight * 0.9).at(-1);
   const away = daysBetween(practised.day, today);
   const stuck = plateau(normal);
+  const pattern = patternFor(painPatterns(state, now), name);
 
   const result = (change, next, aim, why, extra = {}) => ({
     exercise: name, reps: showReps(low, Math.max(high, aim)), weight: next, unit, ...perHand, aim, change, why, lastTime, ...extra,
@@ -162,6 +164,7 @@ export function nextLoad(state, name, { reps: asked, range = [8, 12], now = new 
     return drop(away >= 56 ? 0.7 : away >= 28 ? 0.8 : 0.9, low, 'It’s been ' + Math.floor(away / 7) + ' weeks since they ' + (practised === last ? 'last did this' : 'lifted about this much') + ', at ' + (weight ? weight + ' ' + unit : 'bodyweight') + '. Start lighter; it comes back quickly.');
   }
   if (isTired({ sleepHours, energy })) return drop(0.9, low, 'A tired day, so a little lighter than ' + (weight ? weight + ' ' + unit : 'usual') + '. Stop each set with three reps left.');
+  if (pattern) return result('same', weight, Math.min(worst, high), recap + '. ' + pattern.summary + ' Suggest a swap, or keep it easy and pain-free. It doesn’t go up for now.', { painPattern: pattern.area });
   if (careful) return result('same', weight, Math.min(worst, high), recap + '. Weights don’t go up while a pregnancy or heart condition is saved. Follow the care team’s advice.');
   // Asked for clearly more reps than they do now, so work back from their best set.
   if (asked && weight && best < low - 2) {
@@ -320,15 +323,20 @@ export function getToday(state, args, now = new Date()) {
 
   const plan = profile.plan ?? {};
   const full = custom ? { title: 'Today’s session', exercises: custom.map(({ name, sets, reps }) => ({ name, sets: sets ?? plan.sets ?? 3, reps, main: isMain(name) })) } : fullSession(state, today);
-  const { allowed, removed } = allowedMoves(full.exercises, limits.blockedGroups);
-  if (!allowed.length) return { ...base, type: 'hold', exercises: [], why: 'Nothing in this session fits the saved movement limits. Suggest exercises that do.' };
+  const { allowed: fitting, removed } = allowedMoves(full.exercises, limits.blockedGroups);
+  // An exercise that keeps coming before pain is left out unless they ask for it.
+  // With three or more suspects, dropping them all would gut the session, so their weights are only held.
+  const patterns = custom ? [] : painPatterns(state, now).filter(({ exercises }) => exercises.length < 3);
+  const allowed = fitting.filter(({ name }) => !patternFor(patterns, name));
+  const painful = fitting.filter(({ name }) => patternFor(patterns, name)).map(({ name }) => ({ exercise: name, why: patternFor(patterns, name).summary }));
+  if (!allowed.length) return { ...base, type: 'hold', exercises: [], why: 'Nothing in this session fits the saved limits and pain history. Suggest exercises that do.', ...(painful.length ? { leftOutForPain: painful } : {}) };
 
   const tired = isTired(args);
   const missed = missedThisWeek(state, monday, today);
   let moves = allowed;
   // A normal day picks up big lifts that a short session missed.
   const caught = !custom && !tired && !args.minutes ? allowedMoves(missed, limits.blockedGroups).allowed
-    .filter(({ name, area }) => !moves.some(other => (area && other.area === area) || exerciseKey(other.name) === exerciseKey(name))).slice(0, 2) : [];
+    .filter(({ name, area }) => !patternFor(patterns, name) && !moves.some(other => (area && other.area === area) || exerciseKey(other.name) === exerciseKey(name))).slice(0, 2) : [];
   moves = [...moves, ...caught.map(move => ({ ...move, sets: Math.min(move.sets, 2), caughtUp: true }))];
   if (tired) moves = moves.map(move => ({ ...move, sets: Math.max(Math.min(move.sets, 2), move.sets - 1) }));
   const rest = args.minutes ? Math.min(plan.rest ?? 90, 90) : plan.rest ?? 90;
@@ -343,6 +351,7 @@ export function getToday(state, args, now = new Date()) {
       ...(caughtUp ? { caughtUp: 'Missed in a short session earlier this week.' } : {}),
     })),
     ...(removed.length ? { leftOut: removed.map(({ name }) => name) } : {}),
+    ...(painful.length ? { leftOutForPain: painful } : {}),
     ...(cut.length ? { cutForTime: cut } : {}),
     ...(state.log.workouts.some(({ day }) => day === dayFromNumber(dayNumber(today) - 1)) ? { trainedYesterday: true } : {}),
     ...(tired ? { restIsFine: 'Resting or a short walk is a good choice too. Missing one day costs nothing.' } : {}),

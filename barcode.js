@@ -1,5 +1,6 @@
 // Reads the barcodes used on food: EAN-13, UPC-A, EAN-8, and UPC-E.
 // Safari, Firefox, and some desktop browsers have no built-in reader.
+import { expandShort, hasValidCheck } from './plugin/lib/barcode-number.js';
 
 // Bar and space widths for each digit. Mirrored widths form the second ("G") set.
 const widths = ['3211', '2221', '2122', '1411', '1132', '1231', '1114', '1312', '1213', '3112']
@@ -14,29 +15,6 @@ const layouts = [
   { runs: 43, modules: 67, left: [3, 7, 11, 15], right: [24, 28, 32, 36], guards: [0, 1, 2, 19, 20, 21, 22, 23, 40, 41, 42] },
   { runs: 33, modules: 51, left: [3, 7, 11, 15, 19, 23], right: [], guards: [0, 1, 2, 27, 28, 29, 30, 31, 32] },
 ];
-
-export function hasValidCheck(code) {
-  const digits = [...code].map(Number).reverse();
-  return digits.reduce((sum, digit, index) => sum + digit * (index % 2 ? 3 : 1), 0) % 10 === 0;
-}
-
-// Small packs print a shortened UPC. The full number is what databases store.
-function expandShort(system, digits, check) {
-  const [a, b, c, d, e, last] = digits;
-  const middle = last <= '2' ? a + b + last + '0000' + c + d + e
-    : last === '3' ? a + b + c + '00000' + d + e
-      : last === '4' ? a + b + c + d + '00000' + e : a + b + c + d + e + '0000' + last;
-  const code = '0' + system + middle + check;
-  return hasValidCheck(code) ? code : null;
-}
-
-// Accepts a typed number and returns the full code, or null when a digit is wrong.
-export function readCode(text) {
-  const code = text.replace(/[\s-]/g, '');
-  if (!/^(?:\d{8}|\d{12,13})$/.test(code)) return null;
-  if (hasValidCheck(code)) return code.length === 12 ? '0' + code : code;
-  return code.length === 8 && /^[01]/.test(code) ? expandShort(code[0], code.slice(1, 7), code[7]) : null;
-}
 
 // Finds where a line of brightness values crosses between light and dark, to a fraction of a pixel.
 function findEdges(line) {

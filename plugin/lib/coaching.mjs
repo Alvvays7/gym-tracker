@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, dayKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
-import { choice, integer, isRecord as record, number, object, string, tool } from './schema.mjs';
+import { bodyAreas, choice, integer, isRecord as record, number, object, string, tool } from './schema.mjs';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
 const groups = Object.keys(movementGroups);
@@ -26,7 +26,7 @@ export const coachingTools = [
     object({ text: string, goalId: string, plan: object(planFields) }, ['text', 'plan'])),
   tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
     object({
-      text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: string, exercise: string,
+      text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: choice(bodyAreas), exercise: string,
     }, ['text', 'kind'])),
   tool('clear_limit', 'Clear one limit by ID. Quote the user’s own explicit request to clear it or resume the affected activity.',
     object({ limitId: string, text: string }, ['limitId', 'text']), true),
@@ -92,6 +92,10 @@ export function enforcePlan(state) {
 }
 
 const restricting = /\b(?:skip\w*|fast(?:s|ed|ing)?|starv\w*|deficit|diet\w*|calories?|kcal|carbs?|cut\w*|los(?:e|ing)|lost|less|smaller|weigh\w*)\b/i;
+
+// Calorie counts and weight trends can do harm to someone with an eating disorder.
+export const hidesNumbers = state => state.limits.some(({ care }) => care === 'eating');
+export const hiddenNumbers = 'Food and weight numbers are hidden because of a reported eating disorder. Keep the conversation away from them.';
 
 // The shape the shared planner and check-in code expect.
 export function coachProfile(state) {

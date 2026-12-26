@@ -1,5 +1,6 @@
-import { readBarcode, readCode } from './barcode.js';
-import { findProduct } from './product-lookup.js';
+import { readBarcode } from './barcode.js';
+import { readCode } from './plugin/lib/barcode-number.js';
+import { findProduct } from './plugin/lib/product-lookup.js';
 import { nutritionLabelPrompt, readNutritionLabel } from './photo-handoff.js';
 
 const byId = (id) => document.getElementById(id);
