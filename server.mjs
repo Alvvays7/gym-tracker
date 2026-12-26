@@ -27,8 +27,8 @@ const allowed = {
   '/barcode-view.js': ['barcode-view.js', 'text/javascript; charset=utf-8'],
   '/product-lookup.js': ['product-lookup.js', 'text/javascript; charset=utf-8'],
   '/check-in.js': ['check-in.js', 'text/javascript; charset=utf-8'],
-  '/goal.js': ['goal.js', 'text/javascript; charset=utf-8'],
-  '/planner.js': ['planner.js', 'text/javascript; charset=utf-8'],
+  '/plugin/lib/goal.js': ['plugin/lib/goal.js', 'text/javascript; charset=utf-8'],
+  '/plugin/lib/planner.js': ['plugin/lib/planner.js', 'text/javascript; charset=utf-8'],
 };
 const sessions = new Map();
 const halfDay = 12 * 60 * 60 * 1000;

@@ -1,4 +1,4 @@
-import { calorieTarget, dayKey, exerciseKey, startOfWeek } from './planner.js';
+import { calorieTarget, dayKey, exerciseKey, startOfWeek } from './plugin/lib/planner.js';
 
 const kgPerLb = 0.45359237;
 const dayLength = 24 * 60 * 60 * 1000;

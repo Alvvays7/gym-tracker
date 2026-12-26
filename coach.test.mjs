@@ -7,8 +7,8 @@ import {
 import { mealFixPrompt, mealPhotoPrompt, mealTextPrompt, readMealEstimate } from './photo-handoff.js';
 import { photoProviders, readApiKey, requestCoachReply, requestMealEstimate } from './photo-provider.js';
 import { addNotes, coachContext, coachRequest, readCoachReply } from './coach-ai.js';
-import { allowedMoves, calorieTarget, defaultProfile, exerciseKey, planToday, proteinTarget, withCoachSession } from './planner.js';
-import { continueIntake, emptyIntake, needsCare, proposeGoal, readPlan, shapePlan, updateGoal, wantsGoal } from './goal.js';
+import { allowedMoves, calorieTarget, defaultProfile, exerciseKey, planToday, proteinTarget, withCoachSession } from './plugin/lib/planner.js';
+import { continueIntake, emptyIntake, needsCare, proposeGoal, readPlan, shapePlan, updateGoal, wantsGoal } from './plugin/lib/goal.js';
 import {
   applyChanges, asksCheckIn, daysUntilCheckIn, emptyCheckIns, finishCheckIn, mentionsPain, readChanges, reviewWeek, suggestChanges,
 } from './check-in.js';

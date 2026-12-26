@@ -125,6 +125,10 @@ export function trainingDays(sets, sessions) {
   ])].sort();
 }
 
+export function isUnderweight({ height, weight }) {
+  return height > 0 && weight > 0 && weight / (height / 100) ** 2 < 18.5;
+}
+
 export function calorieTarget(profile) {
   const manual = Number(profile.calorieOverride);
   if (Number.isFinite(manual) && manual >= 1200 && manual <= 7000) {
@@ -139,9 +143,8 @@ export function calorieTarget(profile) {
     + (equation === 'male' ? 5 : -161);
   const maintenance = resting * Number(activity);
   // Avoid offering a reduction for people who are already below this screening range.
-  const bodyMassIndex = Number(weight) / (Number(height) / 100) ** 2;
   const share = profile.foodHold ? 0 : plan?.calories ?? 0;
-  if (share < 0 && bodyMassIndex < 18.5) return null;
+  if (share < 0 && isUnderweight(profile)) return null;
   const adjustment = Math.max(-500, Math.min(400, maintenance * share / 100));
   const calories = Math.round((maintenance + adjustment) / 50) * 50;
   return calories >= 1500 ? { calories, label: 'Estimated starting target' } : null;

@@ -1,4 +1,4 @@
-import { dayKey, exerciseKey } from './planner.js';
+import { dayKey, exerciseKey } from './plugin/lib/planner.js';
 
 const inKg = (set) => set.weight * (set.unit === 'lb' ? 0.45359237 : 1);
 const bodyweightMoves = /\b(?:push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|sit[- ]?ups?|dips?|planks?|crunch(?:es)?|burpees?|mountain climbers?|(?:hanging )?leg raises?|dead bugs?|bird dogs?)\b/i;

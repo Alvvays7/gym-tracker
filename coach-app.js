@@ -3,14 +3,14 @@ import {
 } from './storage.js';
 import {
   calorieSteps, careNotes, continueIntake, emptyIntake, equipmentNames, habitHistory, milestoneDates, needsCare, planLines, proposeGoal, readPlan, saysWhat, suggestedMilestones, updateGoal,
-} from './goal.js';
+} from './plugin/lib/goal.js';
 import {
   applyChanges, asksCheckIn, daysUntilCheckIn, emptyCheckIns, feelings, finishCheckIn, mentionsPain, readChanges, recordedGoalProgress, reviewWeek, suggestChanges,
 } from './check-in.js';
 import { addNotes, coachRequest } from './coach-ai.js';
 import {
   allowedMoves, calorieTarget, dayKey, defaultProfile, movementGroups, planToday, proteinTarget, withCoachSession,
-} from './planner.js';
+} from './plugin/lib/planner.js';
 import { classify, isQuestion, nutritionLookups, profileFromMessage, restrictionsFromMessage, workoutSets } from './coach-input.js';
 import {
   createFood, foodTotals, foodValue, hasSavedMeal, nutrients, plainFoods, portions, reusableMeal, scaleFoods,

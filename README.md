@@ -10,9 +10,18 @@ codex plugin marketplace add ./
 codex plugin add gym-coach@gym-tracker-local
 ```
 
-In a new Codex chat, ask Gym Coach to remember or forget a training preference.
-The plugin stores these facts in `~/.gym-coach/data.json`, outside the installed
-copy. Forgetting a fact removes one exact match.
+In a new Codex chat, describe what you want to work toward in your own words.
+Gym Coach reads back the goal and plan for approval, and keeps earlier goals
+when you start a new one. You can also report an injury or condition, share
+details for personalized targets, and ask to undo the last save. An injury
+pauses training suggestions until you ask to resume, in your own words and
+language. Movements that were off because of it stay off until you clear them
+too. Food holds keep the plan at maintenance.
+
+The plugin stores goals, details, limits, preferences, and the last undo in
+`~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
+forward on the next save. Forgetting a fact removes one exact match and can
+be undone until the next change.
 
 ## Web app
 

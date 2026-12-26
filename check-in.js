@@ -1,5 +1,5 @@
-import { calorieSteps, habitHistory, milestoneDates } from './goal.js';
-import { calorieTarget, dayKey, proteinTarget, trainingDays } from './planner.js';
+import { calorieSteps, habitHistory, milestoneDates } from './plugin/lib/goal.js';
+import { calorieTarget, dayKey, proteinTarget, trainingDays } from './plugin/lib/planner.js';
 import {
   between, calorieAverage, calorieDays, change, convert, dayFromNumber, dayNumber, strengthHistory, weightTrend,
 } from './progress.js';

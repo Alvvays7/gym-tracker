@@ -7,8 +7,13 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
+} from './lib/coaching.mjs';
 
-const dataVersion = 1;
+const dataVersion = 2;
+const pluginVersion = '0.2.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -21,13 +26,13 @@ const factInput = {
 const tools = [
   {
     name: 'get_coach_context',
-    description: 'Read the lasting coaching facts saved on this computer.',
+    description: 'Read saved facts, details, goals, the current plan, safety limits, targets, and missing details.',
     inputSchema: { type: 'object', additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'remember_fact',
-    description: 'Save a short, lasting coaching fact the user asked to remember.',
+    description: 'Save a short, lasting fact about the user, such as equipment, schedule, or likes and dislikes.',
     inputSchema: factInput,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -37,6 +42,7 @@ const tools = [
     inputSchema: factInput,
     annotations: { destructiveHint: true, openWorldHint: false },
   },
+  ...coachingTools,
 ];
 
 function readData(dataDir) {
@@ -45,7 +51,7 @@ function readData(dataDir) {
   try {
     entry = lstatSync(dataPath);
   } catch (error) {
-    if (error.code === 'ENOENT') return [];
+    if (error.code === 'ENOENT') return { state: emptyState(), undo: null };
     throw error;
   }
   if (!entry.isFile()) throw new Error('~/.gym-coach/data.json must be a regular file.');
@@ -61,13 +67,16 @@ function readData(dataDir) {
   if (Number.isInteger(data?.version) && data.version > dataVersion) {
     throw new Error('Coaching memory uses a newer data format. Update the Gym Coach plugin to read or change it.');
   }
-  const versioned = Object.hasOwn(data ?? {}, 'version');
-  if (!Array.isArray(data?.facts) || Object.keys(data).length !== (versioned ? 2 : 1) ||
-      (versioned && data.version !== dataVersion) ||
-      !data.facts.every(fact => typeof fact === 'string')) {
-    throw new Error(invalidData);
+  if (data?.version === dataVersion) {
+    const { version, undo, ...state } = data;
+    if (validState(state) && (undo === null || validState(undo))) return { state, undo };
+  } else if (Array.isArray(data?.facts) && data.facts.every(fact => typeof fact === 'string')) {
+    const versioned = Object.hasOwn(data, 'version');
+    if (Object.keys(data).length === (versioned ? 2 : 1) && (!versioned || data.version === 1)) {
+      return { state: emptyState(data.facts), undo: null };
+    }
   }
-  return data.facts;
+  throw new Error(invalidData);
 }
 
 function lockTicket(path) {
@@ -134,23 +143,47 @@ async function withDataLock(dataDir, update) {
   }
 }
 
-async function changeFact(dataDir, name, fact) {
+function changeFact(state, name, fact) {
+  const { facts } = state;
+  const index = facts.indexOf(fact);
+  if (name === 'remember_fact') {
+    if (index === -1) facts.push(fact);
+    // A condition or injury counts even when it arrives as an ordinary fact.
+    const limitIds = recordLimits(state, fact);
+    return { fact, added: index === -1, ...(limitIds.length ? { limitIds, notices: coachingContext(state).notices } : {}) };
+  }
+  if (index !== -1) facts.splice(index, 1);
+  return { fact, removed: index !== -1 };
+}
+
+async function changeData(dataDir, name, args) {
   return withDataLock(dataDir, ownerPath => {
-    const facts = readData(dataDir);
-    const index = facts.indexOf(fact);
-    const remember = name === 'remember_fact';
-    if (remember && index !== -1) return { fact, added: false };
-    if (!remember && index === -1) return { fact, removed: false };
-
-    if (remember) facts.push(fact);
-    else facts.splice(index, 1);
-
-    const tempPath = join(ownerPath, 'data.json');
-    const data = { version: dataVersion, facts };
-    writeFileSync(tempPath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flush: true });
-    renameSync(tempPath, join(dataDir, 'data.json'));
-    return remember ? { fact, added: true } : { fact, removed: true };
+    const { state, undo } = readData(dataDir);
+    const coaching = name !== 'remember_fact' && name !== 'forget_fact';
+    let next = structuredClone(state);
+    let previous = state;
+    let result;
+    if (name === 'undo_last_change') {
+      checkUndo(state, undo, args);
+      if (!undo) return { undone: false, ...coachingContext(state) };
+      next = undo;
+      previous = null;
+      result = { undone: true };
+    } else {
+      result = coaching ? changeCoaching(next, name, args) : changeFact(next, name, args.fact);
+    }
+    enforcePlan(next);
+    if (name === 'undo_last_change' || !isDeepStrictEqual(next, state)) {
+      writeData(dataDir, ownerPath, { version: dataVersion, ...next, undo: previous });
+    }
+    return coaching ? { ...result, ...coachingContext(next) } : result;
   });
+}
+
+function writeData(dataDir, ownerPath, data) {
+  const tempPath = join(ownerPath, 'data.json');
+  writeFileSync(tempPath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flush: true });
+  renameSync(tempPath, join(dataDir, 'data.json'));
 }
 
 function toolResult(value, isError = false) {
@@ -166,12 +199,15 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
       throw new Error('Tool arguments must be an object.');
     }
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
-      return toolResult({ facts: readData(dataDir) });
+      return toolResult(coachingContext(readData(dataDir).state));
     }
     if ((name === 'remember_fact' || name === 'forget_fact') && Object.keys(args).length === 1 &&
         typeof args.fact === 'string' && args.fact.trim()) {
       const fact = name === 'remember_fact' ? args.fact.trim() : args.fact;
-      return toolResult(await changeFact(dataDir, name, fact));
+      return toolResult(await changeData(dataDir, name, { fact }));
+    }
+    if (coachingTools.some(tool => tool.name === name)) {
+      return toolResult(await changeData(dataDir, name, args));
     }
     throw new Error('Unknown tool or invalid tool arguments.');
   } catch (error) {
@@ -198,7 +234,7 @@ async function handleRequest(dataDir, line) {
         protocolVersion: protocolVersions.includes(params?.protocolVersion)
           ? params.protocolVersion : protocolVersions[0],
         capabilities: { tools: {} },
-        serverInfo: { name: 'gym-coach', version: '0.1.1' },
+        serverInfo: { name: 'gym-coach', version: pluginVersion },
       } };
     case 'ping':
       return { id, result: {} };

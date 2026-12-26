@@ -142,11 +142,11 @@ export function needsCare(text) {
       const found = part.match(pattern);
       return Boolean(found) && !denied.test(part.slice(0, found.index));
     };
-    const age = Number(part.match(/\b(?:i'?m|i am|aged?)\s+(1\d)(?=\s*(?:$|and\b|so\b|years?(?! in)|yo\b|y\/o|male\b|female\b|boy\b|girl\b))/)?.[1]
+    const age = Number(part.match(/\b(?:i'?m|i am|aged?)\s+(\d{1,2})(?=\s*(?:$|and\b|so\b|years?(?! in)|yo\b|y\/o|male\b|female\b|boy\b|girl\b))/)?.[1]
       ?? part.match(/\b(1\d)[\s-]*(?:years?[\s-]old|yo\b|y\/o)/)?.[1]);
     if (age && age < 18) return 'young';
-    if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorder|bing(?:e|ed|ing)(?! ?-?watch\w*)|purging)\b/)) return 'eating';
-    if (says(/\b(?:pregnan\w*|postpartum|breast ?feeding|diabet\w*|kidney|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
+    if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorders?|bing(?:e|ed|ing)(?! ?-?watch\w*)|purging)\b/)) return 'eating';
+    if (says(/\b(?:pregnan\w*|postpartum|breast ?feeding|diabet\w*|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
   }
   return null;
 }

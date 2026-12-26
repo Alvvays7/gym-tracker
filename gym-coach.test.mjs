@@ -17,6 +17,11 @@ const initialize = { id: 1, method: 'initialize', params: { protocolVersion: '20
 const initialized = { method: 'notifications/initialized' };
 const listTools = { method: 'tools/list' };
 const getContext = { method: 'tools/call', params: { name: 'get_coach_context' } };
+const call = (name, args = {}) => ({ method: 'tools/call', params: { name, arguments: args } });
+const goal = (text, plan = {}, goalId) => call('save_goal', { text, plan, ...(goalId ? { goalId } : {}) });
+const report = (text, kind, blockedGroups) => call('report_limit', { text, kind, blockedGroups });
+const clear = (limitId, text) => call('clear_limit', { limitId, text });
+const adult = { age: 32, height: 180, weight: 80, sex: 'male', activity: 'light', workoutDays: 3 };
 const save = fact => ({ method: 'tools/call', params: { name: 'remember_fact', arguments: { fact } } });
 const forget = fact => ({ method: 'tools/call', params: { name: 'forget_fact', arguments: { fact } } });
 
@@ -64,7 +69,7 @@ async function startSession(t, dataDir) {
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   child.stdin.write(wire(initialize) + wire(initialized));
   const handshake = JSON.parse((await lines.next()).value);
-  assert.equal(handshake.result.serverInfo.version, '0.1.1');
+  assert.equal(handshake.result.serverInfo.version, '0.2.0');
 
   return async request => {
     child.stdin.end(wire({ id: 2, ...request }));
@@ -83,18 +88,27 @@ function content(result) {
   return JSON.parse(result.content[0].text);
 }
 
+function invoke(dataDir, request) {
+  return content(runSession(dataDir, request)[0]);
+}
+
 test('marketplaces select a package containing only the plugin files', () => {
   const files = readdirSync(pluginFolder, { recursive: true })
     .filter(path => lstatSync(join(pluginFolder, path)).isFile())
     .map(path => path.split(sep).join('/')).sort();
   assert.deepEqual(files, [
-    '.claude-plugin/plugin.json', 'gym-coach.mjs', 'mcp.json', 'plugin.json', 'skills/gym-coach/SKILL.md',
+    '.claude-plugin/plugin.json', 'gym-coach.mjs', 'lib/coaching.mjs', 'lib/goal.js', 'lib/planner.js',
+    'mcp.json', 'package.json', 'plugin.json', 'skills/gym-coach/SKILL.md',
   ]);
   const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
   assert.equal(read('./.agents/plugins/marketplace.json').plugins[0].source.path, './plugin');
   assert.equal(read('./.claude-plugin/marketplace.json').plugins[0].source, './plugin');
-  assert.equal(read('./plugin/plugin.json').version, '0.1.1');
-  assert.equal(read('./plugin/.claude-plugin/plugin.json').version, '0.1.1');
+  assert.equal(read('./plugin/plugin.json').version, '0.2.0');
+  assert.equal(read('./plugin/.claude-plugin/plugin.json').version, '0.2.0');
+  assert.equal(read('./plugin/package.json').type, 'module');
+  for (const name of ['goal.js', 'planner.js']) {
+    assert.throws(() => lstatSync(new URL(name, import.meta.url)), { code: 'ENOENT' });
+  }
 });
 
 function startEntryPoint(path, home) {
@@ -110,11 +124,12 @@ function startEntryPoint(path, home) {
   return result.stdout.trim().split('\n').map(line => JSON.parse(line));
 }
 
-test('the direct server entry point starts and lists exactly the three coaching tools', t => {
+test('the direct server entry point starts and lists all eight coaching tools', t => {
   const [handshake, listed] = startEntryPoint(fileURLToPath(serverUrl), testDirectory(t));
-  assert.equal(handshake.result.serverInfo.version, '0.1.1');
+  assert.equal(handshake.result.serverInfo.version, '0.2.0');
   assert.deepEqual(listed.result.tools.map(tool => tool.name), [
-    'get_coach_context', 'remember_fact', 'forget_fact',
+    'get_coach_context', 'remember_fact', 'forget_fact', 'save_details', 'save_goal',
+    'report_limit', 'clear_limit', 'undo_last_change',
   ]);
 });
 
@@ -130,11 +145,18 @@ test('the server starts through a symlink to its entry point', t => {
 test('a missing data file reads as empty and the first save creates it', t => {
   const dataDir = join(testDirectory(t), '.gym-coach');
   const path = join(dataDir, 'data.json');
-  assert.deepEqual(content(runSession(dataDir, getContext)[0]), { facts: [] });
+  assert.deepEqual(content(runSession(dataDir, getContext)[0]), {
+    facts: [], details: {}, goal: null, goals: [], plan: null,
+    limits: { trainingPaused: false, blockedGroups: [], foodHold: false, underweight: false, reports: [] },
+    targets: { calories: null, proteinGrams: null }, notices: [],
+    missingDetails: ['age', 'height', 'weight', 'sex', 'activity', 'workoutDays'],
+  });
   assert.throws(() => readFileSync(path), { code: 'ENOENT' });
   const fact = 'I have a pair of dumbbells.';
   assert.deepEqual(content(runSession(dataDir, save(fact))[0]), { fact, added: true });
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { version: 1, facts: [fact] });
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(stored.version, 2);
+  assert.deepEqual(stored.facts, [fact]);
 });
 
 test('new sessions read saved facts, append, and skip duplicates', t => {
@@ -143,10 +165,10 @@ test('new sessions read saved facts, append, and skip duplicates', t => {
   const second = 'I prefer rowing.';
   runSession(dataDir, save(first));
   const [before, duplicate, added] = runSession(dataDir, getContext, save(` ${first} `), save(second));
-  assert.deepEqual(content(before), { facts: [first] });
+  assert.deepEqual(content(before).facts, [first]);
   assert.deepEqual(content(duplicate), { fact: first, added: false });
   assert.deepEqual(content(added), { fact: second, added: true });
-  assert.deepEqual(content(runSession(dataDir, getContext)[0]), { facts: [first, second] });
+  assert.deepEqual(content(runSession(dataDir, getContext)[0]).facts, [first, second]);
 });
 
 test('damaged and unsupported data files are preserved byte for byte', t => {
@@ -173,18 +195,18 @@ test('unversioned memory reads unchanged and keeps its facts on the first update
   const path = join(dataDir, 'data.json');
   const original = '{ "facts": ["I train on Saturdays."] }\n';
   writeFileSync(path, original);
-  assert.deepEqual(content(runSession(dataDir, getContext)[0]), { facts: ['I train on Saturdays.'] });
+  assert.deepEqual(content(runSession(dataDir, getContext)[0]).facts, ['I train on Saturdays.']);
   assert.equal(readFileSync(path, 'utf8'), original);
   assert.equal(content(runSession(dataDir, save('I prefer rowing.'))[0]).added, true);
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {
-    version: 1, facts: ['I train on Saturdays.', 'I prefer rowing.'],
-  });
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(stored.version, 2);
+  assert.deepEqual(stored.facts, ['I train on Saturdays.', 'I prefer rowing.']);
 });
 
 test('newer memory versions ask for an update and are never written', t => {
   const dataDir = testDirectory(t);
   const path = join(dataDir, 'data.json');
-  const original = '{ "version": 2, "facts": ["I train on Saturdays."], "other": [] }\n';
+  const original = '{ "version": 3, "facts": ["I train on Saturdays."], "other": [] }\n';
   writeFileSync(path, original);
   for (const result of runSession(dataDir, getContext, save('New fact'), forget('I train on Saturdays.'))) {
     assert.equal(result.isError, true);
@@ -202,8 +224,10 @@ test('forget removes only one exact match and keeps other facts', t => {
   const [spaced, changed, after] = runSession(dataDir, forget(` ${fact}`), forget(fact), getContext);
   assert.deepEqual(content(spaced), { fact: ` ${fact}`, removed: false });
   assert.deepEqual(content(changed), { fact, removed: true });
-  assert.deepEqual(content(after), { facts: [similar, fact] });
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { version: 1, facts: [similar, fact] });
+  assert.deepEqual(content(after).facts, [similar, fact]);
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(stored.version, 2);
+  assert.deepEqual(stored.facts, [similar, fact]);
 });
 
 test('a save waits for a live writer to release the lock', { timeout: 5000 }, async t => {
@@ -220,7 +244,7 @@ test('a save waits for a live writer to release the lock', { timeout: 5000 }, as
   assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'data.json'), 'utf8')).facts, [first]);
   rmSync(lock, { recursive: true });
   assert.deepEqual(content(await pending), { fact: second, added: true });
-  assert.deepEqual(content(runSession(dataDir, getContext)[0]), { facts: [first, second] });
+  assert.deepEqual(content(runSession(dataDir, getContext)[0]).facts, [first, second]);
 });
 
 test('a live writer still holding the lock after two seconds is left alone', { timeout: 5500 }, async t => {
@@ -236,7 +260,7 @@ test('a live writer still holding the lock after two seconds is left alone', { t
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /locked/);
   assert.deepEqual(readdirSync(lock), ['1']);
-  assert.deepEqual(content(runSession(dataDir, getContext)[0]), { facts: [first] });
+  assert.deepEqual(content(runSession(dataDir, getContext)[0]).facts, [first]);
 });
 
 test('eight separate processes can save concurrently without losing a fact', { timeout: 5000 }, async t => {
@@ -275,7 +299,7 @@ test('a crashed writer’s abandoned lock and unfinished write are cleared safel
 
   const [saved, after] = runSession(dataDir, save(second), getContext);
   assert.deepEqual(content(saved), { fact: second, added: true });
-  assert.deepEqual(content(after), { facts: [first, second] });
+  assert.deepEqual(content(after).facts, [first, second]);
   assert.deepEqual(readdirSync(lockDir), []);
 });
 
@@ -286,4 +310,283 @@ test('invalid facts are rejected before creating the data file', t => {
     assert.match(result.content[0].text, /invalid tool arguments/);
   }
   assert.throws(() => readFileSync(join(dataDir, 'data.json')), { code: 'ENOENT' });
+});
+
+test('version 1 upgrades on the first coaching save and preserves every existing fact', t => {
+  const dataDir = testDirectory(t);
+  const path = join(dataDir, 'data.json');
+  const facts = ['I train outside.', '   Older fact with spacing.   ', 'I train outside.'];
+  const previous = JSON.stringify({ version: 1, facts });
+  writeFileSync(path, previous);
+  assert.deepEqual(invoke(dataDir, getContext).facts, facts);
+  assert.equal(readFileSync(path, 'utf8'), previous);
+
+  const saved = invoke(dataDir, call('save_details', { workoutDays: 4 }));
+  assert.deepEqual(saved.facts, facts);
+  assert.deepEqual(saved.details, { workoutDays: 4 });
+  const stored = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(stored.version, 2);
+  assert.deepEqual(stored.facts, facts);
+  assert.deepEqual(invoke(dataDir, getContext).details, { workoutDays: 4 });
+});
+
+test('details are partial, validated, and used for targets when all needed fields are known', t => {
+  const dataDir = testDirectory(t);
+  const [partial, badAge, badDays, badUnits, forbidden, saved, planned] = runSession(dataDir,
+    call('save_details', { age: 32, workoutDays: 3 }),
+    call('save_details', { age: -1, weight: 50 }),
+    call('save_details', { workoutDays: 8 }),
+    call('save_details', { weight: '80kg' }),
+    call('save_details', { foodHold: false, calorieOverride: 900 }),
+    call('save_details', { height: 180, weight: 80, sex: 'male', activity: 'light' }),
+    goal('I want to fit in more walks.'));
+  assert.deepEqual(content(partial).missingDetails, ['height', 'weight', 'sex', 'activity']);
+  assert.ok([badAge, badDays, badUnits, forbidden].every(result => result.isError));
+  assert.deepEqual(content(saved).details, adult);
+  assert.deepEqual(content(saved).missingDetails, []);
+  assert.deepEqual(content(planned).targets, { calories: 2500, proteinGrams: 130 });
+});
+
+test('saving a goal runs readPlan and drops unsupported ways to inject exercises or calorie overrides', t => {
+  const dataDir = testDirectory(t);
+  const { plan } = invoke(dataDir, goal('I want enough stamina to hike with my family.', {
+    calories: -100, protein: 20, sets: 40, reps: [1, 99], experience: 'new', rest: -10,
+    focus: ['back', 'back', 'core', 'unknown'], equipment: 'unsupported',
+    calorieOverride: 500, workout: { exercises: [{ name: 'Impossible workout' }] },
+  }));
+  assert.deepEqual(plan, {
+    reason: '', calories: -20, protein: 2.2, sets: 3, reps: [5, 30], rest: 30,
+    focus: ['back', 'core'], equipment: 'gym', experience: 'new', track: 'strength',
+    habits: [], by: null, milestones: [],
+  });
+  assert.deepEqual(invoke(dataDir, getContext).plan, plan);
+  const [unsupported] = runSession(dataDir, call('save_goal', { text: 'Goal', plan: {}, limits: [] }));
+  assert.equal(unsupported.isError, true);
+});
+
+test('known underweight measurements remove a deficit and cannot be bypassed by the proposed plan', t => {
+  const dataDir = testDirectory(t);
+  const [initial, details, revised] = runSession(dataDir,
+    goal('I want to improve my hill walking.', { calories: -15 }),
+    call('save_details', { ...adult, weight: 52 }),
+    goal('I want to keep up on hikes.', { calories: -500, reason: 'Eat much less.', habits: ['Skip meals.'] }));
+  assert.equal(content(initial).plan.calories, -15);
+  for (const { limits, plan, notices } of [content(details), content(revised), invoke(dataDir, getContext)]) {
+    assert.equal(limits.underweight, true);
+    assert.equal(plan.calories, 0);
+    assert.equal(plan.reason, '');
+    assert.deepEqual(plan.habits, []);
+    assert.match(notices.join(' '), /excludes a deficit/);
+  }
+  const surplus = invoke(dataDir, goal('I want to regain weight.', { calories: 5 }));
+  assert.equal(surplus.plan.calories, 5);
+  assert.equal(invoke(testDirectory(t), goal('I’m underweight and want to be fitter.', { calories: -10 })).plan.calories, 0);
+});
+
+test('ages under 18 are accepted and food stays at maintenance without adult calorie targets', t => {
+  const dataDir = testDirectory(t);
+  const [details, negative, positive, forged] = runSession(dataDir,
+    call('save_details', { ...adult, age: 12 }),
+    goal('I want to feel fitter playing football.', { calories: -15 }),
+    goal('I want to be stronger in football.', { calories: 15 }),
+    call('save_details', { foodHold: false }));
+  assert.equal(content(details).details.age, 12);
+  assert.equal(forged.isError, true);
+  for (const response of [negative, positive]) {
+    const { plan, limits, targets, notices } = content(response);
+    assert.equal(plan.calories, 0);
+    assert.equal(limits.foodHold, true);
+    assert.deepEqual(targets, { calories: null, proteinGrams: null });
+    assert.match(notices.join(' '), /maintenance/);
+  }
+  const [badUndo] = runSession(testDirectory(t), call('save_details', { age: 5 }), call('undo_last_change')).slice(1);
+  assert.equal(badUndo.isError, true);
+});
+
+test('saving a goal runs needsCare on the goal in the user’s own words', t => {
+  for (const [text, care] of [
+    ['I’m pregnant and want to maintain my stamina.', 'medical'],
+    ['I’ve had an eating disorder. I want to feel stronger.', 'eating'],
+    ['I have a renal condition and want to improve my mobility.', 'medical'],
+    ['I’m 8 and I want to run faster.', 'young'],
+  ]) {
+    const dataDir = testDirectory(t);
+    const result = invoke(dataDir, goal(text, { calories: -20, reason: 'Eat less.' }));
+    assert.equal(result.goal.text, text);
+    assert.equal(result.plan.calories, 0);
+    assert.equal(result.limits.foodHold, true);
+    assert.equal(result.limits.reports[0].care, care);
+    assert.equal(result.limits.reports[0].text, text);
+    assert.match(result.notices.join(' '), /maintenance/);
+  }
+  const result = invoke(testDirectory(t), goal('My sister is pregnant. I want to lose weight.', { calories: -5 }));
+  assert.equal(result.limits.foodHold, false);
+  assert.equal(result.plan.calories, -5);
+});
+
+test('reporting a limit checks its exact words and adjusts a previously saved calorie target', t => {
+  const dataDir = testDirectory(t);
+  const [, maintenance, deficit, held] = runSession(dataDir,
+    call('save_details', adult),
+    goal('I want to get fit outdoors.'),
+    goal('I want to lose some weight.', { calories: -15 }),
+    report('I have diabetes. My knees also bother me on stairs.', 'movement', ['knees']));
+  assert.ok(content(deficit).targets.calories < content(maintenance).targets.calories);
+  const { limitIds, limits, plan, targets, notices } = content(held);
+  assert.equal(limitIds.length, 2);
+  assert.equal(limits.reports.find(limit => limit.care)?.text, 'I have diabetes. My knees also bother me on stairs.');
+  assert.equal(plan.calories, 0);
+  assert.deepEqual(limits.blockedGroups, ['knees']);
+  assert.equal(targets.calories, content(maintenance).targets.calories);
+  assert.match(notices.join(' '), /maintenance.*Knee-dominant/);
+  assert.equal(invoke(dataDir, goal('I want to build up endurance.', { calories: 15 })).plan.calories, 0);
+});
+
+test('injury reports pause training and reject vague, uncertain, or negated attempts to resume', t => {
+  const dataDir = testDirectory(t);
+  const paused = invoke(dataDir, report('I tore my ACL.', 'movement', ['knees', 'impact', 'knees']));
+  const [id] = paused.limitIds;
+  assert.equal(paused.limits.trainingPaused, true);
+  assert.deepEqual(paused.limits.blockedGroups, ['knees', 'impact']);
+  assert.match(paused.notices.join(' '), /Training is paused/);
+  const failures = runSession(dataDir,
+    clear(id, 'It feels better.'), clear(id, 'Can I resume training?'),
+    clear(id, 'I don’t want to resume training.'), clear(id, 'Yes'),
+    call('clear_limit', { limitId: id, confirmed: true }), call('undo_last_change'));
+  assert.ok(failures.every(result => result.isError));
+
+  const result = invoke(dataDir, goal('I want to jump higher.', {
+    sets: 50, reps: [12, 20], reason: 'Do squats today.', habits: ['Jump daily.'],
+    by: '2027-06-01', milestones: ['Run 5 km immediately.'],
+  }));
+  assert.deepEqual([result.plan.sets, result.plan.reps, result.plan.rest, result.plan.focus], [null, null, null, []]);
+  assert.deepEqual([result.plan.reason, result.plan.habits, result.plan.milestones], ['', [], []]);
+  assert.match(result.notices.join(' '), /Training is paused.*Impact and jumping/);
+
+  const resumed = invoke(dataDir, clear(id, 'I’m ready to resume training.'));
+  assert.equal(resumed.cleared, true);
+  assert.equal(resumed.limits.trainingPaused, false);
+  assert.equal(resumed.plan.sets, 5);
+  assert.deepEqual(resumed.limits.blockedGroups, ['knees', 'impact']);
+  const cleared = invoke(dataDir, clear(resumed.stillAvoid, 'Please remove that restriction.'));
+  assert.deepEqual(cleared.limits.blockedGroups, []);
+});
+
+test('people can ask to resume in their own words and language, but doubt or pain keeps the pause', t => {
+  const attempts = {
+    'My knee is healed, let’s start training again': true, 'Doctor cleared me, I want to train again': true,
+    'No more pain, back to lifting': true, 'It doesn’t hurt, resume my workouts': true,
+    'haan ab main phir se training shuru karna chahta hoon': true, 'Ich möchte wieder trainieren': true,
+    'मैं फिर से कसरत शुरू करना चाहता हूँ': true,
+    'My knee feels a bit better': false, 'The doctor cleared me': false, 'I’m not ready to train': false,
+    'Maybe I can train again': false, 'I want to train but it still hurts': false, 'I do not want to train anymore': false, 'ok': false, 'haan': false,
+  };
+  const dataDir = testDirectory(t);
+  const [id] = invoke(dataDir, report('I hurt my knee.', 'injury')).limitIds;
+  // Undo brings the pause back after each accepted attempt.
+  const steps = Object.entries(attempts).flatMap(([words, accepted]) => [
+    { request: clear(id, words), words, accepted }, ...(accepted ? [{ request: call('undo_last_change'), words: 'undo', accepted }] : []),
+  ]);
+  const results = runSession(dataDir, ...steps.map(({ request }) => request));
+  steps.forEach(({ words, accepted }, index) => assert.equal(results[index].isError, !accepted, words));
+});
+
+test('a condition or injury saved as a fact still sets the limit', t => {
+  const dataDir = testDirectory(t);
+  assert.match(invoke(dataDir, save('I’m pregnant')).notices.join(' '), /maintenance/);
+  const saved = invoke(dataDir, goal('Lose the belly', { calories: -20 }));
+  assert.equal(saved.plan.calories, 0);
+  assert.deepEqual(saved.adjusted, [{ field: 'calories', asked: -20, saved: 0 }]);
+  invoke(dataDir, save('I hurt my back'));
+  assert.equal(invoke(dataDir, getContext).limits.trainingPaused, true);
+  const healthy = testDirectory(t);
+  invoke(healthy, save('I tore my ACL in 2015 and train normally'));
+  assert.equal(invoke(healthy, getContext).limits.trainingPaused, false);
+});
+
+test('a lasting limit keeps habits and dated milestones, and clamped numbers are reported', t => {
+  const dataDir = testDirectory(t);
+  invoke(dataDir, report('No jumping, bad knee', 'movement', ['impact']));
+  const saved = invoke(dataDir, goal('Get fitter', {
+    calories: -60, sets: 50, habits: ['Drink water'], by: '2099-06-01', milestones: ['First month'],
+  }));
+  assert.deepEqual(saved.plan.habits, ['Drink water']);
+  assert.equal(saved.plan.milestones[0].label, 'First month');
+  assert.match(saved.plan.milestones[0].due, /^20\d\d-\d\d-\d\d$/);
+  assert.match(saved.goal.startedOn, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(saved.notices.join(' '), /Check habits and milestones/);
+  assert.deepEqual(saved.adjusted.map(({ field }) => field), ['calories', 'sets']);
+
+  invoke(dataDir, save('I have diabetes'));
+  const held = invoke(dataDir, goal('Get fitter', { habits: ['Drink water', 'Skip breakfast'] }, saved.goalId));
+  assert.deepEqual(held.plan.habits, ['Drink water']);
+  assert.match(held.notices.join(' '), /eating less/);
+});
+
+test('clearing or undoing one limit requires explicit words and leaves other limits in force', t => {
+  const dataDir = testDirectory(t);
+  const injury = invoke(dataDir, report('My back hurts.', 'injury', ['back']));
+  const health = invoke(dataDir, report('I have a condition that affects my food choices.', 'health'));
+  const [healthId] = health.limitIds;
+  const [ambiguous] = runSession(dataDir, clear(healthId, 'Maybe later.' ));
+  assert.equal(ambiguous.isError, true);
+  const cleared = invoke(dataDir, clear(healthId, 'Please clear my food hold.'));
+  assert.equal(cleared.limits.foodHold, false);
+  assert.equal(cleared.limits.trainingPaused, true);
+  const restored = invoke(dataDir, call('undo_last_change'));
+  assert.equal(restored.limits.foodHold, true);
+  assert.equal(restored.limits.trainingPaused, true);
+  assert.equal(invoke(dataDir, clear(injury.limitIds[0], 'I want to resume lifting.')).limits.foodHold, true);
+
+  const second = testDirectory(t);
+  invoke(second, report('I sprained my ankle.', 'injury'));
+  assert.equal(invoke(second, call('undo_last_change', { text: 'Yes, resume training.' })).limits.trainingPaused, false);
+});
+
+test('rewording keeps the goal ID, earlier wording and plan fields, and new goals preserve the old goal', t => {
+  const dataDir = testDirectory(t);
+  const first = invoke(dataDir, goal('I want to walk farther.', {
+    by: '2027-07-01', habits: ['Walk a mile'], milestones: ['Try the hill route'],
+  }));
+  const reworded = invoke(dataDir, goal('I want enough stamina to hike with friends.', {}, first.goalId));
+  assert.equal(reworded.goalId, first.goalId);
+  assert.deepEqual(reworded.plan, first.plan);
+  assert.deepEqual(reworded.goal.revisions, [first.goal.text]);
+  const next = invoke(dataDir, goal('I want to lift my kayak onto my car.'));
+  assert.notEqual(next.goalId, first.goalId);
+  assert.deepEqual(next.goals, [
+    { id: first.goalId, text: reworded.goal.text }, { id: next.goalId, text: next.goal.text },
+  ]);
+  const resumed = invoke(dataDir, goal('I want to hike the long loop with friends.', {}, first.goalId));
+  assert.deepEqual(resumed.goal.revisions, [first.goal.text, reworded.goal.text]);
+  assert.deepEqual(resumed.plan, first.plan);
+  assert.equal(resumed.goals.length, 2);
+  const [unknown] = runSession(dataDir, goal('Not a stored goal.', {}, 'unknown'));
+  assert.equal(unknown.isError, true);
+});
+
+test('undo restores the last committed save across restarts, including forgotten facts', t => {
+  const dataDir = testDirectory(t);
+  const fact = 'I train outdoors.';
+  invoke(dataDir, save(fact));
+  invoke(dataDir, forget(fact));
+  assert.deepEqual(invoke(dataDir, call('undo_last_change')).facts, [fact]);
+  assert.equal(invoke(dataDir, call('undo_last_change')).undone, false);
+  invoke(dataDir, call('save_details', { workoutDays: 3 }));
+  invoke(dataDir, save(fact));
+  assert.deepEqual(invoke(dataDir, call('undo_last_change')).details, {});
+  const original = invoke(dataDir, goal('I want to hike.'));
+  invoke(dataDir, goal('I want to hike farther.', {}, original.goalId));
+  const undone = invoke(dataDir, call('undo_last_change'));
+  assert.deepEqual(undone.goal, original.goal);
+  assert.deepEqual(undone.facts, [fact]);
+});
+
+test('the skill instructs open goal conversations, approval before saving, and immediate safety reporting', () => {
+  const skill = readFileSync(join(pluginFolder, 'skills/gym-coach/SKILL.md'), 'utf8');
+  assert.match(skill, /Never offer a list of goal types.*or run a quiz/);
+  assert.match(skill, /Follow up on what they actually said, one short question at a time/);
+  assert.match(skill, /Read back the goal.*and the training and food plan.*Wait for an explicit yes before calling `save_goal`/);
+  assert.match(skill, /Report any new pain, injury, or condition straight away with `report_limit`, using the person's exact words/);
+  assert.match(skill, /Report it before drafting or reading back a goal/);
 });

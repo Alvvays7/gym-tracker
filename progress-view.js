@@ -1,4 +1,4 @@
-import { calorieTarget, dayKey } from './planner.js';
+import { calorieTarget, dayKey } from './plugin/lib/planner.js';
 import {
   between, calorieAverage, calorieBars, calorieDays, change, chartDates, convert, dayFromNumber, dayNumber,
   isBodyWeight, localDate, niceTicks, strengthHistory, weightTrend,
