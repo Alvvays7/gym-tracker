@@ -2,7 +2,7 @@ import { calorieTarget, dayKey } from './plugin/lib/planner.js';
 import {
   between, calorieAverage, calorieBars, calorieDays, change, chartDates, convert, dayFromNumber, dayNumber,
   isBodyWeight, localDate, niceTicks, strengthHistory, weightTrend,
-} from './progress.js';
+} from './plugin/lib/progress.js';
 
 const byId = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });

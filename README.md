@@ -18,7 +18,12 @@ pauses training suggestions until you ask to resume, in your own words and
 language. Movements that were off because of it stay off until you clear them
 too. Food holds keep the plan at maintenance.
 
-The plugin stores goals, details, limits, preferences, and the last undo in
+Tell it what you did or ate, such as “bench 60 kg, 8, 8, 7” or “two rotis and a
+katori of dal”. It reads the entry back, saves it after your yes, and says what
+improved. It also logs body weight, habits, pain, and how a session felt. You can
+undo the last change, or correct or delete any entry.
+
+The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can
 be undone until the next change.

@@ -22,7 +22,7 @@ const labels = (value, length) => Array.isArray(value)
   ? [...new Set(value.map((label) => words(label, length)).filter(Boolean))].slice(0, 3)
   : [];
 
-function validDate(value) {
+export function validDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const time = Date.parse(value);
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? value : null;

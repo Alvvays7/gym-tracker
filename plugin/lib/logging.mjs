@@ -1,0 +1,404 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { coachingContext, groupsFor, recordLimits } from './coaching.mjs';
+import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
+import { dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
+import { convert, dayFromNumber, dayNumber, localDate, weightTrend } from './progress.js';
+import { choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
+import { bodyweightMoves, improvements, lastSets } from './workout-log.js';
+
+const units = ['kg', 'lb'];
+export const bodyAreas = ['neck', 'shoulder', 'elbow', 'wrist', 'chest', 'upper back', 'lower back', 'hip', 'knee', 'ankle', 'foot', 'other'];
+
+const setFields = {
+  weight: number(0, 2000), reps: integer(1, 999), seconds: integer(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
+};
+// How the day went. Exact weights and bad-day sessions depend on these.
+const workoutFields = {
+  title: text(80), felt: choice(['easy', 'right', 'hard']), minutes: integer(1, 1440), shortened: flag,
+  sleepHours: number(0, 24), energy: choice(['low', 'normal', 'high']), note: text(600),
+};
+const nutrition = {
+  calories: orNull(number(0, 10_000)), protein: orNull(number(0, 1500)), carbs: orNull(number(0, 1500)), fat: orNull(number(0, 1500)),
+};
+const itemFields = { name: text(120), amount: number(0.01, 100_000), unit: text(20), ...nutrition };
+const mealFields = { label: text(120), ...nutrition, estimated: flag, assumption: text(400) };
+
+const loggedExercise = { name: text(80), unit: choice(units), sets: list(object(setFields), 1) };
+const painInput = { text: text(600), area: choice(bodyAreas), exercise: text(80) };
+
+export const loggingTools = [
+  tool('log_workout', 'Save training the user did, after they confirm it. One entry per set. Leave weight out only if they didn’t say it; bodyweight is 0. '
+    + 'repsLeft is how many more reps they had in them. For more exercises in the same session use addTo. To correct a saved workout use workoutId; exercises then replaces the whole list.',
+  object({
+    exercises: list(object(loggedExercise, ['name', 'sets']), 1), ...workoutFields, day: date,
+    pain: object(painInput, ['text']), addTo: string, workoutId: string, again: flag,
+  })),
+  tool('log_meal', 'Save food the user had, after they confirm it. Prefer items with amounts; the totals are added up here. Use null for numbers nobody knows. '
+    + 'Set estimated for guesses and say what you assumed. copyOf repeats an earlier meal, scaled by portion. To correct a saved meal use mealId; items then replaces the whole list.',
+  object({ ...mealFields, items: list(object(itemFields, ['name']), 1), day: date, copyOf: string, portion: number(0.1, 10), mealId: string, again: flag })),
+  tool('log_weight', 'Save a body weight the user told you. One per day; a new one replaces that day’s.',
+    object({ weight: number(1, 1000), unit: choice(units), day: date }, ['weight', 'unit'])),
+  tool('check_off', 'Mark habits or milestones from the current goal as done, using their saved wording. Use done: false to untick.',
+    object({ habits: list(string, 1, 3), milestones: list(string, 1, 3), day: date, done: flag })),
+  tool('get_log', 'Look up saved entries, newest first, when the recent ones in the coaching context aren’t enough.',
+    object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
+  tool('delete_entry', 'Delete one logged workout, meal, body weight, or pain report by ID when the user asks.', object({ id: string }, ['id']), true),
+];
+loggingTools.find(({ name }) => name === 'get_log').annotations.readOnlyHint = true;
+
+const storedSet = object({
+  weight: orNull(setFields.weight), reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft,
+}, ['weight']);
+const stored = {
+  workouts: object({
+    id: string, day: date, ...workoutFields, exercises: list(object({ ...loggedExercise, sets: list(storedSet, 1, 200) }, ['name', 'unit', 'sets']), 1, 200),
+  }, ['id', 'day', 'exercises']),
+  meals: object({ id: string, day: date, ...mealFields, partial: flag, items: list(object(itemFields, ['name', 'amount', 'unit']), 1) }, ['id', 'day', 'label', ...nutrients]),
+  weights: object({ id: string, day: date, kg: number(20, 400), unit: choice(units) }, ['id', 'day', 'kg', 'unit']),
+  pain: object({ id: string, day: date, ...painInput, workoutId: string }, ['id', 'day', 'text']),
+  ticks: object({ goalId: string, kind: choice(['habit', 'milestone']), label: string, day: date }, ['goalId', 'kind', 'label', 'day']),
+};
+
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [] });
+const storedLog = object(Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), Object.keys(stored));
+export const validLog = log => !problem(storedLog, log, 'log');
+
+const byDay = (first, second) => first.day.localeCompare(second.day);
+const find = (entries, id, what) => {
+  const entry = entries.find(item => item.id === id);
+  if (!entry) throw new Error('No saved ' + what + ' has that ID. Use get_log to find it.');
+  return entry;
+};
+const given = fields => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+const pick = (fields, keys) => given(Object.fromEntries(Object.keys(keys).map(key => [key, fields[key]])));
+
+function entryDay(day, now) {
+  const today = dayKey(now);
+  if (day && day > today) throw new Error('That day hasn’t happened yet. Today is ' + today + '.');
+  return day ?? today;
+}
+
+// The shared progress code works on single sets with a time, and only on sets with reps and a known weight.
+function repSets(workouts) {
+  return [...workouts].sort(byDay).flatMap(({ day, exercises }) => {
+    const noon = localDate(day).getTime() + 43_200_000;
+    return exercises.flatMap(({ name, unit, sets }) => sets.filter(set => set.reps && set.weight !== null)
+      .map((set, index) => ({ exercise: name, weight: set.weight, unit, reps: set.reps, loggedAt: noon + index })));
+  });
+}
+
+function describeSet(set, unit) {
+  const load = set.weight === null ? 'weight unknown' : set.weight ? set.weight + ' ' + unit : '';
+  const work = [set.reps && (load || 'bodyweight') + ' x ' + set.reps, set.seconds && (set.seconds % 60 ? set.seconds + ' s' : set.seconds / 60 + ' min'),
+    set.distanceKm && set.distanceKm + ' km'].filter(Boolean).join(', ');
+  return work + (!set.reps && load ? ' with ' + load : '') + (set.repsLeft === undefined ? '' : ' (' + set.repsLeft + ' left)');
+}
+
+const describeWorkout = ({ exercises, ...workout }) => ({
+  ...workout, exercises: Object.fromEntries(exercises.map(({ name, unit, sets }) => [name, sets.map(set => describeSet(set, unit))])),
+});
+
+function readExercises(exercises, workouts) {
+  const newest = [...workouts].sort(byDay).reverse().flatMap(workout => workout.exercises);
+  return exercises.reduce((all, { name, unit, sets }) => {
+    const key = exerciseKey(name);
+    const known = newest.find(exercise => exerciseKey(exercise.name) === key);
+    const bare = sets.find(set => !set.reps && !set.seconds && !set.distanceKm);
+    if (bare) throw new Error(name + ' needs reps, seconds, or a distance for every set.');
+    const entry = {
+      name: known?.name ?? name.trim(), unit: unit ?? known?.unit ?? newest[0]?.unit ?? 'kg',
+      sets: sets.map(set => given({ ...set, weight: set.weight ?? (!set.reps || bodyweightMoves.test(name) ? 0 : null) })),
+    };
+    return addSets(all, entry);
+  }, []);
+}
+
+// The same exercise mentioned twice is one exercise with more sets, as long as the unit matches.
+function addSets(exercises, entry) {
+  const same = exercises.find(exercise => exerciseKey(exercise.name) === exerciseKey(entry.name) && exercise.unit === entry.unit);
+  if (!same) return [...exercises, entry];
+  same.sets.push(...entry.sets);
+  return exercises;
+}
+
+const heaviest = sets => Math.max(0, ...sets.map(set => convert(set.weight, set.unit, 'kg')));
+
+function workoutChecks(workout, earlier) {
+  return workout.exercises.flatMap(({ name, unit, sets }) => {
+    const known = sets.filter(set => set.reps && set.weight !== null).map(set => ({ ...set, unit }));
+    const before = heaviest(lastSets(earlier, name));
+    const now = heaviest(known);
+    return [
+      sets.some(set => set.weight === null) && 'No weight was given for ' + name + '. Ask, then correct it.',
+      before && now && (now > before * 1.4 && now - before > 10 || now < before * 0.4)
+        && name + ' is very different from last time (' + Math.round(convert(before, 'kg', unit)) + ' to ' + Math.round(convert(now, 'kg', unit)) + ' ' + unit + '). Make sure it’s right.',
+    ].filter(Boolean);
+  });
+}
+
+// Pain stays in the log after its limit is cleared, so patterns can be found later.
+export function recordPain(state, pain, day = dayKey(), workoutId) {
+  const words = pain.text.trim();
+  if (state.log.pain.some(entry => entry.day === day && entry.text === words)) return;
+  state.log.pain.push(given({ id: randomUUID(), day, text: words, area: pain.area, exercise: pain.exercise, workoutId }));
+  state.log.pain.sort(byDay);
+}
+
+const isRepeat = (entries, entry) => entries.find(item => isDeepStrictEqual({ ...item, id: null }, { ...entry, id: null }));
+
+function logWorkout(state, args, now) {
+  const { workouts } = state.log;
+  const { workoutId, addTo, again, pain, exercises } = args;
+  if (workoutId && addTo) throw new Error('Use workoutId to correct a workout or addTo to add to it, not both.');
+  if (!workoutId && !addTo && !exercises) throw new Error('Say what they did in exercises.');
+  const saved = workoutId || addTo ? find(workouts, workoutId ?? addTo, 'workout') : null;
+  const done = exercises && readExercises(exercises, workouts);
+  const day = saved && !args.day ? saved.day : entryDay(args.day, now);
+  const entry = {
+    id: saved?.id ?? randomUUID(), day, ...pick(saved ?? {}, workoutFields), ...pick(args, workoutFields),
+    exercises: addTo && done ? done.reduce(addSets, structuredClone(saved.exercises)) : done ?? saved.exercises,
+  };
+  const repeat = !saved && !again && isRepeat(workouts, entry);
+  if (repeat) return { saved: false, alreadySaved: repeat.id, hint: 'The same workout is already saved for that day. If they really did it twice, use again.' };
+
+  if (saved) workouts[workouts.indexOf(saved)] = entry;
+  else workouts.push(entry);
+  workouts.sort(byDay);
+  if (pain) {
+    recordPain(state, pain, day, entry.id);
+    // Old pain is history. Pain from the last few days pauses training like any other report.
+    if (dayNumber(dayKey(now)) - dayNumber(day) <= 3) recordLimits(state, pain.text.trim(), 'injury', pain.exercise ? groupsFor(pain.exercise) : []);
+  }
+
+  const earlier = repSets(workouts.filter(workout => workout.day < day));
+  const { limits, notices } = coachingContext(state);
+  const avoided = entry.exercises.filter(({ name }) => groupsFor(name).some(group => limits.blockedGroups.includes(group))).map(({ name }) => name);
+  return {
+    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: improvements(repSets([entry]), earlier),
+    check: [...workoutChecks(entry, earlier), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
+  };
+}
+
+function foodDay(meals, day) {
+  const eaten = meals.filter(meal => meal.day === day);
+  return { ...foodTotals(eaten.map(createFood)), unknown: eaten.filter(meal => meal.calories === null || meal.partial).length };
+}
+
+// Calorie counts and weight trends can do harm to someone with an eating disorder.
+const hidesNumbers = state => state.limits.some(({ care }) => care === 'eating');
+const hidden = 'Food and weight numbers are hidden because of a reported eating disorder. Keep the conversation away from them.';
+
+function foodSummary(state, day) {
+  const { targets, limits } = coachingContext(state);
+  const eaten = foodDay(state.log.meals, day);
+  const left = (target, had) => (target === null || limits.foodHold ? null : Math.round(target - (had ?? 0)));
+  return { day, eaten, targets, left: { calories: left(targets.calories, eaten.calories), protein: left(targets.proteinGrams, eaten.protein) } };
+}
+
+function logMeal(state, args, now) {
+  const { meals } = state.log;
+  const { mealId, copyOf, portion = 1, again } = args;
+  if (mealId && copyOf) throw new Error('Use mealId to correct a meal or copyOf to repeat one, not both.');
+  if (portion !== 1 && !copyOf) throw new Error('portion only works with copyOf. Otherwise give the amounts they had.');
+  if (copyOf && (args.items || nutrients.some(key => Object.hasOwn(args, key)))) throw new Error('copyOf already brings the numbers. Use portion to change the size.');
+  const saved = mealId ? find(meals, mealId, 'meal') : null;
+  const source = copyOf ? find(meals, copyOf, 'meal') : null;
+  const base = saved ?? source;
+  if (!base && !args.label) throw new Error('Give the meal a short label.');
+
+  const entry = {
+    id: saved?.id ?? randomUUID(), day: saved && !args.day ? saved.day : entryDay(args.day, now),
+    ...Object.fromEntries(nutrients.map(key => [key, null])), ...pick(base ?? {}, { ...mealFields, partial: flag, items: true }), ...pick(args, mealFields),
+  };
+  let foods = args.items?.map(createFood);
+  if (source) {
+    foods = (source.items ?? [source]).map(createFood);
+    scaleFoods(foods, portion);
+    if (!source.items) Object.assign(entry, foodTotals(foods));
+  }
+  if (args.items || source?.items) {
+    entry.items = plainFoods(foods);
+    Object.assign(entry, foodTotals(foods));
+    delete entry.partial;
+    if (entry.calories !== null && entry.items.some(item => item.calories === null)) entry.partial = true;
+  } else if (saved?.items && nutrients.some(key => Object.hasOwn(args, key))) {
+    // New totals no longer match the old food list.
+    delete entry.items;
+    delete entry.partial;
+  }
+
+  const repeat = !saved && !again && isRepeat(meals, entry);
+  if (repeat) return { saved: false, alreadySaved: repeat.id, hint: 'The same meal is already saved for that day. If they had it twice, use again.' };
+  if (saved) meals[meals.indexOf(saved)] = entry;
+  else meals.push(entry);
+  meals.sort(byDay);
+
+  if (hidesNumbers(state)) {
+    return { saved: true, mealId: entry.id, meal: { id: entry.id, day: entry.day, label: entry.label }, check: [], notices: [...coachingContext(state).notices, hidden] };
+  }
+  const { calories, protein, carbs, fat } = entry;
+  const fromMacros = [protein, carbs, fat].includes(null) ? null : 4 * protein + 4 * carbs + 9 * fat;
+  const check = [
+    calories !== null && fromMacros !== null && Math.abs(fromMacros - calories) > Math.max(60, calories * 0.25)
+      && 'The protein, carbs, and fat add up to about ' + Math.round(fromMacros) + ' kcal, not ' + calories + '. Check them unless it has alcohol or a lot of fibre.',
+    calories === null && 'No calories are saved for this meal, so the day’s total is incomplete.',
+    entry.partial && 'Some foods have no calories, so the total is too low.',
+  ].filter(Boolean);
+  return { saved: true, mealId: entry.id, meal: entry, check, ...foodSummary(state, entry.day), notices: coachingContext(state).notices };
+}
+
+// The newest weigh-in is the weight the targets use.
+function useLatestWeight(state) {
+  const latest = state.log.weights.at(-1);
+  if (latest) state.details.weight = Math.round(latest.kg * 10) / 10;
+  else delete state.details.weight;
+}
+
+export function recordWeight(state, kg, unit = state.log.weights.at(-1)?.unit ?? 'kg', day = dayKey()) {
+  const { weights } = state.log;
+  const same = weights.find(entry => entry.day === day);
+  const entry = { id: same?.id ?? randomUUID(), day, kg: Math.round(kg * 100) / 100, unit };
+  state.log.weights = [...weights.filter(item => item !== same), entry].sort(byDay);
+  useLatestWeight(state);
+  return entry;
+}
+
+const rounded = value => Math.round(value * 10) / 10;
+
+function weightSummary(weights) {
+  const latest = weights.at(-1);
+  if (!latest) return null;
+  const trend = weightTrend(weights, latest.unit);
+  const now = trend.at(-1);
+  const before = trend.filter(({ day }) => dayNumber(now.day) - dayNumber(day) >= 21 && dayNumber(now.day) - dayNumber(day) <= 42).at(-1);
+  return {
+    latest: rounded(now.weight), unit: latest.unit, day: latest.day, weekAverage: rounded(now.value),
+    ...(before ? { averageChange: rounded(now.value - before.value), since: before.day } : {}),
+  };
+}
+
+function logWeight(state, { weight, unit, day }, now) {
+  const kg = convert(weight, unit, 'kg');
+  if (kg < 20 || kg > 400) throw new Error('That body weight looks wrong. Check the number and the unit.');
+  const on = entryDay(day, now);
+  const before = state.log.weights.filter(entry => entry.day < on).at(-1);
+  const entry = recordWeight(state, kg, unit, on);
+  if (hidesNumbers(state)) return { saved: true, weightId: entry.id, check: [], notices: [...coachingContext(state).notices, hidden] };
+  const jump = before && dayNumber(on) - dayNumber(before.day) <= 14 && Math.abs(kg - before.kg) / before.kg > 0.05;
+  return {
+    saved: true, weightId: entry.id, weight: weightSummary(state.log.weights),
+    check: jump ? ['That’s more than 5% different from ' + before.day + '. Check the number and the unit.'] : [], notices: coachingContext(state).notices,
+  };
+}
+
+const plain = label => label.trim().toLowerCase().replace(/\s+/g, ' ');
+const ticksFor = (state, kind) => state.log.ticks.filter(tick => tick.kind === kind && tick.goalId === state.activeGoalId);
+
+function habitSummary(state, now) {
+  const today = dayKey(now);
+  const start = dayFromNumber(dayNumber(today) - 6);
+  return (coachingContext(state).plan?.habits ?? []).map(label => {
+    const days = ticksFor(state, 'habit').filter(tick => tick.label === label).map(tick => tick.day);
+    return { label, doneToday: days.includes(today), daysOfLast7: days.filter(day => day >= start && day <= today).length };
+  });
+}
+
+function milestoneSummary(state) {
+  return (coachingContext(state).plan?.milestones ?? []).map(({ label, due }) => ({
+    label, due, doneOn: ticksFor(state, 'milestone').find(tick => tick.label === label)?.day ?? null,
+  }));
+}
+
+function checkOff(state, { habits = [], milestones = [], day, done = true }, now) {
+  const goal = state.goals.find(({ id }) => id === state.activeGoalId);
+  if (!goal) throw new Error('There’s no goal yet, so there are no habits or milestones to tick.');
+  if (!habits.length && !milestones.length) throw new Error('Say which habit or milestone.');
+  const on = entryDay(day, now);
+  const match = (labels, options, kind) => labels.map(label => {
+    const found = options.find(option => plain(option) === plain(label));
+    if (!found) throw new Error('“' + label + '” isn’t a saved ' + kind + '. ' + (options.length ? 'Choose from: ' + options.join('; ') + '.' : 'The plan has none.'));
+    return { goalId: goal.id, kind, label: found, day: on };
+  });
+  for (const tick of [...match(habits, goal.plan.habits, 'habit'), ...match(milestones, goal.plan.milestones, 'milestone')]) {
+    // A milestone happens once. A habit can be ticked once a day.
+    const same = item => item.goalId === tick.goalId && item.kind === tick.kind && item.label === tick.label && (tick.kind === 'milestone' || item.day === on);
+    const already = state.log.ticks.some(same);
+    if (done && !already) state.log.ticks.push(tick);
+    if (!done && already) state.log.ticks = state.log.ticks.filter(item => !same(item));
+  }
+  return { saved: true, habits: habitSummary(state, now), milestones: milestoneSummary(state) };
+}
+
+function deleteEntry(state, { id }) {
+  const { log } = state;
+  const kind = ['workouts', 'meals', 'weights', 'pain'].find(key => log[key].some(entry => entry.id === id));
+  if (!kind) return { deleted: false };
+  const entry = log[kind].find(item => item.id === id);
+  log[kind] = log[kind].filter(item => item !== entry);
+  if (kind === 'workouts') log.pain = log.pain.filter(({ workoutId }) => workoutId !== id);
+  if (kind === 'weights') useLatestWeight(state);
+  return { deleted: true, kind, entry: kind === 'workouts' ? describeWorkout(entry) : entry, notices: coachingContext(state).notices };
+}
+
+export function changeLog(state, name, args, now = new Date()) {
+  const schema = loggingTools.find(tool => tool.name === name).inputSchema;
+  const found = problem(schema, args);
+  if (found) throw new Error(found);
+  return { log_workout: logWorkout, log_meal: logMeal, log_weight: logWeight, check_off: checkOff, delete_entry: deleteEntry }[name](state, args, now);
+}
+
+export function readLog(state, args) {
+  const found = problem(loggingTools.find(({ name }) => name === 'get_log').inputSchema, args);
+  if (found) throw new Error(found);
+  const { kind, from = '', to = '9999', exercise, limit = 20 } = args;
+  const { log } = state;
+  let entries = kind === 'habits' ? log.ticks.filter(tick => tick.kind === 'habit').map(({ label, day }) => ({ label, day })).sort(byDay) : log[kind];
+  entries = entries.filter(({ day }) => day >= from && day <= to);
+  if (exercise && kind === 'workouts') {
+    const key = exerciseKey(exercise);
+    entries = entries.map(workout => ({ ...workout, exercises: workout.exercises.filter(({ name }) => exerciseKey(name) === key) }))
+      .filter(({ exercises }) => exercises.length);
+  }
+  const newest = entries.slice(-limit).reverse();
+  return { kind, total: entries.length, entries: kind === 'workouts' ? newest.map(describeWorkout) : newest };
+}
+
+// Meals they have had more than once lately, so "my usual breakfast" has something to point at.
+function usualMeals(meals, today) {
+  const counts = new Map();
+  for (const meal of meals.filter(({ day }) => dayNumber(today) - dayNumber(day) <= 30)) {
+    const key = plain(meal.label);
+    counts.set(key, { times: (counts.get(key)?.times ?? 0) + 1, meal });
+  }
+  return [...counts.values()].filter(({ times }) => times > 1).sort((first, second) => second.times - first.times).slice(0, 5)
+    .map(({ times, meal }) => ({ mealId: meal.id, label: meal.label, calories: meal.calories, times }));
+}
+
+export function logContext(state, now = new Date()) {
+  const { log } = state;
+  const today = dayKey(now);
+  const past = dayFromNumber(dayNumber(today) - 7);
+  const days = [...new Set(log.meals.map(meal => meal.day))].filter(day => day >= past && day < today).map(day => foodDay(log.meals, day));
+  const complete = days.filter(({ calories, unknown }) => calories !== null && !unknown);
+  const { eaten, left } = foodSummary(state, today);
+  const week = startOfWeek(now);
+  const quiet = hidesNumbers(state);
+  const eatenToday = log.meals.filter(({ day }) => day === today);
+  return {
+    today: today + ' ' + new Intl.DateTimeFormat('en', { weekday: 'long' }).format(now),
+    training: {
+      daysThisWeek: new Set(log.workouts.filter(({ day }) => day >= week && day <= today).map(({ day }) => day)).size,
+      recent: log.workouts.slice(-6).reverse().map(describeWorkout),
+    },
+    food: quiet ? { today: { meals: eatenToday.map(({ id, label }) => ({ id, label })) }, note: hidden } : {
+      today: { eaten, left, meals: eatenToday.map(({ id, label, calories, protein }) => ({ id, label, calories, protein })) },
+      last7Days: { daysWithFullCalories: complete.length, averageCalories: complete.length ? Math.round(complete.reduce((sum, { calories }) => sum + calories, 0) / complete.length) : null },
+      usual: usualMeals(log.meals, today),
+    },
+    bodyWeight: quiet ? null : weightSummary(log.weights),
+    habits: habitSummary(state, now),
+    milestones: milestoneSummary(state),
+    recentPain: log.pain.filter(({ day }) => dayNumber(today) - dayNumber(day) <= 60).slice(-6).reverse(),
+  };
+}

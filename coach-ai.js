@@ -1,6 +1,6 @@
 import { recordedGoalProgress } from './check-in.js';
 import { jsonObjects } from './photo-handoff.js';
-import { progressSummary } from './progress.js';
+import { progressSummary } from './plugin/lib/progress.js';
 import { readPlan } from './plugin/lib/goal.js';
 import { calorieTarget, dayKey, movementGroups, proteinTarget, startOfWeek, trainingDays } from './plugin/lib/planner.js';
 

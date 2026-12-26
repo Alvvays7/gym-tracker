@@ -1,7 +1,7 @@
-import { dayKey, exerciseKey } from './plugin/lib/planner.js';
+import { dayKey, exerciseKey } from './planner.js';
 
 const inKg = (set) => set.weight * (set.unit === 'lb' ? 0.45359237 : 1);
-const bodyweightMoves = /\b(?:push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|sit[- ]?ups?|dips?|planks?|crunch(?:es)?|burpees?|mountain climbers?|(?:hanging )?leg raises?|dead bugs?|bird dogs?)\b/i;
+export const bodyweightMoves = /\b(?:push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|sit[- ]?ups?|dips?|planks?|crunch(?:es)?|burpees?|mountain climbers?|(?:hanging )?leg raises?|dead bugs?|bird dogs?)\b/i;
 
 // The sets from the most recent day this exercise was logged, in the order they were done.
 export function lastSets(sets, name) {

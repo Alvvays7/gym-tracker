@@ -15,12 +15,12 @@ import { classify, isQuestion, nutritionLookups, profileFromMessage, restriction
 import {
   createFood, foodTotals, foodValue, hasSavedMeal, nutrients, plainFoods, portions, reusableMeal, scaleFoods,
   setFoodValue, withSavedMeal, withoutSavedMeal,
-} from './meal-foods.js';
+} from './plugin/lib/meal-foods.js';
 import { mealPhotoPrompt, mealTextPrompt, readMealEstimate } from './photo-handoff.js';
 import {
   carryWeight, completedSets, createExercise, createWorkout, improvements, isComplete, mergeSession, workoutNote,
-} from './workout-log.js';
-import { convert, emptyWeights, isBodyWeight, progressSummary, withWeight, withoutWeight } from './progress.js';
+} from './plugin/lib/workout-log.js';
+import { convert, emptyWeights, isBodyWeight, progressSummary, withWeight, withoutWeight } from './plugin/lib/progress.js';
 import { createProgress } from './progress-view.js';
 import { createScanner } from './barcode-view.js';
 import { photoProviders, readApiKey, requestCoachReply, requestMealEstimate } from './photo-provider.js';

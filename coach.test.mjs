@@ -3,7 +3,7 @@ import test from 'node:test';
 import { classify, nutritionLookups, profileFromMessage, restrictionsFromMessage, workoutSets } from './coach-input.js';
 import {
   createFood, foodTotals, foodValue, hasSavedMeal, plainFoods, scaleFoods, setFoodValue, withSavedMeal, withoutSavedMeal,
-} from './meal-foods.js';
+} from './plugin/lib/meal-foods.js';
 import { mealFixPrompt, mealPhotoPrompt, mealTextPrompt, readMealEstimate } from './photo-handoff.js';
 import { photoProviders, readApiKey, requestCoachReply, requestMealEstimate } from './photo-provider.js';
 import { addNotes, coachContext, coachRequest, readCoachReply } from './coach-ai.js';
@@ -16,10 +16,10 @@ import { hasValidCheck, readBarcode, readCode } from './barcode.js';
 import { findProduct, readProduct } from './product-lookup.js';
 import {
   calorieAverage, calorieBars, calorieDays, chartDates, niceTicks, progressSummary, strengthHistory, weightTrend, withWeight,
-} from './progress.js';
+} from './plugin/lib/progress.js';
 import {
   carryWeight, completedSets, createExercise, createWorkout, improvements, lastSets, mergeSession, workoutNote,
-} from './workout-log.js';
+} from './plugin/lib/workout-log.js';
 
 const monday = new Date(2026, 11, 21, 12);
 const tuesday = new Date(2026, 11, 22, 12);
@@ -339,6 +339,9 @@ const logged = (exercise, weight, reps, date, unit = 'kg') => ({ exercise, weigh
 test('fills a workout with the last numbers for each exercise', () => {
   assert.equal(exerciseKey('DB Bench-Press'), exerciseKey('bench press, dumbbells'));
   assert.notEqual(exerciseKey('Leg press'), exerciseKey('Leg curl'));
+  assert.equal(exerciseKey('Bench Presses'), exerciseKey('bench press'));
+  assert.equal(exerciseKey('Pushups'), exerciseKey('push-up'));
+  assert.equal(exerciseKey('Dead lifts'), exerciseKey('deadlift'));
   const sets = [logged('Bench press', 50, 5, 14), logged('Bench Press', 60, 8, 18), logged('bench press', 62.5, 9, 18)];
   assert.deepEqual(lastSets(sets, 'Bench press').map((set) => set.weight), [60, 62.5]);
   const bench = createExercise({ name: 'Bench press', sets: 3, reps: '8–12', weight: '65 kg' }, sets);

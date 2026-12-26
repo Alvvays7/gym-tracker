@@ -1,4 +1,4 @@
-import { createFood, foodTotals, nutrients } from './meal-foods.js';
+import { createFood, foodTotals, nutrients } from './plugin/lib/meal-foods.js';
 
 const limits = { calories: 10000, protein: 1500, carbs: 1500, fat: 1500 };
 

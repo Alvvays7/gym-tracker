@@ -11,9 +11,10 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
 } from './lib/coaching.mjs';
+import { bodyAreas, changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
 
-const dataVersion = 2;
-const pluginVersion = '0.2.0';
+const dataVersion = 3;
+const pluginVersion = '0.3.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -26,7 +27,7 @@ const factInput = {
 const tools = [
   {
     name: 'get_coach_context',
-    description: 'Read saved facts, details, goals, the current plan, safety limits, targets, and missing details.',
+    description: 'Read saved facts, details, goals, the plan, safety limits, targets, today’s date, and recent training, food, body weight, habits, and pain.',
     inputSchema: { type: 'object', additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -43,7 +44,13 @@ const tools = [
     annotations: { destructiveHint: true, openWorldHint: false },
   },
   ...coachingTools,
+  ...loggingTools,
 ];
+const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
+
+function validData({ log, ...coaching } = {}) {
+  return validState(coaching) && validLog(log);
+}
 
 function readData(dataDir) {
   const dataPath = join(dataDir, 'data.json');
@@ -51,7 +58,7 @@ function readData(dataDir) {
   try {
     entry = lstatSync(dataPath);
   } catch (error) {
-    if (error.code === 'ENOENT') return { state: emptyState(), undo: null };
+    if (error.code === 'ENOENT') return { state: newState(), undo: null, undoOf: null };
     throw error;
   }
   if (!entry.isFile()) throw new Error('~/.gym-coach/data.json must be a regular file.');
@@ -68,12 +75,18 @@ function readData(dataDir) {
     throw new Error('Coaching memory uses a newer data format. Update the Gym Coach plugin to read or change it.');
   }
   if (data?.version === dataVersion) {
-    const { version, undo, ...state } = data;
-    if (validState(state) && (undo === null || validState(undo))) return { state, undo };
+    const { version, undo, undoOf, ...state } = data;
+    if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
+  } else if (data?.version === 2) {
+    // Version 2 had goals and limits, but no log yet.
+    const { version, undo, ...coaching } = data;
+    if (validState(coaching) && (undo === null || validState(undo))) {
+      return { state: { ...coaching, log: emptyLog() }, undo: undo && { ...undo, log: emptyLog() }, undoOf: undo && 'an earlier change' };
+    }
   } else if (Array.isArray(data?.facts) && data.facts.every(fact => typeof fact === 'string')) {
     const versioned = Object.hasOwn(data, 'version');
     if (Object.keys(data).length === (versioned ? 2 : 1) && (!versioned || data.version === 1)) {
-      return { state: emptyState(data.facts), undo: null };
+      return { state: newState(data.facts), undo: null, undoOf: null };
     }
   }
   throw new Error(invalidData);
@@ -156,10 +169,22 @@ function changeFact(state, name, fact) {
   return { fact, removed: index !== -1 };
 }
 
+const isLogging = name => loggingTools.some(tool => tool.name === name);
+const isFact = name => name === 'remember_fact' || name === 'forget_fact';
+
+// Keep the pain history and weigh-ins in step when they arrive through another tool.
+function followUp(state, before, name, args) {
+  if (name === 'save_details' && args.weight >= 20 && args.weight <= 400) recordWeight(state, args.weight);
+  const known = new Set(before.limits.map(({ id }) => id));
+  const reported = name === 'report_limit' && args.kind === 'injury'
+    ? [{ text: args.text, exercise: args.exercise, area: bodyAreas.includes(args.area) ? args.area : args.area && 'other' }]
+    : name === 'clear_limit' ? [] : state.limits.filter(({ id, kind }) => kind === 'injury' && !known.has(id));
+  for (const { text, area, exercise } of reported) recordPain(state, { text, area, exercise: exercise?.slice(0, 80) });
+}
+
 async function changeData(dataDir, name, args) {
   return withDataLock(dataDir, ownerPath => {
-    const { state, undo } = readData(dataDir);
-    const coaching = name !== 'remember_fact' && name !== 'forget_fact';
+    const { state, undo, undoOf } = readData(dataDir);
     let next = structuredClone(state);
     let previous = state;
     let result;
@@ -168,15 +193,18 @@ async function changeData(dataDir, name, args) {
       if (!undo) return { undone: false, ...coachingContext(state) };
       next = undo;
       previous = null;
-      result = { undone: true };
+      result = { undone: true, change: undoOf };
+    } else if (isLogging(name)) {
+      result = changeLog(next, name, args);
     } else {
-      result = coaching ? changeCoaching(next, name, args) : changeFact(next, name, args.fact);
+      result = isFact(name) ? changeFact(next, name, args.fact) : changeCoaching(next, name, args);
+      followUp(next, state, name, args);
     }
     enforcePlan(next);
     if (name === 'undo_last_change' || !isDeepStrictEqual(next, state)) {
-      writeData(dataDir, ownerPath, { version: dataVersion, ...next, undo: previous });
+      writeData(dataDir, ownerPath, { version: dataVersion, ...next, undo: previous, undoOf: previous && name });
     }
-    return coaching ? { ...result, ...coachingContext(next) } : result;
+    return isFact(name) || isLogging(name) ? result : { ...result, ...coachingContext(next) };
   });
 }
 
@@ -199,14 +227,16 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
       throw new Error('Tool arguments must be an object.');
     }
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
-      return toolResult(coachingContext(readData(dataDir).state));
+      const { state } = readData(dataDir);
+      return toolResult({ ...coachingContext(state), ...logContext(state) });
     }
+    if (name === 'get_log') return toolResult(readLog(readData(dataDir).state, args));
     if ((name === 'remember_fact' || name === 'forget_fact') && Object.keys(args).length === 1 &&
         typeof args.fact === 'string' && args.fact.trim()) {
       const fact = name === 'remember_fact' ? args.fact.trim() : args.fact;
       return toolResult(await changeData(dataDir, name, { fact }));
     }
-    if (coachingTools.some(tool => tool.name === name)) {
+    if (isLogging(name) || coachingTools.some(tool => tool.name === name)) {
       return toolResult(await changeData(dataDir, name, args));
     }
     throw new Error('Unknown tool or invalid tool arguments.');

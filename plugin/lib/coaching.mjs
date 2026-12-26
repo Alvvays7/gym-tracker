@@ -1,16 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
-import { calorieTarget, dayKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
+import { allowedMoves, calorieTarget, dayKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
+import { choice, integer, isRecord as record, number, object, string, tool } from './schema.mjs';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
 const groups = Object.keys(movementGroups);
 const limitTypes = ['injury', 'movement', 'health', 'underweight'];
 const careTypes = [null, 'young', 'medical', 'eating'];
-const string = { type: 'string', minLength: 1 };
-const number = (minimum, maximum) => ({ type: 'number', minimum, maximum });
-const integer = (minimum, maximum) => ({ type: 'integer', minimum, maximum });
-const choice = values => ({ type: 'string', enum: values });
-const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 const detailFields = {
   age: integer(1, 120), height: number(30, 300), weight: number(1, 750),
@@ -20,24 +16,24 @@ const planFields = {
   reason: { type: 'string' }, calories: { type: 'number' }, protein: { type: 'number' }, sets: { type: 'number' },
   reps: { type: 'array', items: { type: 'number' } }, rest: { type: 'number' },
   focus: { type: 'array', items: string }, equipment: string, experience: string, track: string,
-  habits: { type: 'array', items: string }, by: { type: ['string', 'null'] }, milestones: { type: 'array', items: string },
+  habits: { type: 'array', items: string }, by: { type: ['string', 'null'], description: 'Target date, like 2027-06-01. Milestones are only kept when there is one.' },
+  milestones: { type: 'array', items: string },
 };
-const tool = (name, description, inputSchema, destructiveHint = false) => ({
-  name, description, inputSchema, annotations: { destructiveHint, openWorldHint: false },
-});
+
 export const coachingTools = [
   tool('save_details', 'Save details the user gave. Height is in cm, weight is in kg, and workoutDays is weekly.', object(detailFields)),
   tool('save_goal', 'After the user approves the goal and plan, save their own words in text. Supply goalId to revise an existing goal.',
     object({ text: string, goalId: string, plan: object(planFields) }, ['text', 'plan'])),
-  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. Supply any affected movement groups.',
-    object({ text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) } }, ['text', 'kind'])),
+  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
+    object({
+      text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: string, exercise: string,
+    }, ['text', 'kind'])),
   tool('clear_limit', 'Clear one limit by ID. Quote the user’s own explicit request to clear it or resume the affected activity.',
     object({ limitId: string, text: string }, ['limitId', 'text']), true),
   tool('undo_last_change', 'Undo the most recent saved change. For a safety limit, quote the user’s explicit request to lift it.',
     object({ text: string }), true),
 ];
 
-const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 const day = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const only = (value, keys) => record(value) && Object.keys(value).every(key => keys.includes(key));
@@ -72,6 +68,9 @@ function restrictions({ details, limits }) {
     reports: limits,
   };
 }
+
+// The movement groups an exercise belongs to, so pain during dips also covers other pressing.
+export const groupsFor = name => groups.filter(group => allowedMoves([{ name }], [group]).removed.length);
 
 const activeGoal = state => state.goals.find(goal => goal.id === state.activeGoalId);
 
@@ -252,10 +251,11 @@ export function changeCoaching(state, name, args) {
           (Object.hasOwn(args, 'goalId') && !nonempty(args.goalId))) throw invalidArguments();
       return saveGoal(state, args);
     case 'report_limit': {
-      const { kind, text, blockedGroups = [] } = args;
-      if (!only(args, ['kind', 'text', 'blockedGroups']) || !limitTypes.includes(kind) ||
+      const { kind, text, blockedGroups = [], exercise } = args;
+      if (!only(args, ['kind', 'text', 'blockedGroups', 'area', 'exercise']) ||
+          ['area', 'exercise'].some(key => Object.hasOwn(args, key) && !nonempty(args[key])) || !limitTypes.includes(kind) ||
           !nonempty(text) || !validGroups(blockedGroups) || (kind === 'movement' && !blockedGroups.length)) throw invalidArguments();
-      return { limitIds: recordLimits(state, text.trim(), kind, blockedGroups) };
+      return { limitIds: recordLimits(state, text.trim(), kind, [...blockedGroups, ...(exercise && kind === 'injury' ? groupsFor(exercise) : [])]) };
     }
     case 'clear_limit': {
       if (!only(args, ['limitId', 'text']) || !nonempty(args.limitId) || !nonempty(args.text)) throw invalidArguments();

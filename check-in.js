@@ -2,7 +2,7 @@ import { calorieSteps, habitHistory, milestoneDates } from './plugin/lib/goal.js
 import { calorieTarget, dayKey, proteinTarget, trainingDays } from './plugin/lib/planner.js';
 import {
   between, calorieAverage, calorieDays, change, convert, dayFromNumber, dayNumber, strengthHistory, weightTrend,
-} from './progress.js';
+} from './plugin/lib/progress.js';
 
 export const feelings = {
   right: 'About right', easy: 'Too easy', hard: 'Too hard or tiring', pain: 'Something hurt',

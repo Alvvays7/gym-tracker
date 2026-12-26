@@ -1,4 +1,4 @@
-import { createFood } from './meal-foods.js';
+import { createFood } from './plugin/lib/meal-foods.js';
 
 const site = 'https://world.openfoodfacts.org';
 const fields = [

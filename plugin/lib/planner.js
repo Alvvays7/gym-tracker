@@ -159,9 +159,12 @@ export function proteinTarget({ weight, height, plan, restrictionNotes }) {
 
 // "DB Bench Press" and "Bench press, dumbbells" are the same exercise.
 export function exerciseKey(name) {
+  // "Pushups", "push-ups", and "push ups" are one exercise, and so are "bench press" and "bench presses".
   const words = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell')
+    .replace(/\b(push|pull|chin|sit|step|muscle)[\s-]*(ups?|downs?|overs?)\b/g, '$1 $2').replace(/\bdead[\s-]+lift/g, 'deadlift')
     .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  return words.map((word) => (/[^s]s$/.test(word) && word.length > 2 ? word.slice(0, -1) : word)).sort().join(' ')
+  const singular = (word) => (/(?:ss|sh|ch|x)es$/.test(word) ? word.slice(0, -2) : /[^s]s$/.test(word) && word.length > 2 ? word.slice(0, -1) : word);
+  return words.map(singular).sort().join(' ')
     || name.toLowerCase();
 }
 
