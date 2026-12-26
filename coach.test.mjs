@@ -610,7 +610,7 @@ test('keeps every plan inside safe limits', () => {
   const wild = readPlan({ calories: -60, protein: 9, sets: 40, reps: [1, 500], rest: 5, focus: ['arms', 'ego', 'Arms'], equipment: 'jet', experience: 'new', by: 'soon', habits: ['Walk', 4] });
   assert.deepEqual(wild, {
     reason: '', calories: -20, protein: 2.2, sets: 3, reps: [5, 30], rest: 30, focus: ['arms'], equipment: 'gym',
-    experience: 'new', track: 'strength', habits: ['Walk'], by: null,
+    experience: 'new', track: 'strength', habits: ['Walk'], by: null, milestones: [],
   });
   assert.deepEqual(readPlan({ reps: [12, 6] }).reps, [6, 12]);
   const older = updateGoal({ ...defaultProfile, goal: 'strength' });

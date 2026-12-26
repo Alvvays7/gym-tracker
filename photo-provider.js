@@ -1,5 +1,5 @@
 import { readCoachReply } from './coach-ai.js';
-import { mealFixPrompt, mealPhotoPrompt, mealTextPrompt, readMealEstimate } from './photo-handoff.js';
+import { mealFixPrompt, mealPhotoPrompt, mealTextPrompt, nutritionLabelPrompt, readMealEstimate, readNutritionLabel } from './photo-handoff.js';
 
 const maxTokens = 4000;
 const timeout = 60_000;
@@ -155,9 +155,10 @@ async function complete({ provider, apiKey, model, system, messages, image }) {
   return typeof reply === 'string' ? reply : '';
 }
 
-export async function requestMealEstimate({ note, text, fix, ...connection }) {
-  const prompt = (fix && mealFixPrompt(fix)) || (text && mealTextPrompt(text)) || mealPhotoPrompt(note);
+export async function requestMealEstimate({ note, text, fix, label, ...connection }) {
+  const prompt = (label && nutritionLabelPrompt) || (fix && mealFixPrompt(fix)) || (text && mealTextPrompt(text)) || mealPhotoPrompt(note);
   const reply = await complete({ ...connection, messages: [{ role: 'user', text: prompt }] });
+  if (label) return readNutritionLabel(reply);
   try {
     const estimate = readMealEstimate(reply);
     if (!fix || estimate.items.length) return estimate;

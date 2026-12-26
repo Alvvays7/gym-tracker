@@ -1,5 +1,6 @@
 import { readBarcode, readCode } from './barcode.js';
 import { findProduct } from './product-lookup.js';
+import { nutritionLabelPrompt, readNutritionLabel } from './photo-handoff.js';
 
 const byId = (id) => document.getElementById(id);
 const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
@@ -15,11 +16,17 @@ async function builtInReader() {
 }
 
 // `onProduct(product)` receives the food. `onManual()` starts a blank meal instead.
-export function createScanner({ onProduct, onManual }) {
+export function createScanner({ onProduct, onManual, readLabel }) {
   const dialog = byId('barcode-dialog');
   const video = byId('barcode-video');
   const form = byId('barcode-form');
   const status = byId('barcode-status');
+  const labelPanel = byId('barcode-label');
+  const labelHandoff = byId('label-handoff');
+  const labelPhoto = byId('label-photo');
+  const labelPrompt = byId('label-prompt');
+  const labelReply = byId('label-reply');
+  labelPrompt.value = nutritionLabelPrompt;
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const reader = builtInReader();
@@ -51,6 +58,18 @@ export function createScanner({ onProduct, onManual }) {
     byId('barcode-camera').hidden = true;
   }
 
+  function resetLabel() {
+    labelPanel.hidden = true;
+    labelHandoff.hidden = true;
+    labelPhoto.value = '';
+    labelReply.value = '';
+  }
+
+  function review(product) {
+    dialog.close();
+    onProduct(product);
+  }
+
   async function lookUp(code) {
     if (looking) return;
     const current = visit;
@@ -58,16 +77,18 @@ export function createScanner({ onProduct, onManual }) {
     tried = code;
     form.elements.code.value = code;
     byId('barcode-manual').hidden = true;
+    resetLabel();
     status.textContent = 'Looking up ' + code + '…';
     try {
       const product = await findProduct(code);
       if (current !== visit) return;
       if (product) {
-        dialog.close();
-        onProduct(product);
+        review(product);
         return;
       }
-      status.textContent = 'That product isn’t in Open Food Facts yet. You can enter the numbers from the label instead.';
+      stopCamera();
+      status.textContent = 'That product isn’t in Open Food Facts yet. Photograph the nutrition label or enter the numbers yourself.';
+      labelPanel.hidden = false;
       byId('barcode-manual').hidden = false;
     } catch (error) {
       if (current === visit) status.textContent = error.message;
@@ -97,7 +118,7 @@ export function createScanner({ onProduct, onManual }) {
       const opened = await navigator.mediaDevices.getUserMedia({
         audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
       });
-      if (current !== visit) {
+      if (current !== visit || !labelPanel.hidden) {
         opened.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -105,10 +126,10 @@ export function createScanner({ onProduct, onManual }) {
       video.srcObject = stream;
       byId('barcode-camera').hidden = false;
       await video.play();
-      if (!looking && current === visit) status.textContent = 'Hold the barcode flat, about a hand’s width away.';
+      if (!looking && current === visit && labelPanel.hidden) status.textContent = 'Hold the barcode flat, about a hand’s width away.';
       watch(current);
     } catch (error) {
-      if (current !== visit) return;
+      if (current !== visit || !labelPanel.hidden) return;
       stopCamera();
       status.textContent = (error.name === 'NotAllowedError' ? 'The camera is blocked for this site.' : 'No camera is available.')
         + ' Type the number or choose a photo.';
@@ -144,6 +165,48 @@ export function createScanner({ onProduct, onManual }) {
     if (code) lookUp(code);
     else status.textContent = 'I couldn’t read a barcode in that photo. Try a closer, sharper one, or type the number.';
   });
+  labelPhoto.addEventListener('change', async () => {
+    const [photo] = labelPhoto.files;
+    labelPhoto.value = '';
+    if (!photo || looking || labelPanel.hidden) return;
+    const current = visit;
+    looking = true;
+    labelHandoff.hidden = true;
+    status.textContent = 'Reading the nutrition label…';
+    try {
+      const product = await readLabel(photo);
+      if (current !== visit || !dialog.open) return;
+      if (product) {
+        review(product);
+        return;
+      }
+      status.textContent = 'Use your own chat to read this label.';
+      labelHandoff.hidden = false;
+    } catch {
+      if (current !== visit || !dialog.open) return;
+      status.textContent = 'Couldn’t read the label automatically. Try a clearer photo or use your own chat.';
+      labelHandoff.hidden = false;
+    } finally {
+      if (current === visit) looking = false;
+    }
+  });
+
+  byId('copy-label-prompt').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(nutritionLabelPrompt);
+    } catch {
+      labelPrompt.focus();
+      labelPrompt.select();
+    }
+  });
+  byId('review-label').addEventListener('click', () => {
+    if (looking || labelHandoff.hidden) return;
+    try {
+      review(readNutritionLabel(labelReply.value));
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
   byId('barcode-manual').addEventListener('click', () => {
     dialog.close();
     onManual();
@@ -160,6 +223,7 @@ export function createScanner({ onProduct, onManual }) {
       looking = false;
       tried = null;
       form.reset();
+      resetLabel();
       byId('barcode-manual').hidden = true;
       status.textContent = '';
       dialog.showModal();

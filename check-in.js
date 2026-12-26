@@ -1,4 +1,4 @@
-import { calorieSteps } from './goal.js';
+import { calorieSteps, habitHistory, milestoneDates } from './goal.js';
 import { calorieTarget, dayKey, proteinTarget, trainingDays } from './planner.js';
 import {
   between, calorieAverage, calorieDays, change, convert, dayFromNumber, dayNumber, strengthHistory, weightTrend,
@@ -21,8 +21,45 @@ export function daysUntilCheckIn({ profile, checkIns }, now = new Date()) {
   return Math.max(0, 7 - (dayNumber(dayKey(now)) - dayNumber(checkIns.last)));
 }
 
+export function recordedGoalProgress(profile, progress, now = new Date()) {
+  const today = dayKey(now);
+  const start = dayFromNumber(dayNumber(today) - 6);
+  const saved = profile.goal && progress?.goal === profile.goal ? progress : {};
+  const history = habitHistory(saved);
+  const week = Object.entries(history).filter(([day]) => day >= start && day <= today);
+  const plan = profile.goal ? profile.plan : null;
+  const habits = (plan?.habits ?? []).map((label) => ({
+    label,
+    checkedToday: (history[today] ?? []).includes(label),
+    daysCheckedLast7: week.filter(([, checked]) => checked.includes(label)).length,
+  }));
+  const milestones = plan ? milestoneDates(plan, profile.goalStarted) : [];
+  const completed = milestones.filter(({ label }) => (saved.milestones ?? []).includes(label));
+  return {
+    habits,
+    milestones: {
+      total: milestones.length,
+      completed: completed.map(({ label }) => label),
+      next: milestones.find(({ label }) => !(saved.milestones ?? []).includes(label)) ?? null,
+    },
+  };
+}
+
+function goalProgressFacts(profile, progress, now) {
+  const { habits, milestones } = recordedGoalProgress(profile, progress, now);
+  const facts = habits.map(({ label, daysCheckedLast7 }) =>
+    '“' + label + '” was checked off on ' + count(daysCheckedLast7, 'day') + ' in the past 7 days.');
+  const { total, completed, next } = milestones;
+  if (total) {
+    facts.push(completed.length + ' of ' + count(total, 'milestone') + ' marked complete'
+      + (completed.length ? ': ' + completed.join('; ') : '') + '.');
+    if (next) facts.push('Next milestone: ' + next.label + ' (due ' + next.due + ').');
+  }
+  return facts;
+}
+
 // Measures the week and the trend behind it. Everything a suggestion relies on comes from here.
-export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns }, now = new Date()) {
+export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, goalProgress }, now = new Date()) {
   const today = dayKey(now);
   const ago = (days) => dayFromNumber(dayNumber(today) - days);
   const trained = trainingDays(sets, sessions);
@@ -58,6 +95,7 @@ export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns }
   const usual = proteinDays.size ? [...proteinDays.values()].reduce((sum, grams) => sum + grams, 0) / proteinDays.size : null;
 
   const facts = [
+    ...goalProgressFacts(profile, goalProgress, now),
     'You trained ' + count(thisWeek, 'day') + ' out of ' + profile.workoutDays + ' planned.',
     lifts.length ? up.length + ' of ' + count(lifts.length, 'regular lift') + ' went up over the last four weeks'
       + (up.length ? ', led by ' + up.reduce((best, lift) => (lift.share > best.share ? lift : best)).name : '') + '.' : '',

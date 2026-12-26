@@ -104,11 +104,12 @@ function mealRequest(data) {
     throw new RequestError(400, 'Type what to change first.');
   }
   const text = typeof data.text === 'string' && data.text.trim() ? data.text : null;
-  if (!((fix || text) && data.image == null)
+  const label = data.label === true;
+  if (!(!label && (fix || text) && data.image == null)
     && (typeof data.image !== 'string' || !/^data:image\/jpeg;base64,[a-z\d+/]+={0,2}$/i.test(data.image))) {
     throw new RequestError(400, 'Choose a supported meal photo.');
   }
-  return { image: data.image, note: typeof data.note === 'string' ? data.note : '', text, fix };
+  return { image: data.image, note: typeof data.note === 'string' ? data.note : '', text, fix, label };
 }
 
 function coachMessages({ system, messages }) {

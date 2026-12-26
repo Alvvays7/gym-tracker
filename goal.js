@@ -8,7 +8,7 @@ const experiences = ['new', 'some', 'experienced'];
 
 export const defaultPlan = {
   reason: '', calories: 0, protein: 1.6, sets: 3, reps: [8, 12], rest: 90,
-  focus: [], equipment: 'gym', experience: 'some', track: 'strength', habits: [], by: null,
+  focus: [], equipment: 'gym', experience: 'some', track: 'strength', habits: [], by: null, milestones: [],
 };
 
 const between = (value, low, high, fallback) => {
@@ -17,6 +17,38 @@ const between = (value, low, high, fallback) => {
 };
 const words = (value, length) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, length) : '');
 const oneOf = (value, list, fallback) => (list.includes(value) ? value : fallback);
+
+const labels = (value, length) => Array.isArray(value)
+  ? [...new Set(value.map((label) => words(label, length)).filter(Boolean))].slice(0, 3)
+  : [];
+
+function validDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? value : null;
+}
+
+export const suggestedMilestones = ['Record where I’m starting', 'Review progress and adjust my plan'];
+
+export function milestoneDates(plan, start) {
+  if (!plan.by || !validDate(start)) return [];
+  const day = 86_400_000;
+  const from = Date.parse(start);
+  const days = Math.max(0, (Date.parse(plan.by) - from) / day);
+  return plan.milestones.map((label, index) => {
+    const offset = Math.ceil(days * (index + 1) / (plan.milestones.length + 1));
+    const due = days ? new Date(from + offset * day).toISOString().slice(0, 10) : plan.by;
+    return { label, due };
+  });
+}
+
+export function habitHistory(progress) {
+  const legacyDay = validDate(progress.day);
+  return {
+    ...(legacyDay && Array.isArray(progress.habits) ? { [legacyDay]: progress.habits } : {}),
+    ...progress.habitsByDay,
+  };
+}
 
 // Plans come from the AI, the built-in questions, or the form. All of them pass through these limits.
 export function readPlan(raw, base = defaultPlan) {
@@ -29,6 +61,7 @@ export function readPlan(raw, base = defaultPlan) {
   // Very heavy sets need practice first.
   if (experience === 'new') reps[0] = Math.max(5, reps[0]);
   reps[1] = Math.max(reps[0], reps[1]);
+  const by = validDate(plan.by);
   return {
     reason: words(plan.reason, 300) || base.reason,
     calories: Math.round(between(plan.calories, -20, 15, base.calories) / 5) * 5,
@@ -40,8 +73,9 @@ export function readPlan(raw, base = defaultPlan) {
     equipment: oneOf(plan.equipment, Object.keys(equipmentNames), base.equipment),
     experience,
     track: oneOf(plan.track, ['strength', 'weight', 'calories'], base.track),
-    habits: Array.isArray(plan.habits) ? plan.habits.map((habit) => words(habit, 90)).filter(Boolean).slice(0, 3) : base.habits,
-    by: /^\d{4}-\d{2}-\d{2}$/.test(plan.by ?? '') && !Number.isNaN(Date.parse(plan.by)) ? plan.by : null,
+    habits: Array.isArray(plan.habits) ? labels(plan.habits, 90) : base.habits,
+    by,
+    milestones: by ? labels(plan.milestones ?? suggestedMilestones, 120) : [],
   };
 }
 
@@ -133,17 +167,23 @@ export function wantsGoal(text) {
 
 function readDate(text, now) {
   const wish = text.toLowerCase();
-  const span = wish.match(/\b(?:in|within|next)\s+(\d{1,2})\s*(week|month)s?\b/);
+  const match = [...wish.matchAll(/\b(\d{4}-\d{2}-\d{2})\b|\b(?:in|within|next)\s+(\d{1,2})\s*(week|month)s?\b|\b(?:by|in|before|for)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/g)].at(-1);
+  if (!match) return null;
+  const [, exact, count, unit, monthName] = match;
+  if (exact) return validDate(exact);
   const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (span) {
-    if (span[2] === 'week') date.setDate(date.getDate() + 7 * span[1]);
-    else date.setMonth(date.getMonth() + Number(span[1]));
+  if (unit === 'week') date.setDate(date.getDate() + 7 * count);
+  else if (unit === 'month') {
+    const day = date.getDate();
+    date.setDate(1);
+    date.setMonth(date.getMonth() + Number(count));
+    const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    date.setDate(Math.min(day, last));
   } else {
-    const month = months.indexOf(wish.match(/\b(?:by|in|before|for)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/)?.[1]);
-    if (month < 0) return null;
+    const month = months.indexOf(monthName);
     date.setFullYear(date.getFullYear() + (month <= date.getMonth() ? 1 : 0), month, 1);
   }
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
 }
 
 const mean = (values) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
@@ -218,7 +258,9 @@ export function continueIntake(intake, text, { days, weight } = {}) {
   const known = { ...intake.known };
   const unsure = /\b(?:not sure|no idea|don.?t know|dunno|idk|skip|whatever|you (?:decide|choose|pick))\b/i.test(text);
   const about = [...intake.about, text.slice(0, 600)].slice(-12);
-  const said = !asked || asked === 'goal' || wantsGoal(text) ? [...intake.said, text.slice(0, 600)].slice(-6) : intake.said;
+  const dateAnswer = /^(?:by |in |within |before |\d{4}-)/i.test(text.trim()) && readDate(text, new Date());
+  const addsToGoal = !asked || asked === 'goal' || wantsGoal(text) || dateAnswer;
+  const said = addsToGoal ? [...intake.said, text.slice(0, 600)].slice(-6) : intake.said;
   let { tries } = intake;
 
   known.goal ||= hasSignal(readSignals(said.join('. '), weight));
@@ -260,12 +302,12 @@ export function proposeGoal({ said, about, known }, weight) {
   };
 }
 
-export function planLines(plan) {
+export function planLines(plan, { habits = true } = {}) {
   const minutes = plan.rest >= 120 ? Number((plan.rest / 60).toFixed(1)) + ' minutes' : plan.rest + ' seconds';
   return [
     plan.sets + ' sets of ' + plan.reps.join('–') + ' on main lifts, resting about ' + minutes,
     plan.focus.length ? 'Extra work for ' + plan.focus.join(' and ') : '',
     plan.calories ? Math.abs(plan.calories) + '% ' + (plan.calories < 0 ? 'below' : 'above') + ' maintenance calories' : 'Calories around maintenance',
-    ...plan.habits,
+    ...(habits ? plan.habits : []),
   ].filter(Boolean);
 }

@@ -2,10 +2,10 @@ import {
   deleteMeal, listCoachRecords, listMeals, listSessions, listSets, saveCoachRecord, saveCoachRecords, saveMeal, saveSession, updateMeal,
 } from './storage.js';
 import {
-  calorieSteps, careNotes, continueIntake, emptyIntake, equipmentNames, needsCare, planLines, proposeGoal, readPlan, saysWhat, updateGoal,
+  calorieSteps, careNotes, continueIntake, emptyIntake, equipmentNames, habitHistory, milestoneDates, needsCare, planLines, proposeGoal, readPlan, saysWhat, suggestedMilestones, updateGoal,
 } from './goal.js';
 import {
-  applyChanges, asksCheckIn, daysUntilCheckIn, emptyCheckIns, feelings, finishCheckIn, mentionsPain, readChanges, reviewWeek, suggestChanges,
+  applyChanges, asksCheckIn, daysUntilCheckIn, emptyCheckIns, feelings, finishCheckIn, mentionsPain, readChanges, recordedGoalProgress, reviewWeek, suggestChanges,
 } from './check-in.js';
 import { addNotes, coachRequest } from './coach-ai.js';
 import {
@@ -33,6 +33,8 @@ const localProviders = ['openai', 'gemini'];
 const welcome = { role: 'coach', text: 'Hi, I’m your coach. What do you want to change? Say it however you like. If you’re not sure, that’s fine. Tell me what’s been bothering you and we’ll work it out together.' };
 const state = {
   profile: { ...defaultProfile },
+  goalProgress: {}, goalProgressSaving: false,
+  goalFollowUp: null,
   sets: [], meals: [], savedMeals: [], sessions: [], chat: [], decisions: {},
   provider: null, apiKey: null, aiCoach: false, coachSession: null, workout: null, weights: emptyWeights, intake: null, proposal: null, checkIns: emptyCheckIns, localServer: false, ready: false, busy: false, draft: null, photo: null,
 };
@@ -429,7 +431,10 @@ function removeSavedMeal(meal) {
   });
 }
 
+let habitDayTimer;
+
 function renderMemory() {
+  clearTimeout(habitDayTimer);
   const output = byId('memory-content');
   if (!state.profile.goal && !state.profile.restrictionNotes && !state.profile.calorieOverride && !state.profile.coachNotes) {
     output.replaceChildren(make('p', 'Tell me your goal or add training limits in Profile.'));
@@ -442,8 +447,9 @@ function renderMemory() {
   output.replaceChildren(goal);
   if (state.profile.goal) {
     const list = make('ul');
-    list.append(...planLines(state.profile.plan).map((line) => make('li', line)));
+    list.append(...planLines(state.profile.plan, { habits: false }).map((line) => make('li', line)));
     output.append(list);
+    renderGoalProgress(output);
   }
   if (state.profile.coachNotes) output.append(make('p', state.profile.coachNotes));
   if (state.profile.restrictionNotes) output.append(make('p', state.profile.restrictionNotes));
@@ -451,6 +457,91 @@ function renderMemory() {
     output.append(make('p', 'Avoid: ' + state.profile.blockedGroups.map((key) => movementGroups[key]).join(', ')));
   }
   if (state.profile.paused) output.append(make('p', 'Workout suggestions paused'));
+}
+
+function renderGoalProgress(output) {
+  const { goal, plan: goalPlan, goalStarted } = state.profile;
+  const day = dayKey();
+  if (goalPlan.habits.length) {
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    habitDayTimer = setTimeout(renderMemory, midnight.getTime() - Date.now());
+  }
+  const saved = state.goalProgress.goal === goal ? state.goalProgress : {};
+  const groups = make('fieldset', null, 'goal-progress');
+  groups.append(make('legend', 'Goal progress'));
+  groups.disabled = state.goalProgressSaving;
+  const status = make('p');
+  status.setAttribute('role', 'status');
+
+  function checklist(title, items, checked, key) {
+    if (!items.length) return;
+    groups.append(make('h3', title));
+    for (const { label, id, due } of items) {
+      const field = make('label');
+      const input = make('input');
+      input.type = 'checkbox';
+      input.checked = checked.includes(id);
+      input.addEventListener('change', async () => {
+        if (key === 'habits' && day !== dayKey()) {
+          renderMemory();
+          return;
+        }
+        const latest = state.goalProgress.goal === goal ? state.goalProgress : {};
+        const habitsByDay = habitHistory(latest);
+        const previous = key === 'habits' ? habitsByDay[day] ?? [] : latest.milestones ?? [];
+        const selected = input.checked ? [...previous, id] : previous.filter((item) => item !== id);
+        const progress = {
+          goal, habitsByDay,
+          milestones: key === 'milestones' ? selected : latest.milestones ?? [],
+        };
+        if (key === 'habits') {
+          if (selected.length) habitsByDay[day] = selected;
+          else delete habitsByDay[day];
+        }
+        groups.disabled = state.goalProgressSaving = true;
+        try {
+          await saveCoachRecord('goal-progress', progress);
+          state.goalProgress = progress;
+          status.textContent = '';
+        } catch {
+          input.checked = !input.checked;
+          status.textContent = 'Couldn’t save your progress. Try again.';
+        } finally {
+          state.goalProgressSaving = false;
+          const current = byId('memory-content').querySelector('.goal-progress');
+          if (current === groups) groups.disabled = false;
+          else renderMemory();
+        }
+      });
+      field.append(input, document.createTextNode(due ? label + ' · ' + due : label));
+      const discuss = make('button', 'Talk about', 'text-button');
+      discuss.type = 'button';
+      discuss.setAttribute('aria-label', 'Talk about ' + (key === 'habits' ? 'habit ' : 'milestone ') + label);
+      discuss.addEventListener('click', () => {
+        if (state.busy || !state.ready) return;
+        if (state.draft) {
+          byId('composer-status').textContent = 'Save or discard the current draft before starting this follow-up.';
+          byId('composer-status').scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        const followUp = { goal, key, label };
+        send('Let’s talk about “' + label + '”.', null, followUp);
+        byId('message').focus();
+      });
+      const row = make('div', null, 'goal-progress-row');
+      row.append(field, discuss);
+      groups.append(row);
+    }
+  }
+
+  checklist('Today’s habits', goalPlan.habits.map((label) => ({ id: label, label })), habitHistory(saved)[day] ?? [], 'habits');
+  if (goalPlan.by) {
+    const milestones = milestoneDates(goalPlan, goalStarted).map(({ label, due }) => ({ label, due, id: label }));
+    checklist('Milestones', milestones, saved.milestones ?? [], 'milestones');
+    groups.append(make('p', 'Target date: ' + goalPlan.by));
+  }
+  if (goalPlan.habits.length || goalPlan.by) output.append(groups, status);
 }
 
 function openHistory() {
@@ -575,6 +666,68 @@ function render() {
     ? (state.aiCoach ? 'Your coach and meal estimates use ' : 'Meal estimates use ') + photoProviders[state.provider].name + '.'
     : 'Add your AI key in AI setup for real coaching and one-step meal estimates.';
   progress.render();
+}
+
+function setGoalFollowUp(followUp) {
+  state.goalFollowUp = followUp;
+  byId('goal-follow-up').hidden = !followUp;
+  byId('goal-follow-up-label').textContent = followUp ? 'Talking about “' + followUp.label + '”' : '';
+}
+
+function goalFollowUpReply(text, followUp, opening) {
+  const { goal, plan: goalPlan, goalStarted, workoutDays } = state.profile;
+  const { key, label } = followUp;
+  if (goal !== followUp.goal || !goalPlan?.[key].includes(label)) {
+    setGoalFollowUp(null);
+    return 'Choose a habit or milestone from your current Goal progress to continue.';
+  }
+  const name = '“' + label + '”';
+  const { habits, milestones } = recordedGoalProgress(state.profile, state.goalProgress);
+  let status;
+  let question;
+  if (key === 'habits') {
+    const habit = habits.find((item) => item.label === label);
+    const today = habit.checkedToday ? 'You’ve checked off ' + name + ' today.' : 'There’s no check-off for ' + name + ' today.';
+    status = today + ' It’s recorded on ' + habit.daysCheckedLast7 + ' of the past 7 days.';
+    question = habit.checkedToday ? 'What helped today, and what would you like to do next time?'
+      : 'What would make this easier to start today?';
+  } else {
+    const { due } = milestoneDates(goalPlan, goalStarted).find((item) => item.label === label);
+    const completed = milestones.completed.includes(label);
+    if (completed) {
+      status = 'You marked ' + name + ' complete.';
+      question = 'What did you learn from reaching it, and what would you like to do next?';
+    } else {
+      const overdue = due < dayKey();
+      status = name + ' is still open. Its due date ' + (overdue ? 'was ' : 'is ') + due + '.';
+      question = overdue ? 'What got in the way, and what feels doable now?' : 'What’s one step toward it that feels doable?';
+    }
+  }
+  if (opening) return status + '\n\n' + question;
+
+  const replacement = text.match(/^change to\s+(.+)/is)?.[1].trim();
+  if (replacement) {
+    const plan = readPlan({ ...goalPlan, [key]: goalPlan[key].map((item) => item === label ? replacement : item) });
+    const index = goalPlan[key].indexOf(label);
+    if (plan[key].length !== goalPlan[key].length || plan[key][index] === label) {
+      return 'What distinct wording would you like to try for ' + name + '?';
+    }
+    state.draft = { kind: 'goal', goal, plan, workoutDays };
+    setGoalFollowUp(null);
+    return 'Would you like to replace ' + name + ' with “' + plan[key][index]
+      + '”? Previous check-offs stay with the original wording. Choose Use this plan to approve the change.';
+  }
+  if (/^(?:i (?:don’t|don't|do not) know|not sure|unsure|i’m stuck|i'm stuck)[.!?]*$/i.test(text)) {
+    return 'Think of the last time you tried ' + name + '. What made it easier or harder to get started?';
+  }
+  if (/\b(?:change|replace|rename)\b/i.test(text) && /\b(?:habit|milestone|plan|it)\b/i.test(text)) {
+    return 'What wording would you like for ' + name + '? Start your message with “Change to” to review it before saving.';
+  }
+  if (/^(?:i[’']ll|i (?:will|could|can|plan to|want to)|my next step)\b/i.test(text)) {
+    return 'Your next step for ' + name + ', in your words: “' + text
+      + '”\n\nWhat could remind you when it’s time to try it?';
+  }
+  return 'Thinking about ' + name + ', you said “' + text + '”\n\nWhat’s one thing you’d like to try?';
 }
 
 async function remember(update) {
@@ -985,12 +1138,16 @@ function openScanner() {
 const labelHelp = 'Type the numbers from the label for the amount shown, then change the amount to what you had.';
 
 const scanner = createScanner({
-  onProduct({ name, food, link, complete, mismatch }) {
+  async readLabel(photo) {
+    if (!state.provider) return null;
+    return askProvider({ label: true, image: await resizePhoto(photo, 'image/jpeg', 1800) });
+  },
+  onProduct({ name, food, link, complete, mismatch, sourceNote }) {
     const source = {
       link,
-      text: !complete ? 'This product has no calories listed. ' + labelHelp
+      text: sourceNote ?? (!complete ? 'This product has no calories listed. ' + labelHelp
         : mismatch ? 'The calories don’t match the protein, carbs, and fat listed. Check them against the label.'
-          : 'Check the numbers against the label, then set how much you had.',
+          : 'Check the numbers against the label, then set how much you had.'),
     };
     if (state.draft?.foods?.length) {
       state.draft.source = source;
@@ -1037,6 +1194,15 @@ function renderDraft() {
   }
   if (draft.kind === 'check-in') {
     renderCheckInDraft(draft, fields);
+    return;
+  }
+  if (draft.kind === 'session') {
+    byId('review-title').textContent = 'Review today’s workout';
+    byId('review-detail').textContent = 'Apply this suggestion to change today’s session.';
+    byId('confirm-review').textContent = 'Use this workout';
+    fields.append(make('h3', draft.session.title), make('ul'));
+    const list = fields.lastElementChild;
+    for (const exercise of draft.session.exercises) list.append(make('li', sessionLines([exercise])));
     return;
   }
   const isMeal = draft.kind === 'meal';
@@ -1152,6 +1318,7 @@ function openGoal() {
     return;
   }
   const { goal, plan: goalPlan, workoutDays } = state.profile;
+  setGoalFollowUp(null);
   state.draft ??= { kind: 'goal', goal, plan: goalPlan, workoutDays };
   renderDraft();
   byId('review-panel').scrollIntoView({ block: 'nearest' });
@@ -1196,11 +1363,24 @@ function renderGoalDraft(draft, fields) {
   );
   grid.querySelector('[name=calories]').disabled = state.profile.foodHold;
   section.append(editable('Your goal', 'goal', draft.goal, { required: true, maxLength: 120 }), grid);
-  if (goalPlan.habits.length) {
-    const habits = make('ul', null, 'goal-habits');
-    habits.append(...goalPlan.habits.map((habit) => make('li', habit)));
-    section.append(habits);
+  const target = editable('Target date (optional)', 'by', goalPlan.by, { type: 'date' });
+  const details = make('div', null, 'goal-fields');
+  const milestones = goalPlan.by ? goalPlan.milestones ?? suggestedMilestones : suggestedMilestones;
+  for (let index = 0; index < 3; index += 1) {
+    details.append(editable('Daily habit ' + (index + 1), 'habit', goalPlan.habits[index], { maxLength: 90 }));
   }
+  const milestoneFields = make('div', null, 'goal-fields');
+  for (let index = 0; index < 3; index += 1) {
+    milestoneFields.append(editable('Milestone ' + (index + 1), 'milestone', milestones[index], { maxLength: 120 }));
+  }
+  const milestoneHint = make('p', 'Milestone dates are spaced across your plan. Leave a milestone blank to skip it.');
+  function showMilestones() {
+    const hasDate = Boolean(target.querySelector('input').value);
+    milestoneFields.hidden = milestoneHint.hidden = !hasDate;
+  }
+  target.addEventListener('change', showMilestones);
+  showMilestones();
+  section.append(details, target, milestoneHint, milestoneFields);
   fields.append(section);
 }
 
@@ -1213,6 +1393,7 @@ function captureGoalDraft() {
     plan: readPlan({
       ...state.draft.plan, sets: data.get('sets'), reps: [data.get('repsLow'), data.get('repsHigh')], rest: data.get('rest'),
       calories: data.get('calories'), equipment: data.get('equipment'), experience: data.get('experience'),
+      habits: data.getAll('habit'), by: data.get('by'), milestones: data.getAll('milestone'),
       focus: data.get('focus').split(/[,;]|\band\b/).map((area) => area.trim()).filter(Boolean),
     }),
   });
@@ -1223,7 +1404,9 @@ async function saveGoalDraft() {
   const { goal, plan: goalPlan, workoutDays } = state.draft;
   // A new goal starts a new week, so the first check-in has something to look at.
   if (goal !== state.profile.goal) await storeCheckIns({ ...state.checkIns, last: dayKey() });
-  await remember({ goal, plan: goalPlan, workoutDays });
+  const sameSchedule = goal === state.profile.goal && goalPlan.by === state.profile.plan?.by;
+  const goalStarted = sameSchedule ? state.profile.goalStarted ?? dayKey() : dayKey();
+  await remember({ goal, plan: goalPlan, workoutDays, goalStarted });
   await saveGoalChat(null, null);
   state.draft = null;
   renderDraft();
@@ -1276,12 +1459,12 @@ function renderCheckInDraft({ review, changes }, fields) {
   const section = make('section', null, 'check-in');
   if (changes) {
     byId('review-title').textContent = 'Suggested changes';
-    byId('review-detail').textContent = 'Untick anything you don’t want. Nothing changes until you save.';
+    byId('review-detail').textContent = 'Select the changes you approve, then save your check-in.';
     byId('confirm-review').textContent = 'Save check-in';
     section.append(...changes.map(({ key, label, why }) => {
       const row = make('label', null, 'change');
       const check = make('input');
-      Object.assign(check, { type: 'checkbox', name: 'change', value: key, checked: true });
+      Object.assign(check, { type: 'checkbox', name: 'change', value: key });
       row.append(check, make('strong', label), make('small', why));
       return row;
     }));
@@ -1320,7 +1503,7 @@ async function reviewCheckIn(data) {
       changes = readChanges(answer.changes, state.profile, { review, suggested, feeling });
       parts.push(answer.reply);
     } catch (error) {
-      parts.push('I couldn’t reach your AI coach. ' + error.message + ' This review comes from your numbers alone.');
+      parts.push('I couldn’t reach your AI coach. ' + error.message + ' Here’s what you logged.', review.facts.join(' '));
     }
   }
   if (!parts.length) parts.push(review.facts.join(' '));
@@ -1411,8 +1594,20 @@ function changesSubject(kind, text) {
 
 function showToday() {
   const today = plan();
-  if (today.type !== 'train') return today.detail;
-  return today.title + ' for today\n\n' + sessionLines(today.exercises) + '\n\n' + today.detail;
+  const session = today.type === 'train'
+    ? today.title + ' for today\n\n' + sessionLines(today.exercises) + '\n\n' + today.detail
+    : today.detail;
+  if (today.type === 'hold' || today.type === 'setup') return session;
+  const { habits, milestones } = recordedGoalProgress(state.profile, state.goalProgress);
+  const habit = habits.find(({ checkedToday }) => !checkedToday) ?? habits[0];
+  const habitNote = habit && (habit.checkedToday
+    ? 'You’ve already checked off “' + habit.label + '” today.'
+    : 'Any progress on “' + habit.label + '” today? You’ve checked it off on ' + habit.daysCheckedLast7
+      + ' of the past 7 days.');
+  const next = milestones.next;
+  const milestoneNote = next && ('Your next milestone is “' + next.label + '” (due ' + next.due + ').');
+  const completedNote = milestones.total > 0 && !next && 'You’ve marked all your milestones complete.';
+  return [session, milestoneNote || completedNote, habitNote].filter(Boolean).join('\n\n');
 }
 
 function sessionLines(exercises) {
@@ -1478,10 +1673,10 @@ async function api(path, data) {
   return payload;
 }
 
-async function resizePhoto(photo, type = 'image/jpeg') {
+async function resizePhoto(photo, type = 'image/jpeg', largest = 960) {
   const bitmap = await createImageBitmap(photo);
   try {
-    const factor = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
+    const factor = Math.min(1, largest / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(bitmap.width * factor));
     canvas.height = Math.max(1, Math.round(bitmap.height * factor));
@@ -1528,7 +1723,11 @@ async function saveProfileMessage(update) {
 async function coachReply(text, kind) {
   // Save limits before asking, so the coach never plans around an old profile.
   if (kind === 'restriction') await remember(restrictionsFromMessage(text, state.profile));
-  if (['profile', 'goal'].includes(kind)) await saveProfileMessage(profileFromMessage(text));
+  if (kind === 'profile' && !isQuestion(text)) await saveProfileMessage(profileFromMessage(text));
+  if (kind === 'goal' && !isQuestion(text)) {
+    const { workoutDays, ...details } = profileFromMessage(text);
+    await saveProfileMessage(details);
+  }
   byId('composer-status').textContent = 'Your coach is thinking…';
   let answer;
   try {
@@ -1545,13 +1744,34 @@ async function coachReply(text, kind) {
   return applyCoachAnswer(answer, text, kind);
 }
 
+async function saveSuggestedSession(session) {
+  const { allowed } = allowedMoves(session.exercises, state.profile.blockedGroups);
+  if (session.day !== dayKey() || state.profile.paused || allowed.length !== session.exercises.length) {
+    discardDraft();
+    await appendMessages({ role: 'coach', text: 'Today’s workout suggestion is out of date. Ask me for a fresh one.' });
+    return;
+  }
+  await saveCoachRecord('coach-session', session);
+  state.coachSession = session;
+  if (state.decisions[session.day] === 'rest') await setDecision(null);
+  const live = state.workout?.day === session.day;
+  if (live) {
+    state.workout = mergeSession(state.workout, session.title, allowed, state.sets);
+    storeWorkout();
+    renderWorkout();
+  }
+  discardDraft();
+  await appendMessages({ role: 'coach', text: live
+    ? 'Your open workout is updated. Sets you ticked are still there.'
+    : 'Your workout for today is updated.' });
+}
+
 async function applyCoachAnswer(answer, text, kind) {
   const parts = [answer.reply];
   const { added, notes } = addNotes(state.profile.coachNotes, answer.remember);
   const newLimit = answer.limit && kind !== 'restriction' && !state.profile.restrictionNotes.includes(text.slice(0, 600));
   const update = {
     ...answer.details,
-    ...(answer.workoutDays ? { workoutDays: answer.workoutDays } : {}),
     ...(added.length ? { coachNotes: notes } : {}),
     ...(newLimit ? restrictionsFromMessage(text, state.profile) : {}),
   };
@@ -1562,23 +1782,15 @@ async function applyCoachAnswer(answer, text, kind) {
     parts.splice(0, 1, 'Workout suggestions are paused because of a limit you told me about. Review it in Profile when you know what activity is appropriate for you.');
   } else if (answer.workout) {
     const { allowed, removed } = allowedMoves(answer.workout.exercises, state.profile.blockedGroups);
-    if (allowed.length) {
+    if (allowed.length && !answer.log && !answer.goal) {
       const session = { day: dayKey(), title: answer.workout.title, exercises: allowed };
-      await saveCoachRecord('coach-session', session);
-      state.coachSession = session;
-      if (state.decisions[dayKey()] === 'rest') await setDecision(null);
-      parts.push(session.title + '\n' + sessionLines(allowed));
-      if (state.workout?.day === session.day) {
-        state.workout = mergeSession(state.workout, session.title, allowed, state.sets);
-        storeWorkout();
-        renderWorkout();
-        parts.push('Your open workout is updated. Sets you ticked are still there.');
-      }
+      state.draft = { kind: 'session', session };
+      parts.push('Review the suggested workout below. Use it if you want to change today’s session.');
     }
     if (removed.length) {
       parts.push('I left out ' + removed.map((move) => move.name).join(', ') + ' because of your saved limits.');
     }
-  } else if (answer.rest) {
+  } else if (answer.rest && kind === 'rest' && !isQuestion(text)) {
     await setDecision('rest');
   }
   if (answer.log) {
@@ -1587,7 +1799,7 @@ async function applyCoachAnswer(answer, text, kind) {
   }
   const { goal, plan: goalPlan } = state.profile;
   if (answer.goal && !answer.log && JSON.stringify([answer.goal.goal, answer.goal.plan]) !== JSON.stringify([goal, goalPlan])) {
-    await showProposal({ ...answer.goal, workoutDays: answer.workoutDays ?? state.draft?.workoutDays ?? state.profile.workoutDays }, null);
+    await showProposal({ ...answer.goal, workoutDays: answer.workoutDays ?? profileFromMessage(text).workoutDays ?? state.draft?.workoutDays ?? state.profile.workoutDays }, null);
     parts.push('Check what I understood below. Change anything, or just tell me what I got wrong.');
   }
   if (kind === 'restriction' || newLimit) parts.push(pausedReply);
@@ -1636,6 +1848,7 @@ async function ruleReply(text, kind) {
     case 'today':
       return showToday();
     case 'rest':
+      if (isQuestion(text)) return showToday() + '\n\nIf you decide to rest, tell me to mark today as a rest day.';
       await setDecision('rest');
       return 'I’ve marked today as a rest day. Your next workout stays in the rotation.';
     case 'workout':
@@ -1689,7 +1902,7 @@ async function ruleReply(text, kind) {
   }
 }
 
-async function send(text, photo = null) {
+async function send(text, photo = null, followUp = null) {
   if (!state.ready || state.busy || (!text && !photo)) return;
   if (state.draft?.kind === 'goal') captureGoalDraft();
   else if (state.draft) {
@@ -1700,9 +1913,13 @@ async function send(text, photo = null) {
   byId('send-message').disabled = true;
   byId('composer-status').textContent = photo && state.provider ? 'Estimating your meal…' : 'Working…';
   try {
+    const opening = followUp && followUp !== state.goalFollowUp;
+    setGoalFollowUp(followUp);
     await appendMessages({ role: 'user', text: [text, photo ? 'Meal photo attached' : ''].filter(Boolean).join('\n') });
-    const held = await holdFood(text);
-    const reply = await respond(text, photo);
+    const held = opening ? '' : await holdFood(text);
+    const restriction = followUp && !opening && (classify(text) === 'restriction' || mentionsPain(text));
+    const reply = restriction ? await ruleReply(text, 'restriction')
+      : followUp ? goalFollowUpReply(text, followUp, opening) : await respond(text, photo);
     await appendMessages({ role: 'coach', text: [reply, held].filter(Boolean).join('\n\n') });
     renderDraft();
   } catch {
@@ -1739,6 +1956,8 @@ byId('review-form').addEventListener('submit', async (event) => {
       await saveGoalDraft();
     } else if (state.draft.kind === 'check-in') {
       await (state.draft.changes ? saveCheckIn(data) : reviewCheckIn(data));
+    } else if (state.draft.kind === 'session') {
+      await saveSuggestedSession(state.draft.session);
     } else if (state.draft.kind === 'meal') {
       const label = data.get('label').trim();
       if (!label) {
@@ -1819,7 +2038,12 @@ byId('chat-form').addEventListener('submit', (event) => {
     input.value = '';
     resetPhoto();
   }
-  send(text, photo);
+  send(text, photo, photo ? null : state.goalFollowUp);
+});
+byId('end-goal-follow-up').addEventListener('click', () => {
+  if (state.busy) return;
+  setGoalFollowUp(null);
+  byId('message').focus();
 });
 byId('meal-photo').addEventListener('change', (event) => {
   const [photo] = event.currentTarget.files;
@@ -1858,6 +2082,7 @@ byId('clear-chat').addEventListener('click', async () => {
   if (state.busy) return;
   await saveCoachRecord('chat', []);
   state.chat = [];
+  setGoalFollowUp(null);
   renderChat();
 });
 byId('start-workout').addEventListener('click', startWorkout);
@@ -1890,6 +2115,7 @@ for (const button of document.querySelectorAll('[data-prompt]')) {
 }
 for (const button of document.querySelectorAll('[data-fill]')) {
   button.addEventListener('click', () => {
+    setGoalFollowUp(null);
     byId('message').value = button.dataset.fill;
     byId('message').focus();
     byId('message').setSelectionRange(byId('message').value.length, byId('message').value.length);
@@ -2019,6 +2245,11 @@ if (location.hash === '#workout' || location.hash === '#history') {
     const saved = Object.fromEntries(records.map(({ key, value }) => [key, value]));
     Object.assign(state, { sets, meals, sessions });
     state.profile = updateGoal({ ...defaultProfile, ...saved.profile });
+    if (state.profile.plan?.by && !state.profile.goalStarted) {
+      state.profile.goalStarted = dayKey();
+      await saveCoachRecord('profile', state.profile);
+    }
+    state.goalProgress = saved['goal-progress'] ?? {};
     Object.assign(state, saved['goal-chat']);
     if (state.proposal) state.draft = { kind: 'goal', ...state.proposal };
     state.chat = saved.chat ?? [];

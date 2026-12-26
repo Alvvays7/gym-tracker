@@ -29,12 +29,25 @@ being under 18, pregnancy, an eating disorder, or certain medical conditions.
 That check goes by keywords and is not medical advice. The app remembers it, and
 you can turn it off in Profile under **Daily calorie target**.
 
+## Daily coaching
+
+Ask **What should I do today?** for your current session and a follow-up based on
+recorded habit check-offs and milestones for your goal. If the AI coach suggests
+a different workout, review it and choose **Use this workout** to apply it.
+
+Choose **Talk about** beside a habit or milestone in **Goal progress** to discuss
+that item. The coach starts with your saved check-offs or milestone status and
+asks what feels doable. You can describe your next step in your own words.
+To edit the item, start a reply with **Change to** and your new wording, then
+review it and choose **Use this plan** if you want to apply it.
+
 ## Weekly check-ins
 
 Once a week, **Weekly check-in** looks back at your training days, lifts, body
-weight trend, calories, and protein, and asks how training felt. It may suggest a
-few small changes, each with its reason. Tick the ones you want. Nothing changes
-until you click **Save check-in**.
+weight trend, calories, and protein. It also shows habit check-offs over the past
+seven days and progress on milestones for your current goal. After you share how
+the week felt, the coach may suggest small changes with reasons. Select the ones
+you approve and click **Save check-in**.
 
 - A calorie change needs at least two weeks of weigh-ins since the last food
   change. It moves by 5% (or 100 kcal if you set your own target).
@@ -141,8 +154,12 @@ Barcodes are read on your device, and only the number is sent to
 the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
 Anyone can edit it, so check the numbers against the label. It covers products
 from around the world. EU packs are usually complete, while more Indian ones are
-missing or have no calories, and you can type those in from the label. Cameras
-need HTTPS or localhost.
+missing or have no calories. If the lookup finds no product, choose **Photograph
+nutrition label**. Use your configured AI provider or paste a reply from your
+own ChatGPT or Claude chat. Review the label values and set the quantity you
+ate before saving. The reader supports Indian and EU labels, per 100 g or
+100 ml, and converts kJ to kcal if the label gives no kcal. Cameras need HTTPS
+or localhost.
 
 ### Meals you eat often
 

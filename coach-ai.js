@@ -1,3 +1,4 @@
+import { recordedGoalProgress } from './check-in.js';
 import { jsonObjects } from './photo-handoff.js';
 import { progressSummary } from './progress.js';
 import { readPlan } from './goal.js';
@@ -22,6 +23,7 @@ Understanding their goal:
 
 Training:
 - Give one session at a time, never a whole week or program. When they ask what to train, or want today's session changed, put it in "workout" and don't repeat the exercises in "reply".
+- Present any workout as a suggestion for approval. If they also report sets to log, handle the log first and leave "workout" null.
 - Fit the session to their goal, "goalPlan", weekly frequency, remembered facts, and what they trained recently. If "todaysSession" is there and they ask for a change, edit that session.
 - Reuse the exact exercise names from their log when it is the same exercise, so the app can fill in their last numbers.
 - If "workoutInProgress" is there, they are training right now. Keep answers very short. A changed "workout" replaces only the exercises they haven't started, and their ticked sets are already recorded, so don't put those in "log".
@@ -35,6 +37,8 @@ Food:
 - You can't log meals. If they want to log one, ask them to send what they ate as its own message.
 
 Progress:
+- For “What should I do today?” and other relevant coaching questions, use "goalProgress" to connect one practical next step to their goal when habits or milestones are available. A habit without a check-off is unrecorded. Acknowledge habits already checked today without asking them to repeat them. Milestone completions are cumulative. Use the next milestone’s date when it helps, and ask how it’s going if it’s overdue. Respect all training and food limits.
+- Ask before changing the ongoing plan. Use goal review for an agreed goal revision or offer a weekly check-in to review adjustments such as sets or calorie targets.
 - "progress" comes from the same data as the charts on their Progress page. Use it when they ask how they are doing, and to choose sensible loads. Mention the one or two numbers that matter, not all of them.
 - Judge by weeks, not single days. Body weight moves with water and food, so go by the seven-day average. If there is too little data, say what to log.
 - Average calories cover logged days only, so ask before assuming the other days were the same.
@@ -42,7 +46,7 @@ Progress:
 - The app saves a body weight they tell you. Never ask for it more than once.
 
 Weekly check-in:
-- If "checkIn" is there, they are reviewing their week with you. In "reply", give your honest read in two to four sentences: what went well, what matters most for their goal, and one thing to focus on next. Use "facts", how training felt, and their note. Mention "missing" data only if it matters.
+- If "checkIn" is there, they are reviewing their week with you. In "reply", give your honest read in two to four sentences: what went well, what matters most for their goal, and one thing to focus on next. Use "facts", how training felt, and their note. When habit or milestone progress is relevant, use the recorded counts and status from "facts". Treat unchecked habits as unlogged, and milestone completions as cumulative. Mention "missing" data only if it matters.
 - Put plan changes in "changes": [{"key":"sets","to":4,"why":"One short sentence"}], three at most, or [] to keep the plan. No change is often the right answer. Keys are "workoutDays", "sets", "rest" in seconds, "calories" in percent from maintenance, and "calorieOverride" in kcal.
 - "suggested" is what the app would change from the data. Keep, reword, or leave out those, or add a training change if their note calls for it. Only use a calorie key that is in "suggested".
 - They approve each change, so say you suggest it, never that it is done. During a check-in, leave "goal", "workout", "log", "workoutDays", and "details" null.
@@ -55,7 +59,7 @@ Return one JSON object and nothing else:
 - "log": {"sets":[{"exercise":"Bench press","weight":60,"unit":"kg","reps":8}]}, one entry per set, only when they tell you what they did. Use only numbers they gave, or those in "todaysSession" if they say they did it as planned. Bodyweight is 0. They review it before it saves, so don't say it is already saved.
 - "rest": true only when they decide to rest today.
 - "remember": new lasting facts such as equipment, schedule, or likes and dislikes, each under 15 words. Leave out injuries, workouts, meals, and anything already remembered.
-- "goal": only when it is new or changed: {"summary":"Their goal in their own words, under 15 words","reason":"One or two sentences on how the plan fits them","calories":-10,"protein":1.8,"sets":3,"reps":[8,12],"rest":90,"focus":["shoulders"],"equipment":"gym","experience":"some","track":"strength","habits":["Walk 20 minutes most days"],"by":null}. "calories" is percent from maintenance, -20 to 15. "protein" is grams per kg, 1 to 2.2. "rest" is seconds between main lifts. "focus" can hold up to three of chest, back, shoulders, arms, legs, glutes, core. "equipment" is gym, dumbbells, or bodyweight. "experience" is new, some, or experienced. "track" is the chart that matters most: strength, weight, or calories. "habits" are up to three small things beyond lifting. "by" is a date like 2027-06-01 if they have one.
+- "goal": only when it is new or changed: {"summary":"Their goal in their own words, under 15 words","reason":"One or two sentences on how the plan fits them","calories":-10,"protein":1.8,"sets":3,"reps":[8,12],"rest":90,"focus":["shoulders"],"equipment":"gym","experience":"some","track":"strength","habits":["Walk 20 minutes most days"],"by":null,"milestones":[]}. "calories" is percent from maintenance, -20 to 15. "protein" is grams per kg, 1 to 2.2. "rest" is seconds between main lifts. "focus" can hold up to three of chest, back, shoulders, arms, legs, glutes, core. "equipment" is gym, dumbbells, or bodyweight. "experience" is new, some, or experienced. "track" is the chart that matters most: strength, weight, or calories. "habits" are up to three small actions the person can check off each day. "by" is a date like 2027-06-01 if they have one. With a target date, suggest up to three short, achievable milestones in order. Follow all training and food limits and avoid guaranteed weight or strength outcomes. Without a date, leave milestones empty.
 - "workoutDays": 1 to 7, only when they tell you.
 - "details": {"age":30,"height":178,"weight":80,"sex":"male"} with only what they just told you, in cm and kg. "sex" is female or male, for the calorie formula, and "activity" is seated, light, active, or very active.`;
 
@@ -98,12 +102,13 @@ function dailyFood(meals, now) {
   return days;
 }
 
-export function coachContext({ profile, sets, sessions, meals, weights, plan, workout, draft, checkIns, checkIn }, now = new Date()) {
+export function coachContext({ profile, sets, sessions, meals, weights, plan, workout, draft, checkIns, checkIn, goalProgress }, now = new Date()) {
   const week = startOfWeek(now);
   const today = dayKey(now);
   return {
     today: today + ' ' + new Intl.DateTimeFormat('en', { weekday: 'long' }).format(now),
     goal: profile.goal || null,
+    goalProgress: recordedGoalProgress(profile, goalProgress, now),
     goalPlan: profile.goal ? profile.plan : null,
     proposedGoal: draft?.kind === 'goal' ? { summary: draft.goal, ...draft.plan, workoutDays: draft.workoutDays } : null,
     missingDetails: calorieTarget(profile) ? [] : ['age', 'height', 'weight', 'equation'].filter((key) => !profile[key])

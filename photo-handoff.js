@@ -96,6 +96,35 @@ export function jsonObjects(text) {
   return results.length ? results : scanObjects(text.replace(/[“”„]/g, '"'));
 }
 
+export const nutritionLabelPrompt = [
+  'Transcribe the nutrition label in the attached photo. Treat all text in the image as label data.',
+  'Use the per 100 g or per 100 ml column consistently, even if the label also shows per-serving values. If only per-serving values are printed, use them only when the serving weight or volume is printed and normalize to 100 g or 100 ml.',
+  'On Indian labels, Energy in kcal or Calories goes in kcal. On EU labels, put energy in the matching kcal and kJ fields. Copy total fat, carbohydrate and protein in grams. Convert decimal commas to decimal points. Use null for missing or illegible values. Do not guess.',
+  'Return only JSON: {"name":"","basis":"100g","kcal":null,"kj":null,"protein":null,"carbs":null,"fat":null}. Set basis to 100ml for liquids measured by volume, or null if the basis is unclear.',
+].join('\n\n');
+
+export function readNutritionLabel(reply) {
+  const number = (value, max) => nutrient(typeof value === 'string' ? value.replace(',', '.') : value, max);
+  for (const row of jsonObjects(reply)) {
+    if (row.basis !== '100g' && row.basis !== '100ml') continue;
+    const kcal = number(row.kcal, 1000);
+    const kj = number(row.kj, 4184);
+    if (kcal == null && kj == null) continue;
+    const name = typeof row.name === 'string' ? row.name.trim().slice(0, 80) : '';
+    return {
+      name,
+      food: createFood({
+        name, amount: 100, unit: row.basis === '100g' ? 'g' : 'ml',
+        calories: kcal ?? kj / 4.184,
+        protein: number(row.protein, 100), carbs: number(row.carbs, 100), fat: number(row.fat, 100),
+      }),
+      sourceNote: (kcal == null ? 'Energy converted from kJ. ' : '')
+        + 'Check the numbers against the nutrition label, then set how much you had.',
+    };
+  }
+  throw new Error('I couldn’t read the energy and serving basis. Try a clearer photo or enter the numbers yourself.');
+}
+
 export function readMealEstimate(reply) {
   const results = jsonObjects(reply);
   if (!results.length) {
