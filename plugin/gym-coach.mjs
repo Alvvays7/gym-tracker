@@ -12,9 +12,11 @@ import {
   changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
 } from './lib/coaching.mjs';
 import { bodyAreas, changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
+import { getToday, getWeight, trainingTools } from './lib/training.mjs';
+import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 3;
-const pluginVersion = '0.3.0';
+const dataVersion = 4;
+const pluginVersion = '0.4.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -45,7 +47,10 @@ const tools = [
   },
   ...coachingTools,
   ...loggingTools,
+  ...trainingTools,
+  ...weeklyTools,
 ];
+const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, review_week: getReview };
 const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
 
 function validData({ log, ...coaching } = {}) {
@@ -74,8 +79,10 @@ function readData(dataDir) {
   if (Number.isInteger(data?.version) && data.version > dataVersion) {
     throw new Error('Coaching memory uses a newer data format. Update the Gym Coach plugin to read or change it.');
   }
-  if (data?.version === dataVersion) {
+  if (data?.version === dataVersion || data?.version === 3) {
     const { version, undo, undoOf, ...state } = data;
+    // Version 3 had no check-ins yet.
+    if (version === 3) for (const { log } of [state, undo ?? {}]) if (log && typeof log === 'object') log.checkIns ??= [];
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
     // Version 2 had goals and limits, but no log yet.
@@ -196,6 +203,8 @@ async function changeData(dataDir, name, args) {
       result = { undone: true, change: undoOf };
     } else if (isLogging(name)) {
       result = changeLog(next, name, args);
+    } else if (name === 'finish_check_in') {
+      result = saveCheckIn(next, args);
     } else {
       result = isFact(name) ? changeFact(next, name, args.fact) : changeCoaching(next, name, args);
       followUp(next, state, name, args);
@@ -204,7 +213,7 @@ async function changeData(dataDir, name, args) {
     if (name === 'undo_last_change' || !isDeepStrictEqual(next, state)) {
       writeData(dataDir, ownerPath, { version: dataVersion, ...next, undo: previous, undoOf: previous && name });
     }
-    return isFact(name) || isLogging(name) ? result : { ...result, ...coachingContext(next) };
+    return isFact(name) || isLogging(name) || name === 'finish_check_in' ? result : { ...result, ...coachingContext(next) };
   });
 }
 
@@ -228,15 +237,15 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
     }
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
       const { state } = readData(dataDir);
-      return toolResult({ ...coachingContext(state), ...logContext(state) });
+      return toolResult({ ...coachingContext(state), ...logContext(state), checkIn: checkInStatus(state) });
     }
-    if (name === 'get_log') return toolResult(readLog(readData(dataDir).state, args));
+    if (Object.hasOwn(readers, name)) return toolResult(readers[name](readData(dataDir).state, args));
     if ((name === 'remember_fact' || name === 'forget_fact') && Object.keys(args).length === 1 &&
         typeof args.fact === 'string' && args.fact.trim()) {
       const fact = name === 'remember_fact' ? args.fact.trim() : args.fact;
       return toolResult(await changeData(dataDir, name, { fact }));
     }
-    if (isLogging(name) || coachingTools.some(tool => tool.name === name)) {
+    if (isLogging(name) || name === 'finish_check_in' || coachingTools.some(tool => tool.name === name)) {
       return toolResult(await changeData(dataDir, name, args));
     }
     throw new Error('Unknown tool or invalid tool arguments.');

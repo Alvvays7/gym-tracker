@@ -6,7 +6,7 @@ import {
 } from './plugin/lib/goal.js';
 import {
   applyChanges, asksCheckIn, daysUntilCheckIn, emptyCheckIns, feelings, finishCheckIn, mentionsPain, readChanges, recordedGoalProgress, reviewWeek, suggestChanges,
-} from './check-in.js';
+} from './plugin/lib/check-in.js';
 import { addNotes, coachRequest } from './coach-ai.js';
 import {
   allowedMoves, calorieTarget, dayKey, defaultProfile, movementGroups, planToday, proteinTarget, withCoachSession,

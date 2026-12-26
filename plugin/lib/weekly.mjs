@@ -1,0 +1,107 @@
+import { daysUntilCheckIn, feelings, mentionsPain, readChanges, reviewWeek, suggestChanges } from './check-in.js';
+import { coachingContext, coachProfile, setPlan } from './coaching.mjs';
+import { hidesNumbers, repSets } from './logging.mjs';
+import { dayKey, exerciseKey } from './planner.js';
+import { dayFromNumber, dayNumber } from './progress.js';
+import { choice, list, number, object, problem, text, tool } from './schema.mjs';
+import { isOffDay, nextLoad } from './training.mjs';
+
+const changeable = ['workoutDays', 'sets', 'rest', 'calories'];
+const answers = { feeling: choice(Object.keys(feelings)), note: text(600) };
+
+export const weeklyTools = [
+  tool('review_week', 'Review the past week: what they did, trends, stuck lifts, and small changes worth making. Ask how training felt first and pass feeling. Nothing is saved.', object(answers)),
+  tool('finish_check_in', 'Save the weekly check-in after the user says which changes they want. Leave changes out for none. The limits are applied again here.',
+    object({ ...answers, changes: list(object({ key: choice(changeable), to: number(-20, 300) }, ['key', 'to']), 0, 4) }, ['feeling'])),
+];
+weeklyTools[0].annotations.readOnlyHint = true;
+
+function reviewed(state, feeling, now) {
+  const { log } = state;
+  const profile = coachProfile(state);
+  const quiet = hidesNumbers(state);
+  // Without a weight or calorie focus, the review has no reason to ask for weigh-ins or meals.
+  if (quiet && profile.plan) profile.plan = { ...profile.plan, track: 'strength', calories: 0 };
+  const ticks = log.ticks.filter(({ goalId }) => goalId === state.activeGoalId);
+  const habitsByDay = {};
+  for (const { kind, label, day } of ticks) if (kind === 'habit') (habitsByDay[day] ??= []).push(label);
+  const checkIns = { last: log.checkIns.at(-1)?.day ?? null, log: log.checkIns };
+  const review = reviewWeek({
+    profile, checkIns,
+    // Every session counts as training, but only normal ones say whether a lift is moving.
+    sets: repSets(log.workouts.filter(workout => !isOffDay(workout))),
+    sessions: log.workouts.map(({ day }) => ({ kind: 'workout', day })),
+    meals: quiet ? [] : log.meals.map(meal => (meal.partial ? { ...meal, calories: null } : meal)),
+    weights: { unit: log.weights.at(-1)?.unit ?? 'kg', entries: quiet ? [] : log.weights },
+    goalProgress: { goal: profile.goal, habitsByDay, milestones: ticks.filter(({ kind }) => kind === 'milestone').map(({ label }) => label) },
+  }, now);
+  return { profile, checkIns, review, suggested: profile.plan ? suggestChanges(profile, review, feeling) : [] };
+}
+
+function stuckLifts(state, now) {
+  const from = dayFromNumber(dayNumber(dayKey(now)) - 14);
+  const names = new Map(state.log.workouts.filter(({ day }) => day >= from).flatMap(({ exercises }) => exercises.map(({ name }) => [exerciseKey(name), name])));
+  return [...names.values()].map(name => nextLoad(state, name, { range: coachProfile(state).plan?.reps, now }))
+    .filter(({ stuckSince }) => stuckSince).map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why }));
+}
+
+function checked(name, args) {
+  const found = problem(weeklyTools.find(tool => tool.name === name).inputSchema, args);
+  if (found) throw new Error(found);
+}
+
+const painNotices = ({ feeling, note }) => (feeling === 'pain' || (note && mentionsPain(note))
+  ? ['Something hurt. Ask what and where, then use report_limit before suggesting more training.'] : []);
+
+export function checkInStatus(state, now = new Date()) {
+  const goal = state.goals.find(({ id }) => id === state.activeGoalId);
+  if (!goal) return null;
+  const lastOn = state.log.checkIns.at(-1)?.day ?? null;
+  // The first one comes a week after starting, when there is something to look back on.
+  return { lastOn, dueInDays: daysUntilCheckIn({ profile: { goal: goal.text }, checkIns: { last: lastOn ?? goal.startedOn } }, now) };
+}
+
+export function getReview(state, args, now = new Date()) {
+  checked('review_week', args);
+  const { limits, notices } = coachingContext(state);
+  const { review, suggested } = reviewed(state, args.feeling, now);
+  return {
+    checkIn: checkInStatus(state, now), trainedDays: review.thisWeek, facts: review.facts, missing: review.missing,
+    stuck: limits.trainingPaused ? [] : stuckLifts(state, now),
+    suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
+    notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : ['Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
+  };
+}
+
+export function saveCheckIn(state, args, now = new Date()) {
+  checked('finish_check_in', args);
+  const goal = state.goals.find(({ id }) => id === state.activeGoalId);
+  if (!goal) throw new Error('There’s no goal yet, so there’s nothing to check in on.');
+  const { feeling, note, changes: asked = [] } = args;
+  const { profile, review, suggested } = reviewed(state, feeling, now);
+  // The shared rules can add a protective food change. Here the person has already decided, so only what they chose counts.
+  const allowed = readChanges(asked, profile, { review, suggested, feeling }).filter(({ key }) => asked.some(change => change.key === key));
+  const { workoutDays, ...plan } = Object.fromEntries(allowed.map(({ key, to }) => [key, to]));
+  if (workoutDays) state.details.workoutDays = workoutDays;
+  if (Object.keys(plan).length) {
+    goal.revisions.push({ text: goal.text, plan: goal.plan });
+    setPlan(goal, { ...goal.plan, ...plan });
+  }
+
+  const today = dayKey(now);
+  const earlier = state.log.checkIns.find(({ day }) => day === today);
+  const labels = allowed.map(({ label }) => label);
+  // A second check-in on the same day adds to the first.
+  state.log.checkIns = [...state.log.checkIns.filter(entry => entry !== earlier), {
+    day: today, feeling, ...(note ? { note } : earlier?.note ? { note: earlier.note } : {}),
+    keys: [...new Set([...(earlier?.keys ?? []), ...allowed.map(({ key }) => key)])], labels: [...(earlier?.labels ?? []), ...labels],
+  }];
+  return {
+    saved: true, applied: labels,
+    notApplied: asked.filter(({ key, to }) => !allowed.some(change => change.key === key && change.to === to)).map(({ key, to }) => {
+      const change = allowed.find(entry => entry.key === key);
+      return { key, asked: to, saved: change?.to ?? null };
+    }),
+    notices: painNotices(args),
+  };
+}

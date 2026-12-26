@@ -26,7 +26,7 @@ const allowed = {
   '/barcode.js': ['barcode.js', 'text/javascript; charset=utf-8'],
   '/barcode-view.js': ['barcode-view.js', 'text/javascript; charset=utf-8'],
   '/product-lookup.js': ['product-lookup.js', 'text/javascript; charset=utf-8'],
-  '/check-in.js': ['check-in.js', 'text/javascript; charset=utf-8'],
+  '/plugin/lib/check-in.js': ['plugin/lib/check-in.js', 'text/javascript; charset=utf-8'],
   '/plugin/lib/goal.js': ['plugin/lib/goal.js', 'text/javascript; charset=utf-8'],
   '/plugin/lib/planner.js': ['plugin/lib/planner.js', 'text/javascript; charset=utf-8'],
 };

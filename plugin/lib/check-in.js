@@ -1,8 +1,8 @@
-import { calorieSteps, habitHistory, milestoneDates } from './plugin/lib/goal.js';
-import { calorieTarget, dayKey, proteinTarget, trainingDays } from './plugin/lib/planner.js';
+import { calorieSteps, habitHistory, milestoneDates } from './goal.js';
+import { calorieTarget, dayKey, proteinTarget, trainingDays } from './planner.js';
 import {
   between, calorieAverage, calorieDays, change, convert, dayFromNumber, dayNumber, strengthHistory, weightTrend,
-} from './plugin/lib/progress.js';
+} from './progress.js';
 
 export const feelings = {
   right: 'About right', easy: 'Too easy', hard: 'Too hard or tiring', pain: 'Something hurt',

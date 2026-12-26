@@ -23,6 +23,11 @@ katori of dal”. It reads the entry back, saves it after your yes, and says wha
 improved. It also logs body weight, habits, pain, and how a session felt. You can
 undo the last change, or correct or delete any entry.
 
+Ask what to do today and it plans the session with an exact weight for each lift
+you've logged, and why. Say “I slept four hours and have 25 minutes” for a shorter,
+lighter session that still counts. Once a week it reviews your training, food, and
+weight trend, and asks before changing your plan.
+
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can

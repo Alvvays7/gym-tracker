@@ -42,7 +42,7 @@ export const loggingTools = [
   tool('check_off', 'Mark habits or milestones from the current goal as done, using their saved wording. Use done: false to untick.',
     object({ habits: list(string, 1, 3), milestones: list(string, 1, 3), day: date, done: flag })),
   tool('get_log', 'Look up saved entries, newest first, when the recent ones in the coaching context aren’t enough.',
-    object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
+    object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits', 'checkIns']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
   tool('delete_entry', 'Delete one logged workout, meal, body weight, or pain report by ID when the user asks.', object({ id: string }, ['id']), true),
 ];
 loggingTools.find(({ name }) => name === 'get_log').annotations.readOnlyHint = true;
@@ -58,9 +58,10 @@ const stored = {
   weights: object({ id: string, day: date, kg: number(20, 400), unit: choice(units) }, ['id', 'day', 'kg', 'unit']),
   pain: object({ id: string, day: date, ...painInput, workoutId: string }, ['id', 'day', 'text']),
   ticks: object({ goalId: string, kind: choice(['habit', 'milestone']), label: string, day: date }, ['goalId', 'kind', 'label', 'day']),
+  checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [] });
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [] });
 const storedLog = object(Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), Object.keys(stored));
 export const validLog = log => !problem(storedLog, log, 'log');
 
@@ -80,7 +81,7 @@ function entryDay(day, now) {
 }
 
 // The shared progress code works on single sets with a time, and only on sets with reps and a known weight.
-function repSets(workouts) {
+export function repSets(workouts) {
   return [...workouts].sort(byDay).flatMap(({ day, exercises }) => {
     const noon = localDate(day).getTime() + 43_200_000;
     return exercises.flatMap(({ name, unit, sets }) => sets.filter(set => set.reps && set.weight !== null)
@@ -88,7 +89,7 @@ function repSets(workouts) {
   });
 }
 
-function describeSet(set, unit) {
+export function describeSet(set, unit) {
   const load = set.weight === null ? 'weight unknown' : set.weight ? set.weight + ' ' + unit : '';
   const work = [set.reps && (load || 'bodyweight') + ' x ' + set.reps, set.seconds && (set.seconds % 60 ? set.seconds + ' s' : set.seconds / 60 + ' min'),
     set.distanceKm && set.distanceKm + ' km'].filter(Boolean).join(', ');
@@ -186,7 +187,7 @@ function foodDay(meals, day) {
 }
 
 // Calorie counts and weight trends can do harm to someone with an eating disorder.
-const hidesNumbers = state => state.limits.some(({ care }) => care === 'eating');
+export const hidesNumbers = state => state.limits.some(({ care }) => care === 'eating');
 const hidden = 'Food and weight numbers are hidden because of a reported eating disorder. Keep the conversation away from them.';
 
 function foodSummary(state, day) {

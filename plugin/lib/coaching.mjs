@@ -80,22 +80,37 @@ function safePlan(raw, limits) {
   return plan;
 }
 
+// Weigh-ins and meals from before a food change say nothing about the new target.
+export function setPlan(goal, plan) {
+  if (goal.plan.calories !== plan.calories) goal.foodSince = dayKey();
+  goal.plan = plan;
+}
+
 export function enforcePlan(state) {
   const goal = activeGoal(state);
-  if (goal) goal.plan = safePlan(goal.plan, restrictions(state));
+  if (goal) setPlan(goal, safePlan(goal.plan, restrictions(state)));
 }
 
 const restricting = /\b(?:skip\w*|fast(?:s|ed|ing)?|starv\w*|deficit|diet\w*|calories?|kcal|carbs?|cut\w*|los(?:e|ing)|lost|less|smaller|weigh\w*)\b/i;
 
+// The shape the shared planner and check-in code expect.
+export function coachProfile(state) {
+  const goal = activeGoal(state);
+  const limits = restrictions(state);
+  const { details } = state;
+  return {
+    ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan: goal ? safePlan(goal.plan, limits) : null,
+    workoutDays: details.workoutDays ?? 3, equation: details.sex, activity: activities[details.activity], calorieOverride: '',
+    foodHold: limits.foodHold, foodSince: goal?.foodSince ?? '', paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
+  };
+}
+
 export function coachingContext(state) {
   const goal = activeGoal(state);
   const limits = restrictions(state);
-  let plan = goal ? safePlan(goal.plan, limits) : null;
   const { details } = state;
-  const profile = {
-    ...details, goal: goal?.text, plan, equation: details.sex, activity: activities[details.activity],
-    foodHold: limits.foodHold,
-  };
+  const profile = coachProfile(state);
+  let { plan } = profile;
   const targets = {
     calories: calorieTarget(profile)?.calories ?? null,
     proteinGrams: limits.foodHold ? null : proteinTarget(profile),
@@ -180,13 +195,14 @@ function saveGoal(state, { text, goalId, plan }) {
     state.activeGoalId = goal.id;
     if (words !== goal.text || JSON.stringify(entry.plan) !== JSON.stringify(goal.plan)) {
       goal.revisions.push({ text: goal.text, plan: goal.plan });
-      Object.assign(goal, entry);
+      goal.text = words;
+      setPlan(goal, entry.plan);
     }
     return { goalId: goal.id, adjusted };
   }
 
   const id = randomUUID();
-  state.goals.push({ id, ...entry, startedOn: dayKey(), revisions: [] });
+  state.goals.push({ id, ...entry, startedOn: dayKey(), foodSince: dayKey(), revisions: [] });
   state.activeGoalId = id;
   return { goalId: id, adjusted };
 }

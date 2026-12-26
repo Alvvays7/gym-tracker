@@ -1,4 +1,4 @@
-import { recordedGoalProgress } from './check-in.js';
+import { recordedGoalProgress } from './plugin/lib/check-in.js';
 import { jsonObjects } from './photo-handoff.js';
 import { progressSummary } from './plugin/lib/progress.js';
 import { readPlan } from './plugin/lib/goal.js';

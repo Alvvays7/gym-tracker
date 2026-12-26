@@ -11,7 +11,7 @@ import { allowedMoves, calorieTarget, defaultProfile, exerciseKey, planToday, pr
 import { continueIntake, emptyIntake, needsCare, proposeGoal, readPlan, shapePlan, updateGoal, wantsGoal } from './plugin/lib/goal.js';
 import {
   applyChanges, asksCheckIn, daysUntilCheckIn, emptyCheckIns, finishCheckIn, mentionsPain, readChanges, reviewWeek, suggestChanges,
-} from './check-in.js';
+} from './plugin/lib/check-in.js';
 import { hasValidCheck, readBarcode, readCode } from './barcode.js';
 import { findProduct, readProduct } from './product-lookup.js';
 import {

@@ -84,6 +84,8 @@ const extraMoves = {
   glutes: { gym: exercise('Hip thrust', 'Glutes', ['back']), dumbbells: exercise('Dumbbell glute bridge', 'Glutes', []), bodyweight: exercise('Glute bridge', 'Glutes', []) },
   core: { gym: exercise('Dead bug', 'Core', []), dumbbells: exercise('Dead bug', 'Core', []), bodyweight: exercise('Dead bug', 'Core', []) },
 };
+export const plannedMoves = [workouts, homeWorkouts.dumbbells, homeWorkouts.bodyweight].flat(2)
+  .concat(Object.values(extraMoves).flatMap((moves) => Object.values(moves))).map((move) => move.name);
 const mainLifts = ['Chest', 'Back', 'Legs', 'Shoulders'];
 const bodyParts = { hamstrings: 'legs', calves: 'legs' };
 
