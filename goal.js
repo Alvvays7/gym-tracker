@@ -1,0 +1,271 @@
+// A goal is whatever the person says it is. The plan beside it holds the numbers the app acts on,
+// so any mix of goals can shape training and food without choosing from a list.
+
+export const focusAreas = ['chest', 'back', 'shoulders', 'arms', 'legs', 'glutes', 'core'];
+export const equipmentNames = { gym: 'Gym', dumbbells: 'Dumbbells', bodyweight: 'No equipment' };
+export const calorieSteps = [-20, -15, -10, -5, 0, 5, 10, 15];
+const experiences = ['new', 'some', 'experienced'];
+
+export const defaultPlan = {
+  reason: '', calories: 0, protein: 1.6, sets: 3, reps: [8, 12], rest: 90,
+  focus: [], equipment: 'gym', experience: 'some', track: 'strength', habits: [], by: null,
+};
+
+const between = (value, low, high, fallback) => {
+  const number = Number(value);
+  return value != null && value !== '' && Number.isFinite(number) ? Math.min(high, Math.max(low, number)) : fallback;
+};
+const words = (value, length) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, length) : '');
+const oneOf = (value, list, fallback) => (list.includes(value) ? value : fallback);
+
+// Plans come from the AI, the built-in questions, or the form. All of them pass through these limits.
+export function readPlan(raw, base = defaultPlan) {
+  const plan = raw && typeof raw === 'object' ? raw : {};
+  const [low, high] = Array.isArray(plan.reps) ? plan.reps : [];
+  const first = Math.round(between(low, 1, 25, base.reps[0]));
+  const last = Math.round(between(high, 1, 30, base.reps[1]));
+  const experience = oneOf(plan.experience, experiences, base.experience);
+  const reps = [Math.min(first, last), Math.max(first, last)];
+  // Very heavy sets need practice first.
+  if (experience === 'new') reps[0] = Math.max(5, reps[0]);
+  reps[1] = Math.max(reps[0], reps[1]);
+  return {
+    reason: words(plan.reason, 300) || base.reason,
+    calories: Math.round(between(plan.calories, -20, 15, base.calories) / 5) * 5,
+    protein: Math.round(between(plan.protein, 1, 2.2, base.protein) * 10) / 10,
+    sets: Math.round(between(plan.sets, 1, experience === 'new' ? 3 : 5, Math.min(base.sets, experience === 'new' ? 3 : 5))),
+    reps,
+    rest: Math.round(between(plan.rest, 30, 300, base.rest) / 15) * 15,
+    focus: Array.isArray(plan.focus) ? [...new Set(plan.focus.map((area) => String(area).toLowerCase()))].filter((area) => focusAreas.includes(area)).slice(0, 3) : base.focus,
+    equipment: oneOf(plan.equipment, Object.keys(equipmentNames), base.equipment),
+    experience,
+    track: oneOf(plan.track, ['strength', 'weight', 'calories'], base.track),
+    habits: Array.isArray(plan.habits) ? plan.habits.map((habit) => words(habit, 90)).filter(Boolean).slice(0, 3) : base.habits,
+    by: /^\d{4}-\d{2}-\d{2}$/.test(plan.by ?? '') && !Number.isNaN(Date.parse(plan.by)) ? plan.by : null,
+  };
+}
+
+const older = {
+  lean: ['Lean build', { calories: -10, protein: 2, track: 'weight' }],
+  strength: ['Build strength', { calories: 5, protein: 1.8, sets: 4, reps: [4, 8], rest: 150 }],
+  maintain: ['Maintain', {}],
+};
+
+// Earlier versions stored one of three labels.
+export function updateGoal(profile) {
+  if (Object.hasOwn(older, profile.goal)) {
+    const [goal, plan] = older[profile.goal];
+    return { ...profile, goal, plan: readPlan(plan) };
+  }
+  return { ...profile, plan: profile.goal ? readPlan(profile.plan) : null };
+}
+
+const signals = {
+  lose: /\b(?:los(?:e|ing)|drop|shed|burn)\b[^.]*\b(?:weight|fat|kgs?|kilos?|lbs?|pounds?|belly|stomach|inches)\b|\b(?:cut|cutting|lean(?:er)?|shred(?:ded)?|slim(?:mer)?|ripped|fat loss|overweight|belly|love handles|defin(?:ed|ition))\b/,
+  gain: /\b(?:bulk\w*|bigger|mass|size|skinny|underweight|gain\w*\s+(?:\S+\s+){0,2}(?:weight|muscle|size|kgs?|kilos?|lbs?)|put on|(?:build\w*|add\w*|more)\s+(?:\S+\s+)?muscle|hypertrophy|muscular)\b/,
+  strength: /\b(?:strong(?:er|est)?|strength|powerlift\w*|1rm|dead ?lifts?|bench|squats?|(?:pull|push|chin)[- ]?ups?|lift (?:more|heav\w+))\b/,
+  look: /\b(?:aesthetics?|physique|look\w*|toned?|abs|six[- ]pack|v[- ]taper|mirror|beach|wedding|confiden\w*|clothes|shirtless|photos?)\b/,
+  health: /\b(?:health\w*|fit(?:ter|ness)?(?! in)|energy|energetic|tired|stamina|endurance|cardio|run(?:ning)?|marathon|\d+ ?k|stairs|breath\w*|active|sleep|stress\w*|mobility|posture|kids|older|blood pressure|cholesterol|sports?|football|cricket|tennis|badminton|hik(?:e|ing)|feel better)\b/,
+};
+const focusWords = {
+  chest: /\b(?:chest|pecs?)\b/, back: /\b(?:lats?|v[- ]taper|(?:wider|bigger|broad\w*|stronger) back)\b/, shoulders: /\b(?:shoulders?|delts?|v[- ]taper)\b/,
+  arms: /\b(?:arms?|biceps?|triceps?)\b/, legs: /\b(?:legs?|quads?|thighs?|calves)\b/, glutes: /\b(?:glutes?|butt|booty|hips?)\b/, core: /\b(?:abs|core|six[- ]pack)\b/,
+};
+const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+function plainWish(text) {
+  return text.toLowerCase().replace(/[’]/g, "'")
+    .replace(/\b(?:without|not|don't)\b[^.,;]{0,20}\blos\w+[^.,;]{0,12}\b(?:muscle|strength|size)\b/g, ' strength ')
+    .replace(/\b(?:don't|do not|not|without|never)\b[^.,;]{0,25}\b(?:bulky|bulk\w*|bigger|big|huge|muscular)\b/g, ' toned ')
+    .replace(/\btoo (?:slim|thin|skinny|light)\b/g, ' underweight ');
+}
+
+export function readSignals(text, weight) {
+  const wish = plainWish(text);
+  const found = Object.fromEntries(Object.entries(signals).map(([name, pattern]) => [name, pattern.test(wish)]));
+  // "I'm 90 kg and want to be 80" says which way without saying lose.
+  const target = wish.match(/\b(?:to|be|reach|weigh|hit)\s+(\d{2,3}(?:\.\d+)?)\s*(kg|kilos?|lbs?|pounds?)?/);
+  const current = Number(wish.match(/\b(?:i'm|i am|weigh|currently|from)\s+(\d{2,3}(?:\.\d+)?)\s*(?:kg|kilos?|lbs?|pounds?)/)?.[1]) || Number(weight);
+  if (target && current && (target[2] || /\bweigh\b/.test(wish)) && Math.abs(target[1] - current) < current * 0.5) {
+    if (Number(target[1]) < current) found.lose = true;
+    if (Number(target[1]) > current) found.gain = true;
+  }
+  return found;
+}
+
+const hasSignal = (found) => Object.values(found).some(Boolean);
+export const saysWhat = (text) => hasSignal(readSignals(text));
+
+// Food changes are not something an app should suggest in these cases.
+const aboutOthers = /\b(?:my|a|his|her|their)\s+(?:mom|mum|mother|dad|father|parents?|wife|husband|partner|girlfriend|boyfriend|sister|brother|son|daughter|kids?|child|friend|uncle|aunt|cousin|grand\w+|dog|cat)\b/;
+const denied = /\b(?:no|not|never|without|don't have|do not have|haven't|isn't)\b[^.,;]{0,20}$/;
+
+export function needsCare(text) {
+  // Every message is checked, so skip what is about someone else or being ruled out.
+  for (const part of text.toLowerCase().replace(/’/g, "'").split(/[.!?;\n]|,\s|\bbut\b/)) {
+    if (aboutOthers.test(part)) continue;
+    const says = (pattern) => {
+      const found = part.match(pattern);
+      return Boolean(found) && !denied.test(part.slice(0, found.index));
+    };
+    const age = Number(part.match(/\b(?:i'?m|i am|aged?)\s+(1\d)(?=\s*(?:$|and\b|so\b|years?(?! in)|yo\b|y\/o|male\b|female\b|boy\b|girl\b))/)?.[1]
+      ?? part.match(/\b(1\d)[\s-]*(?:years?[\s-]old|yo\b|y\/o)/)?.[1]);
+    if (age && age < 18) return 'young';
+    if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorder|bing(?:e|ed|ing)(?! ?-?watch\w*)|purging)\b/)) return 'eating';
+    if (says(/\b(?:pregnan\w*|postpartum|breast ?feeding|diabet\w*|kidney|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
+  }
+  return null;
+}
+
+export const careNotes = {
+  young: 'You’re still growing, so I kept food at maintenance.',
+  eating: 'I kept calories at maintenance and won’t suggest a deficit. A doctor or dietitian who knows your history is the right person for food goals.',
+  medical: 'I kept calories at maintenance. Check your training and food plans with your doctor first.',
+};
+
+export function wantsGoal(text) {
+  const wish = plainWish(text);
+  if (/\b(?:set|change|update|find|figure out|work out|choose|pick|new|talk about|help (?:me )?with)\s+(?:\S+\s+){0,2}goals?\b|\bwhat should my goal be\b/.test(wish)) return true;
+  if (/\?\s*$/.test(wish) || /\b(?:workout|session|today)\b/.test(wish)) return false;
+  return /\b(?:want|wanna|i'd like|i would like|i need to|my goal|goal is|trying to|hoping to|aiming (?:to|for)|i wish|sick of|tired of)\b|^\s*(?:lose|drop|shed|burn|gain|build|bulk|cut|get|look)\b/.test(wish)
+    && (hasSignal(readSignals(text)) || /\bgoal\b/.test(wish));
+}
+
+function readDate(text, now) {
+  const wish = text.toLowerCase();
+  const span = wish.match(/\b(?:in|within|next)\s+(\d{1,2})\s*(week|month)s?\b/);
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (span) {
+    if (span[2] === 'week') date.setDate(date.getDate() + 7 * span[1]);
+    else date.setMonth(date.getMonth() + Number(span[1]));
+  } else {
+    const month = months.indexOf(wish.match(/\b(?:by|in|before|for)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/)?.[1]);
+    if (month < 0) return null;
+    date.setFullYear(date.getFullYear() + (month <= date.getMonth() ? 1 : 0), month, 1);
+  }
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+const mean = (values) => Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+
+// Blends everything the person said into one plan instead of choosing a category.
+export function shapePlan(text, { experience = 'some', equipment = 'gym', weight, about = text, now = new Date() } = {}) {
+  const found = readSignals(text, weight);
+  const care = needsCare(about);
+  const styles = [
+    found.strength && { reps: [4, 6], sets: 4, rest: 180 },
+    (found.look || found.gain) && { reps: [8, 12], sets: 3, rest: 90 },
+    found.health && { reps: [10, 15], sets: 2, rest: 60 },
+  ].filter(Boolean);
+  if (!styles.length) styles.push({ reps: [8, 12], sets: 3, rest: 90 });
+  const both = found.lose && found.gain;
+  const calories = care ? 0 : both ? -5 : found.lose ? -10 : found.gain ? (found.look ? 5 : 10) : 0;
+  const why = [
+    both ? 'calories just under maintenance, so you can lose fat while building muscle' : found.lose ? 'a small calorie deficit' : found.gain ? 'a small calorie surplus' : '',
+    found.strength ? 'heavier sets with longer rests' : '',
+    (found.look || found.gain) && !both ? 'enough sets to build muscle' : '',
+    found.health ? 'some easy cardio for fitness' : '',
+  ].filter(Boolean).filter((piece) => !care || !/calor/.test(piece));
+  const list = why.length > 1 ? why.slice(0, -1).join(', ') + ' and ' + why.at(-1) : why[0];
+  return readPlan({
+    reason: [list ? 'I’d use ' + list + '.' : 'I’d start balanced and adjust as we learn what matters to you.', careNotes[care]].filter(Boolean).join(' '),
+    calories,
+    protein: care ? 1.4 : found.lose ? 2 : found.gain || found.strength || found.look ? 1.8 : 1.4,
+    sets: mean(styles.map(({ sets }) => sets)),
+    reps: [0, 1].map((end) => mean(styles.map(({ reps }) => reps[end]))),
+    rest: mean(styles.map(({ rest }) => rest)),
+    focus: Object.keys(focusWords).filter((area) => focusWords[area].test(text.toLowerCase())),
+    equipment, experience,
+    track: !care && (found.lose || found.gain) ? 'weight' : 'strength',
+    habits: [
+      found.lose && !care ? 'Walk 20 to 30 minutes on most days' : '',
+      found.health ? 'Two easy cardio sessions a week' : '',
+      found.gain && !care ? 'Protein at every meal' : '',
+    ],
+    by: readDate(text, now),
+  });
+}
+
+function readExperience(text) {
+  if (/\b(?:never|beginner|newbie|just start\w*|starting out|first time|brand new|new to|no experience)\b|^\s*(?:new|none|zero)\b/i.test(text)) return 'new';
+  if (/\b(?:advanced|experienced|(?:[2-9]|[1-9]\d|two|three|four|five|many|several)\+? years?)\b/i.test(text)) return 'experienced';
+  return /\b(?:months?|a year|1 year|one year|on and off|intermediate|used to (?:lift|train)|some experience|a bit|a little)\b|^\s*some\b/i.test(text) ? 'some' : null;
+}
+
+function readEquipment(text) {
+  if (/\b(?:no equipment|nothing|bodyweight|body weight only|no weights)\b/i.test(text)) return 'bodyweight';
+  if (/\b(?:dumbbells?|kettlebells?|home gym|bands?)\b/i.test(text) && !/\bgym\b(?<!home gym)/i.test(text)) return 'dumbbells';
+  return /\bgym\b/i.test(text) ? 'gym' : null;
+}
+
+const questions = {
+  goal: 'What do you want to change? Say it however you like. If you’re not sure, tell me what’s been bothering you, or what made you open this today.',
+  dig: 'Let’s find it together. Picture yourself three months from now and this has worked. What’s the first thing you notice: something about how you look, what you can lift or do, how you feel day to day, or a number on the scale?',
+  days: 'How many days a week can you realistically train?',
+  experience: 'How much lifting have you done before? Never, a few months, or years?',
+  equipment: 'Where will you train: a gym, at home with dumbbells, or with no equipment?',
+  limits: 'Last one. Any injuries, pain, or medical limits I should plan around? Say “no” if there’s nothing.',
+};
+const order = ['goal', 'days', 'experience', 'equipment', 'limits'];
+
+// `said` is what they want. `about` is everything they mentioned, including limits.
+export const emptyIntake = { said: [], about: [], asked: null, tries: 0, known: {} };
+
+// Takes one answer and returns the updated notes plus the next question, or null when it knows enough.
+// `days` is a weekly frequency found in the text, if any.
+export function continueIntake(intake, text, { days, weight } = {}) {
+  const { asked } = intake;
+  const known = { ...intake.known };
+  const unsure = /\b(?:not sure|no idea|don.?t know|dunno|idk|skip|whatever|you (?:decide|choose|pick))\b/i.test(text);
+  const about = [...intake.about, text.slice(0, 600)].slice(-12);
+  const said = !asked || asked === 'goal' || wantsGoal(text) ? [...intake.said, text.slice(0, 600)].slice(-6) : intake.said;
+  let { tries } = intake;
+
+  known.goal ||= hasSignal(readSignals(said.join('. '), weight));
+  known.days ??= days ?? null;
+  known.experience ??= readExperience(text);
+  known.equipment ??= readEquipment(text);
+  if (asked === 'goal') tries += 1;
+  // After two tries, start balanced instead of asking forever.
+  if (tries >= 3) known.goal = true;
+  if (asked === 'days' && !known.days) {
+    const count = Number(text.match(/\b([1-7])\b/)?.[1]);
+    known.days = count || (/every ?day/i.test(text) ? 6 : unsure ? 3 : null);
+  }
+  if (asked === 'experience' && !known.experience) known.experience = unsure ? 'new' : /\byears?\b/i.test(text) ? 'experienced' : 'some';
+  if (asked === 'equipment' && !known.equipment) known.equipment = /\bhome\b/i.test(text) ? 'bodyweight' : 'gym';
+  if (asked === 'limits') known.limits = true;
+
+  const next = order.find((step) => !known[step]) ?? null;
+  const question = next === 'goal' && tries ? questions.dig : questions[next];
+  return { intake: { said, about, asked: next, tries, known }, question: question ?? null };
+}
+
+// Keeps the goal in the person's own words.
+export function describeGoal(said, weight) {
+  const line = said.find((text) => hasSignal(readSignals(text, weight))) ?? '';
+  const wish = line.split(/[.!?\n]/).find((part) => hasSignal(readSignals(part, weight))) ?? line;
+  const short = wish.replace(/^\s*(?:well|so|hi|hey|ok(?:ay)?)[,\s]+/i, '')
+    .replace(/^.*?\b(?:want|wanna|i['’]d like|i would like|i need|my goal is|trying|hoping|aiming)\s+(?:to\s+)?/i, '').trim();
+  const goal = words(short || wish, 120);
+  return goal ? goal[0].toUpperCase() + goal.slice(1) : 'Build a balanced base';
+}
+
+// Turns the finished conversation into a version the person can check.
+export function proposeGoal({ said, about, known }, weight) {
+  return {
+    goal: describeGoal(said, weight),
+    plan: shapePlan(said.join('. '), { experience: known.experience, equipment: known.equipment, about: about.join('. '), weight }),
+    workoutDays: known.days ?? 3,
+  };
+}
+
+export function planLines(plan) {
+  const minutes = plan.rest >= 120 ? Number((plan.rest / 60).toFixed(1)) + ' minutes' : plan.rest + ' seconds';
+  return [
+    plan.sets + ' sets of ' + plan.reps.join('–') + ' on main lifts, resting about ' + minutes,
+    plan.focus.length ? 'Extra work for ' + plan.focus.join(' and ') : '',
+    plan.calories ? Math.abs(plan.calories) + '% ' + (plan.calories < 0 ? 'below' : 'above') + ' maintenance calories' : 'Calories around maintenance',
+    ...plan.habits,
+  ].filter(Boolean);
+}

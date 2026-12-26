@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Your daily training and nutrition coach.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://openrouter.ai https://generativelanguage.googleapis.com https://api.anthropic.com https://api.openai.com https://world.openfoodfacts.org; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
   <meta name="theme-color" content="#17241e">
   <title>Coach · Gym Tracker</title>
   <link rel="icon" href="./favicon.png" type="image/png">
@@ -16,7 +17,8 @@
     <div class="site-header-inner">
       <a class="brand" href="./"><span class="brand-mark" aria-hidden="true"><i></i></span> Gym Tracker</a>
       <nav aria-label="Main navigation">
-        <a href="./" aria-current="page">Coach</a>
+        <a href="#coach" id="nav-coach" aria-current="page">Coach</a>
+        <a href="#progress" id="nav-progress">Progress</a>
         <button class="nav-button" id="open-history" type="button">History</button>
         <button class="nav-button" id="open-profile" type="button">Profile</button>
       </nav>
@@ -27,10 +29,24 @@
   <main class="coach-workspace">
     <noscript><p class="error">Enable JavaScript to use the coach.</p></noscript>
     <p class="error" id="coach-error" role="alert" hidden></p>
+    <div id="coach-view">
     <header class="coach-heading">
       <div><h1>Coach</h1><p>Ask for today’s workout or tell me what you logged.</p></div>
       <time class="date-chip" id="coach-date"></time>
     </header>
+
+    <section class="panel live-workout" id="live-workout" aria-labelledby="live-heading" hidden>
+      <div class="section-top"><h2 id="live-heading" tabindex="-1"></h2><span class="plan-status" id="live-count"></span></div>
+      <p class="live-notice" id="live-notice" hidden></p>
+      <div class="live-exercises" id="live-exercises"></div>
+      <form class="live-add" id="live-add">
+        <label>Add an exercise<input name="exercise" list="exercise-names" maxlength="80" autocomplete="off" required></label>
+        <datalist id="exercise-names"></datalist>
+        <button class="secondary-button" type="submit">Add</button>
+      </form>
+      <p class="live-status" id="live-status" role="status"></p>
+      <div class="form-actions"><button class="primary-button" type="button" id="finish-workout">Finish workout</button><button class="secondary-button" type="button" id="discard-workout">Discard</button></div>
+    </section>
 
     <div class="coach-layout">
       <section class="panel conversation" aria-labelledby="chat-heading">
@@ -55,7 +71,7 @@
         <div class="composer">
           <div class="suggestions" aria-label="Start a conversation">
             <button type="button" data-prompt="I’m going to the gym today. What should I do?">Today’s workout</button>
-            <button type="button" data-fill="I want a lean build and can train full body four times a week.">Set a goal</button>
+            <button type="button" data-prompt="Help me work out my goal.">Find my goal</button>
             <button type="button" data-fill="I ate ">Log a meal</button>
             <button type="button" data-fill="I did ">Log a workout</button>
           </div>
@@ -70,7 +86,8 @@
             <div class="composer-controls">
               <label class="attach-button" for="meal-photo">＋ Meal photo</label>
               <input type="file" id="meal-photo" class="sr-only" accept="image/jpeg,image/png,image/webp">
-              <button class="text-button" type="button" id="open-provider">Photo setup</button>
+              <button class="text-button" type="button" id="open-barcode">Scan barcode</button>
+              <button class="text-button" type="button" id="open-provider">AI setup</button>
               <button class="primary-button send-button" id="send-message" type="submit" disabled>Send <span aria-hidden="true">↑</span></button>
             </div>
             <p id="composer-status" class="composer-status" role="status"></p>
@@ -85,7 +102,14 @@
           <p class="plan-detail" id="plan-detail"></p>
           <ul id="plan-rows" class="plan-rows" hidden></ul>
           <p class="training-count" id="training-count" hidden></p>
+          <button type="button" class="primary-button" id="start-workout" hidden>Start workout</button>
           <button type="button" class="text-button" id="resume-training" hidden>Plan a workout today</button>
+        </section>
+
+        <section class="panel check-in-card" id="check-in-card" aria-labelledby="check-in-heading" hidden>
+          <div class="section-top"><h2 id="check-in-heading">Weekly check-in</h2><span class="plan-status" id="check-in-status"></span></div>
+          <p id="check-in-detail"></p>
+          <button type="button" id="start-check-in"></button>
         </section>
 
         <section class="panel nutrition-card" aria-labelledby="nutrition-heading">
@@ -94,6 +118,13 @@
           <p id="calorie-detail"></p>
           <p class="nutrition-macros" id="nutrition-macros"></p>
           <ul class="meal-list" id="meal-list" hidden></ul>
+        </section>
+
+        <section class="panel saved-card" aria-labelledby="saved-heading">
+          <h2 id="saved-heading">Saved meals</h2>
+          <p id="saved-meals-help">Tick “Keep in saved meals” when you save a meal, then log it here in one tap.</p>
+          <ul class="meal-list" id="saved-meals" hidden></ul>
+          <p id="saved-meals-status" role="status"></p>
         </section>
 
         <section class="panel memory-card" aria-labelledby="memory-heading">
@@ -105,18 +136,75 @@
         </section>
       </aside>
     </div>
+    </div>
+
+    <div id="progress-view" hidden>
+      <header class="coach-heading">
+        <div><h1>Progress</h1><p id="progress-goal">What you’ve logged, over time.</p></div>
+        <fieldset class="range-picker">
+          <legend class="sr-only">Time range</legend>
+          <label><input type="radio" name="progress-range" value="month"><span>4 weeks</span></label>
+          <label><input type="radio" name="progress-range" value="quarter" checked><span>3 months</span></label>
+          <label><input type="radio" name="progress-range" value="year"><span>1 year</span></label>
+          <label><input type="radio" name="progress-range" value="all"><span>All</span></label>
+        </fieldset>
+      </header>
+
+      <div class="progress-grid">
+        <section class="panel progress-card strength-card" aria-labelledby="strength-heading">
+          <div class="strength-main">
+            <h2 id="strength-heading">Strength</h2>
+            <h3 id="strength-title"></h3>
+            <p id="strength-detail"></p>
+            <p class="chart-empty" id="strength-empty"></p>
+            <div class="chart" id="strength-chart"></div>
+            <details id="strength-numbers"><summary>Show the numbers</summary>
+              <p>The estimate is the most you could probably lift once, worked out from your best set each day. It lets sets with different reps share one line, and is rougher above about 12 reps.</p>
+              <div class="table-scroll"><table id="strength-table"></table></div>
+            </details>
+          </div>
+          <ul class="strength-list" id="strength-list" aria-label="Choose an exercise"></ul>
+        </section>
+
+        <section class="panel progress-card" aria-labelledby="weight-heading">
+          <h2 id="weight-heading">Body weight</h2>
+          <p id="weight-detail"></p>
+          <p class="chart-empty" id="weight-empty"></p>
+          <div class="chart" id="weight-chart"></div>
+          <p class="chart-legend" id="weight-legend"><span class="key-dot">Weigh-in</span><span class="key-line">Seven-day average</span></p>
+          <form class="weight-form" id="weight-form">
+            <label>Date<input type="date" name="day" required></label>
+            <label>Weight<input type="number" name="weight" step=".1" min="40" max="551" inputmode="decimal" required></label>
+            <label>Unit<select name="unit"><option>kg</option><option>lb</option></select></label>
+            <button class="primary-button" type="submit">Log</button>
+          </form>
+          <p class="weight-status" id="weight-status" role="status"></p>
+          <details id="weight-numbers"><summary>Show the numbers</summary><div class="table-scroll"><table id="weight-table"></table></div></details>
+        </section>
+
+        <section class="panel progress-card" aria-labelledby="calories-heading">
+          <h2 id="calories-heading">Calories</h2>
+          <p id="calories-detail"></p>
+          <p class="chart-empty" id="calories-empty"></p>
+          <div class="chart" id="calories-chart"></div>
+          <p id="calories-note"></p>
+          <details id="calories-numbers"><summary>Show the numbers</summary><div class="table-scroll"><table id="calories-table"></table></div></details>
+        </section>
+      </div>
+    </div>
   </main>
 
   <dialog id="profile-dialog" aria-labelledby="profile-heading">
     <form id="profile-form">
       <div class="section-top dialog-heading"><h2 id="profile-heading">Coach profile</h2><button class="secondary-button dialog-close" type="button" data-close="profile-dialog" aria-label="Close profile">×</button></div>
       <div class="profile-grid">
-        <label>Goal<select name="goal"><option value="">Choose a goal</option><option value="lean">Lean build</option><option value="strength">Build strength</option><option value="maintain">Maintain</option></select></label>
+        <div class="profile-goal"><strong>Goal</strong><p id="profile-goal"></p><span class="meal-actions"><button class="text-button" type="button" id="talk-goal">Talk it through</button><button class="text-button" type="button" id="adjust-goal">Adjust the plan</button></span></div>
         <label>Workouts per week<input name="workoutDays" type="number" min="1" max="7" required></label>
       </div>
       <details>
         <summary>Daily calorie target</summary>
         <p class="muted">Enter your own target, or add the optional details below for an adult starting estimate.</p>
+        <label class="checkbox"><input name="foodHold" type="checkbox"> Keep suggested calories at maintenance</label>
         <label>Your target (kcal)<input name="calorieOverride" type="number" min="1200" max="7000" step="1" placeholder="Optional"></label>
         <div class="profile-grid nutrition-profile">
           <label>Age<input name="age" type="number" min="19" max="78" placeholder="19–78"></label>
@@ -125,6 +213,10 @@
           <label>Energy equation<select name="equation"><option value="">Choose</option><option value="female">Female reference</option><option value="male">Male reference</option></select></label>
           <label>Typical activity<select name="activity"><option value="1.2">Mostly seated</option><option value="1.4">Lightly active</option><option value="1.6">Active</option><option value="1.75">Very active</option></select></label>
         </div>
+      </details>
+      <details>
+        <summary>What your coach remembers</summary>
+        <label>One fact per line<textarea name="coachNotes" rows="4" maxlength="6500" placeholder="Trains at home with dumbbells"></textarea></label>
       </details>
       <details id="restrictions-section">
         <summary>Injuries and training limits</summary>
@@ -138,16 +230,32 @@
   </dialog>
 
   <dialog id="provider-dialog" aria-labelledby="provider-heading">
-    <div class="section-top dialog-heading"><h2 id="provider-heading">Meal photo estimates</h2><button class="secondary-button dialog-close" type="button" data-close="provider-dialog" aria-label="Close photo setup">×</button></div>
-    <p id="provider-help" class="muted">Attach a meal photo and click Send. Use your own ChatGPT or Claude chat for an estimate, then bring it back here to review and save.</p>
-    <a id="provider-docs" class="text-button" href="https://github.com/Alvvays7/gym-tracker#automatic-meal-photos">Desktop setup instructions</a>
-    <form id="provider-form" hidden>
-      <label>Provider<select name="provider"><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option></select></label>
+    <div class="section-top dialog-heading"><h2 id="provider-heading">AI setup</h2><button class="secondary-button dialog-close" type="button" data-close="provider-dialog" aria-label="Close AI setup">×</button></div>
+    <p id="provider-help" class="muted">Add your own AI key once to talk with a real coach and estimate meals from a photo or a description. You review meals and workouts before they save.</p>
+    <form id="provider-form">
+      <label>Provider<select name="provider"><option value="openrouter">OpenRouter (free models)</option><option value="gemini">Google Gemini</option><option value="anthropic">Claude</option><option value="openai">OpenAI</option></select></label>
+      <p id="provider-note" class="muted"></p>
+      <a id="provider-key-link" class="text-button" target="_blank" rel="noopener noreferrer" href="https://openrouter.ai/settings/keys">Get a key</a>
       <label>API key<input name="apiKey" type="password" autocomplete="off" maxlength="2048" required></label>
-      <p class="muted">The desktop server holds the key in memory. Sending a photo for estimation shares that photo and your meal note with the provider. Provider charges may apply.</p>
-      <div class="form-actions"><button class="primary-button" type="submit">Connect provider</button><button class="secondary-button" id="disconnect-provider" type="button" hidden>Disconnect</button></div>
+      <label class="checkbox"><input id="ai-coach" type="checkbox" checked> Use AI for coaching</label>
+      <p class="muted">Meal photos, meals you type, and typed fixes go to this provider. With AI coaching on, each message also sends your recent chat, goal and plan, calorie and protein targets, injuries and limits, remembered facts, recent workouts and meals, weekly check-ins, and your progress, including body weight. <span id="key-storage"></span></p>
+      <div class="form-actions"><button class="primary-button" type="submit">Save key</button><button class="secondary-button" id="disconnect-provider" type="button" hidden>Remove key</button></div>
     </form>
     <p id="provider-status" role="status"></p>
+  </dialog>
+
+  <dialog id="barcode-dialog" aria-labelledby="barcode-heading">
+    <div class="section-top dialog-heading"><h2 id="barcode-heading">Scan a barcode</h2><button class="secondary-button dialog-close" type="button" data-close="barcode-dialog" aria-label="Close scanner">×</button></div>
+    <div class="barcode-camera" id="barcode-camera" hidden><video id="barcode-video" muted playsinline aria-label="Camera view"></video></div>
+    <p class="barcode-status" id="barcode-status" role="status"></p>
+    <button class="secondary-button" id="barcode-manual" type="button" hidden>Enter it myself</button>
+    <form id="barcode-form" class="barcode-form">
+      <label>Barcode number<input name="code" inputmode="numeric" autocomplete="off" maxlength="20" required></label>
+      <button class="primary-button" type="submit">Look up</button>
+    </form>
+    <label class="attach-button" for="barcode-photo">Choose a photo of the barcode</label>
+    <input type="file" id="barcode-photo" class="sr-only" accept="image/*">
+    <p class="muted">Product data comes from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener noreferrer">Open Food Facts</a>, a free database anyone can edit (<a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL</a>). Only the barcode number is sent. The camera picture stays on this device.</p>
   </dialog>
 
   <dialog id="history-dialog" aria-labelledby="history-dialog-title">

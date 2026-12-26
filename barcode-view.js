@@ -1,0 +1,169 @@
+import { readBarcode, readCode } from './barcode.js';
+import { findProduct } from './product-lookup.js';
+
+const byId = (id) => document.getElementById(id);
+const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
+
+async function builtInReader() {
+  try {
+    const supported = await globalThis.BarcodeDetector?.getSupportedFormats() ?? [];
+    const usable = formats.filter((format) => supported.includes(format));
+    return usable.length ? new globalThis.BarcodeDetector({ formats: usable }) : null;
+  } catch {
+    return null;
+  }
+}
+
+// `onProduct(product)` receives the food. `onManual()` starts a blank meal instead.
+export function createScanner({ onProduct, onManual }) {
+  const dialog = byId('barcode-dialog');
+  const video = byId('barcode-video');
+  const form = byId('barcode-form');
+  const status = byId('barcode-status');
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const reader = builtInReader();
+  // Goes up each time the dialog opens or closes, so late answers from an earlier visit are ignored.
+  let visit = 0;
+  let stream = null;
+  let looking = false;
+  let tried = null;
+
+  async function read(source, width, height, largest) {
+    const scale = Math.min(1, largest / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const own = readBarcode(context.getImageData(0, 0, canvas.width, canvas.height));
+    if (own) return own;
+    try {
+      const [found] = await (await reader)?.detect(canvas) ?? [];
+      return found ? readCode(found.rawValue) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function stopCamera() {
+    stream?.getTracks().forEach((track) => track.stop());
+    stream = null;
+    video.srcObject = null;
+    byId('barcode-camera').hidden = true;
+  }
+
+  async function lookUp(code) {
+    if (looking) return;
+    const current = visit;
+    looking = true;
+    tried = code;
+    form.elements.code.value = code;
+    byId('barcode-manual').hidden = true;
+    status.textContent = 'Looking up ' + code + '…';
+    try {
+      const product = await findProduct(code);
+      if (current !== visit) return;
+      if (product) {
+        dialog.close();
+        onProduct(product);
+        return;
+      }
+      status.textContent = 'That product isn’t in Open Food Facts yet. You can enter the numbers from the label instead.';
+      byId('barcode-manual').hidden = false;
+    } catch (error) {
+      if (current === visit) status.textContent = error.message;
+    } finally {
+      if (current === visit) looking = false;
+    }
+  }
+
+  async function watch(current) {
+    while (current === visit && stream) {
+      if (!looking && video.videoWidth) {
+        const code = await read(video, video.videoWidth, video.videoHeight, 1280);
+        // Stay quiet about a pack that was just looked up and is still in view.
+        if (current === visit && code && code !== tried) await lookUp(code);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+  }
+
+  async function startCamera(current) {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      status.textContent = 'This browser can’t open a camera here. Type the number or choose a photo.';
+      return;
+    }
+    status.textContent = 'Starting the camera…';
+    try {
+      const opened = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      if (current !== visit) {
+        opened.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = opened;
+      video.srcObject = stream;
+      byId('barcode-camera').hidden = false;
+      await video.play();
+      if (!looking && current === visit) status.textContent = 'Hold the barcode flat, about a hand’s width away.';
+      watch(current);
+    } catch (error) {
+      if (current !== visit) return;
+      stopCamera();
+      status.textContent = (error.name === 'NotAllowedError' ? 'The camera is blocked for this site.' : 'No camera is available.')
+        + ' Type the number or choose a photo.';
+    }
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const code = readCode(form.elements.code.value);
+    if (code) lookUp(code);
+    else {
+      status.textContent = 'That number doesn’t check out. Type all the digits under the bars, including the small ones at the ends.';
+      form.elements.code.focus();
+    }
+  });
+  byId('barcode-photo').addEventListener('change', async (event) => {
+    const input = event.currentTarget;
+    const [photo] = input.files;
+    if (!photo || looking) return;
+    const current = visit;
+    status.textContent = 'Reading the photo…';
+    let code = null;
+    try {
+      const bitmap = await createImageBitmap(photo);
+      // A close-up reads best small, and a pack further away needs the detail.
+      for (const largest of [1600, 800, 3200]) code ??= await read(bitmap, bitmap.width, bitmap.height, largest);
+      bitmap.close();
+    } catch {
+      // Unreadable files get the same advice as unreadable barcodes.
+    }
+    input.value = '';
+    if (current !== visit) return;
+    if (code) lookUp(code);
+    else status.textContent = 'I couldn’t read a barcode in that photo. Try a closer, sharper one, or type the number.';
+  });
+  byId('barcode-manual').addEventListener('click', () => {
+    dialog.close();
+    onManual();
+  });
+  dialog.addEventListener('close', () => {
+    visit += 1;
+    looking = false;
+    stopCamera();
+  });
+
+  return {
+    open() {
+      visit += 1;
+      looking = false;
+      tried = null;
+      form.reset();
+      byId('barcode-manual').hidden = true;
+      status.textContent = '';
+      dialog.showModal();
+      startCamera(visit);
+    },
+  };
+}

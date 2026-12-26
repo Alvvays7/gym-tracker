@@ -1,14 +1,10 @@
+import { defaultPlan } from './goal.js';
+
 export const movementGroups = {
   back: 'Pulling and back-loading',
   knees: 'Knee-dominant movements',
   shoulders: 'Overhead and shoulder loading',
   impact: 'Impact and jumping',
-};
-
-export const goals = {
-  lean: 'Lean build',
-  strength: 'Build strength',
-  maintain: 'Maintain',
 };
 
 const exercise = (name, area, groups, reps = '8–12') => ({ name, area, groups, reps });
@@ -43,8 +39,58 @@ const workouts = [
   ],
 ];
 
+const homeWorkouts = {
+  dumbbells: [
+    [
+      exercise('Dumbbell floor press', 'Chest', ['shoulders']),
+      exercise('Goblet squat', 'Legs', ['knees', 'back']),
+      exercise('One-arm dumbbell row', 'Back', ['back']),
+      exercise('Dumbbell glute bridge', 'Glutes', []),
+      exercise('Dumbbell curl', 'Arms', []),
+    ],
+    [
+      exercise('Dumbbell shoulder press', 'Shoulders', ['shoulders']),
+      exercise('Dumbbell Romanian deadlift', 'Hamstrings', ['back']),
+      exercise('Dumbbell split squat', 'Legs', ['knees']),
+      exercise('Lying triceps extension', 'Arms', []),
+      exercise('Standing calf raise', 'Calves', [], '12–15'),
+    ],
+  ],
+  bodyweight: [
+    [
+      exercise('Push-ups', 'Chest', ['shoulders']),
+      exercise('Bodyweight squat', 'Legs', ['knees']),
+      exercise('Glute bridge', 'Glutes', []),
+      exercise('Dead bug', 'Core', []),
+      exercise('Standing calf raise', 'Calves', [], '12–15'),
+    ],
+    [
+      exercise('Incline push-ups', 'Chest', ['shoulders']),
+      exercise('Reverse lunge', 'Legs', ['knees']),
+      exercise('Single-leg glute bridge', 'Glutes', []),
+      exercise('Side-lying leg raise', 'Glutes', []),
+      exercise('Bird dog', 'Core', []),
+    ],
+  ],
+};
+
+// One extra move for an area the person cares about, when the day has nothing for it.
+const extraMoves = {
+  chest: { gym: exercise('Machine chest fly', 'Chest', ['shoulders']), dumbbells: exercise('Dumbbell fly', 'Chest', ['shoulders']), bodyweight: exercise('Push-ups', 'Chest', ['shoulders']) },
+  back: { gym: exercise('Seated cable row', 'Back', ['back']), dumbbells: exercise('Chest-supported dumbbell row', 'Back', ['back']) },
+  shoulders: { gym: exercise('Lateral raise', 'Shoulders', ['shoulders']), dumbbells: exercise('Dumbbell lateral raise', 'Shoulders', ['shoulders']), bodyweight: exercise('Pike push-ups', 'Shoulders', ['shoulders']) },
+  arms: { gym: exercise('Cable curl', 'Arms', []), dumbbells: exercise('Hammer curl', 'Arms', []) },
+  legs: { gym: exercise('Leg extension', 'Legs', ['knees']), dumbbells: exercise('Dumbbell split squat', 'Legs', ['knees']), bodyweight: exercise('Bodyweight squat', 'Legs', ['knees']) },
+  glutes: { gym: exercise('Hip thrust', 'Glutes', ['back']), dumbbells: exercise('Dumbbell glute bridge', 'Glutes', []), bodyweight: exercise('Glute bridge', 'Glutes', []) },
+  core: { gym: exercise('Dead bug', 'Core', []), dumbbells: exercise('Dead bug', 'Core', []), bodyweight: exercise('Dead bug', 'Core', []) },
+};
+const mainLifts = ['Chest', 'Back', 'Legs', 'Shoulders'];
+const bodyParts = { hamstrings: 'legs', calves: 'legs' };
+
 export const defaultProfile = {
+  // The goal is the person's own words. The plan holds the numbers behind it.
   goal: '',
+  plan: null,
   workoutDays: 3,
   age: '',
   height: '',
@@ -55,6 +101,10 @@ export const defaultProfile = {
   restrictionNotes: '',
   blockedGroups: [],
   paused: false,
+  coachNotes: '',
+  // Set when someone mentions something that makes calorie changes a question for a professional.
+  foodHold: false,
+  foodSince: '',
 };
 
 export function dayKey(date = new Date()) {
@@ -80,7 +130,7 @@ export function calorieTarget(profile) {
   if (Number.isFinite(manual) && manual >= 1200 && manual <= 7000) {
     return { calories: manual, label: 'Your daily target' };
   }
-  const { age, height, weight, equation, activity, goal } = profile;
+  const { age, height, weight, equation, activity, goal, plan } = profile;
   if (!goal || !['female', 'male'].includes(equation) || !['1.2', '1.4', '1.6', '1.75'].includes(activity)) return null;
   if (!(age >= 19 && age <= 78 && height >= 120 && height <= 230 && weight >= 40 && weight <= 250)) return null;
 
@@ -90,10 +140,59 @@ export function calorieTarget(profile) {
   const maintenance = resting * Number(activity);
   // Avoid offering a reduction for people who are already below this screening range.
   const bodyMassIndex = Number(weight) / (Number(height) / 100) ** 2;
-  if (goal === 'lean' && bodyMassIndex < 18.5) return null;
-  const adjustment = goal === 'lean' ? -Math.min(250, maintenance * .10) : goal === 'strength' ? 150 : 0;
+  const share = profile.foodHold ? 0 : plan?.calories ?? 0;
+  if (share < 0 && bodyMassIndex < 18.5) return null;
+  const adjustment = Math.max(-500, Math.min(400, maintenance * share / 100));
   const calories = Math.round((maintenance + adjustment) / 50) * 50;
   return calories >= 1500 ? { calories, label: 'Estimated starting target' } : null;
+}
+
+// Grams per day, from a healthy weight for the person's height when it is known.
+export function proteinTarget({ weight, height, plan, restrictionNotes }) {
+  if (!plan || !(weight >= 40 && weight <= 250) || /kidney|renal/i.test(restrictionNotes ?? '')) return null;
+  const ceiling = height >= 120 && height <= 230 ? 27 * (height / 100) ** 2 : 100;
+  return Math.round(Math.min(weight, ceiling) * plan.protein / 5) * 5;
+}
+
+// "DB Bench Press" and "Bench press, dumbbells" are the same exercise.
+export function exerciseKey(name) {
+  const words = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell')
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return words.map((word) => (/[^s]s$/.test(word) && word.length > 2 ? word.slice(0, -1) : word)).sort().join(' ')
+    || name.toLowerCase();
+}
+
+function previousSet(sets, name) {
+  const key = exerciseKey(name);
+  return sets.filter((set) => exerciseKey(set.exercise) === key)
+    .sort((a, b) => b.loggedAt - a.loggedAt)[0];
+}
+
+// The AI coach can name any exercise, so match broadly and prefer leaving out too much.
+const movementNames = {
+  back: /\b(?:rows?|rowing|rower|pull[- ]?downs?|pull[- ]?ups?|pull[- ]?overs?|chin[- ]?ups?|muscle[- ]?ups?|face pulls?|rack pulls?|dead[- ]?lifts?|rdls?|good[- ]?mornings?|back extensions?|hyper[- ]?extensions?|supermans?|(?:barbell|back|front|goblet|zercher|overhead) squats?|shrugs?|swings?|cleans?|snatch(?:es)?|thrusters?|farmer\S* (?:walks?|carry|carries))\b/i,
+  knees: /\b(?:squats?|lunges?|leg press(?:es)?|leg extensions?|step[- ]?ups?|step[- ]?downs?|pistols?|wall[- ]?sits?|wall[- ]?balls?|burpees?|thrusters?|sled|jump\w*|hops?|skaters?|sprints?|run(?:ning|s)?|jog(?:ging|s)?|stairs?|stair\w*|cycl\w*|bikes?|cleans?|snatch(?:es)?)\b/i,
+  shoulders: /(?<!\bleg )(?<!\bcalf )\bpress(?:es)?\b|\b(?:push[- ]?ups?|bench|overhead|ohp|military|shoulders?|dips?|(?:lateral|front|side|rear|arm|delt|y|t) raises?|fly|flys|flyes|flies|upright rows?|pull[- ]?downs?|pull[- ]?ups?|pull[- ]?overs?|chin[- ]?ups?|muscle[- ]?ups?|snatch(?:es)?|jerks?|thrusters?|wall[- ]?balls?|handstands?|burpees?|swings?)\b/i,
+  impact: /\b(?:run(?:ning|s)?|jog(?:ging|s)?|sprints?|jump\w*|hops?|hopping|skipping|skips?|burpees?|plyo\w*|bounds?|bounding|skaters?|double[- ]?unders?|high knees)\b/i,
+};
+
+export function allowedMoves(exercises, blockedGroups) {
+  const blocked = (move) => blockedGroups.some((group) => movementNames[group]?.test(move.name));
+  return { allowed: exercises.filter((move) => !blocked(move)), removed: exercises.filter(blocked) };
+}
+
+// Limits are checked again every time, so a change in Profile also applies to a saved session.
+export function withCoachSession(base, session, { profile, sets, decision, today = dayKey() }) {
+  if (session?.day !== today || profile.paused || decision === 'rest' || base.type === 'completed') return base;
+  const { allowed } = allowedMoves(session.exercises, profile.blockedGroups);
+  if (!allowed.length) return base;
+  return {
+    ...base,
+    type: 'train',
+    title: session.title,
+    detail: 'Planned by your coach. Stop if something hurts, and tell me so I can adjust.',
+    exercises: allowed.map((move) => ({ ...move, previous: previousSet(sets, move.name) })),
+  };
 }
 
 export function planToday(profile, sets, sessions, decision, now = new Date()) {
@@ -102,7 +201,7 @@ export function planToday(profile, sets, sessions, decision, now = new Date()) {
   const completed = days.filter((day) => day >= startOfWeek(now) && day <= today).length;
   const base = { completed, weeklyGoal: profile.workoutDays, exercises: [] };
   if (!profile.goal) {
-    return { ...base, type: 'setup', title: 'Set your goal', detail: 'Tell me your goal and how often you can train. I’ll build one session at a time.' };
+    return { ...base, type: 'setup', title: 'Let’s find your goal', detail: 'Tell me what you want to change, in your own words. I’ll ask what I need and build a plan around it.' };
   }
   if (profile.paused) {
     return { ...base, type: 'hold', title: 'Training plan on hold', detail: 'Your saved restriction pauses workout suggestions. Update it only when you know what activity is appropriate for you.' };
@@ -117,9 +216,21 @@ export function planToday(profile, sets, sessions, decision, now = new Date()) {
     return { ...base, type: 'rest', title: 'Weekly goal reached', detail: 'You’ve already logged your planned sessions this week.' };
   }
 
-  const rotation = days.filter((day) => day < today).length % workouts.length;
+  const goalPlan = profile.plan ?? defaultPlan;
+  const { equipment, focus } = goalPlan;
+  const choices = homeWorkouts[equipment] ?? workouts;
+  const rotation = days.filter((day) => day < today).length % choices.length;
   const blocks = new Set(profile.blockedGroups);
-  const work = workouts[rotation].filter((move) => move.groups.every((group) => !blocks.has(group)));
+  const possible = (move) => move.groups.every((group) => !blocks.has(group));
+  const inFocus = (move) => focus.includes(bodyParts[move.area.toLowerCase()] ?? move.area.toLowerCase());
+  const work = choices[rotation].filter(possible);
+  for (const area of focus) {
+    const extra = extraMoves[area]?.[equipment];
+    const covered = work.some((move) => (bodyParts[move.area.toLowerCase()] ?? move.area.toLowerCase()) === area);
+    if (extra && !covered && possible(extra) && work.length < 7) work.push(extra);
+  }
+  // Do what matters most to the person while they are fresh.
+  work.sort((first, second) => inFocus(second) - inFocus(first));
   if (work.length < 2) {
     return { ...base, type: 'hold', title: 'Training plan on hold', detail: 'There are too few exercises within your saved movement limits. Review those limits before choosing a session.' };
   }
@@ -127,12 +238,15 @@ export function planToday(profile, sets, sessions, decision, now = new Date()) {
     ...base,
     type: 'train',
     title: blocks.size ? 'Modified session' : 'Full-body session',
-    detail: blocks.size ? 'I left out movements that match your saved limits.' : 'Start with a comfortable load and leave a few reps in reserve.',
+    detail: blocks.size ? 'I left out movements that match your saved limits.'
+      : 'Rest about ' + (goalPlan.rest >= 120 ? Number((goalPlan.rest / 60).toFixed(1)) + ' minutes' : goalPlan.rest + ' seconds')
+        + ' between main lifts. Pick a load that leaves two or three reps in reserve.',
     exercises: work.map((move) => ({
       ...move,
-      sets: 2,
-      previous: sets.filter((set) => set.exercise.toLowerCase() === move.name.toLowerCase())
-        .sort((a, b) => b.loggedAt - a.loggedAt)[0],
+      sets: Math.min(5, (mainLifts.includes(move.area) ? goalPlan.sets : Math.min(goalPlan.sets, 3)) + (inFocus(move) ? 1 : 0)),
+      reps: mainLifts.includes(move.area) && equipment !== 'bodyweight' ? goalPlan.reps.join('–')
+        : [Math.max(8, goalPlan.reps[0]), Math.max(12, goalPlan.reps[1])].join('–'),
+      previous: previousSet(sets, move.name),
     })),
   };
 }

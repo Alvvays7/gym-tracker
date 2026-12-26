@@ -1,0 +1,189 @@
+import { calorieSteps } from './goal.js';
+import { calorieTarget, dayKey, proteinTarget, trainingDays } from './planner.js';
+import {
+  between, calorieAverage, calorieDays, change, convert, dayFromNumber, dayNumber, strengthHistory, weightTrend,
+} from './progress.js';
+
+export const feelings = {
+  right: 'About right', easy: 'Too easy', hard: 'Too hard or tiring', pain: 'Something hurt',
+};
+export const emptyCheckIns = { last: null, log: [] };
+export const asksCheckIn = (text) => text.length < 80 && /\b(?:check[- ]?in|weekly review|review my week|how was my week)\b/i.test(text);
+
+const count = (number, word) => number + ' ' + word + (number === 1 ? '' : 's');
+
+export const mentionsPain = (note) => /\b(?:injur\w*|pain(?:ful)?|hurts?|hurting)\b/i.test(note)
+  && !/\b(?:no|not|without|didn.t|doesn.t|nothing)\b[^.,;]{0,12}\b(?:injur\w*|pain\w*|hurt\w*)/i.test(note);
+
+export function daysUntilCheckIn({ profile, checkIns }, now = new Date()) {
+  if (!profile.goal) return null;
+  if (!checkIns.last) return 0;
+  return Math.max(0, 7 - (dayNumber(dayKey(now)) - dayNumber(checkIns.last)));
+}
+
+// Measures the week and the trend behind it. Everything a suggestion relies on comes from here.
+export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns }, now = new Date()) {
+  const today = dayKey(now);
+  const ago = (days) => dayFromNumber(dayNumber(today) - days);
+  const trained = trainingDays(sets, sessions);
+  const inWeek = (start, end) => trained.filter((day) => day >= ago(start) && day <= ago(end)).length;
+  const thisWeek = inWeek(6, 0);
+  const lastWeek = inWeek(13, 7);
+  // Only judge the week before if the person had already started.
+  const hadLastWeek = trained.length > 0 && trained[0] <= ago(13);
+
+  const lifts = strengthHistory(sets).flatMap(({ name, unit, points }) => {
+    const recent = between(points, ago(27), today);
+    return recent.length < 3 ? [] : [{ name, unit, value: change(recent).value, share: change(recent).value / recent[0].value }];
+  });
+  const up = lifts.filter(({ share }) => share > 0.01);
+
+  // After a food change, earlier weigh-ins and meals say nothing about the new target.
+  const since = (days) => [ago(days), profile.foodSince ?? ''].sort()[1];
+  const points = between(weightTrend(weights.entries), since(20), today);
+  const moved = change(points);
+  const span = moved ? dayNumber(moved.to.day) - dayNumber(moved.from.day) : 0;
+  // Percent of body weight a week. Fewer weigh-ins or days would mostly measure water.
+  const rate = span >= 13 && points.length >= 4 ? (moved.value / moved.from.value) * 100 * (7 / span) : null;
+  const weekly = rate == null ? 0 : convert(moved.value * 7 / span, 'kg', weights.unit);
+
+  const days = calorieDays(meals, today);
+  const eaten = calorieAverage(between(days, since(14), ago(1)));
+  const target = calorieTarget(profile)?.calories ?? null;
+  const protein = proteinTarget(profile);
+  const proteinDays = new Map();
+  for (const meal of meals) {
+    if (meal.day >= ago(7) && meal.day < today && meal.protein != null) proteinDays.set(meal.day, (proteinDays.get(meal.day) ?? 0) + meal.protein);
+  }
+  const usual = proteinDays.size ? [...proteinDays.values()].reduce((sum, grams) => sum + grams, 0) / proteinDays.size : null;
+
+  const facts = [
+    'You trained ' + count(thisWeek, 'day') + ' out of ' + profile.workoutDays + ' planned.',
+    lifts.length ? up.length + ' of ' + count(lifts.length, 'regular lift') + ' went up over the last four weeks'
+      + (up.length ? ', led by ' + up.reduce((best, lift) => (lift.share > best.share ? lift : best)).name : '') + '.' : '',
+    rate == null ? '' : 'Your average weight ' + (Math.abs(weekly) < 0.05 ? 'held steady'
+      : 'went ' + (weekly < 0 ? 'down ' : 'up ') + Math.abs(weekly).toFixed(1) + ' ' + weights.unit + ' a week') + ' over the last ' + count(span, 'day') + '.',
+    eaten.days ? 'You averaged ' + Math.round(eaten.average) + ' kcal on ' + count(eaten.days, 'logged day') + ' in the last two weeks'
+      + (target ? ', with a target of ' + target : '') + '.' : '',
+    usual && protein ? 'Protein averaged ' + Math.round(usual) + ' g against a target of ' + protein + ' g.' : '',
+  ].filter(Boolean);
+  const missing = [
+    rate < -1 && (profile.foodHold || !target) ? 'You’re losing more than 1% of your weight a week, which is fast. Eat a little more, and talk to a doctor if you weren’t trying to lose weight.' : '',
+    rate == null && profile.plan?.track === 'weight' ? 'Weigh in a few times a week so I can judge your weight trend.' : '',
+    eaten.days < 8 && profile.plan?.calories ? 'Log meals on more days so I can tell whether the calorie target fits.' : '',
+  ].filter(Boolean);
+  const changed = (days) => checkIns.log.some(({ keys, day }) => day > ago(days) && keys.some((key) => ['sets', 'rest', 'workoutDays'].includes(key)));
+  return {
+    today, thisWeek, lastWeek, hadLastWeek, lifts, up: up.length, rate, facts, missing, target,
+    eaten: eaten.days ? { average: eaten.average, days: eaten.days } : null,
+    // Give a change time to show before making training harder, and never ease off twice in one week.
+    changedLately: changed(13), changedThisWeek: changed(5),
+  };
+}
+
+const limits = {
+  workoutDays: { step: 2, low: 1, high: 7, label: 'Workouts a week' },
+  sets: { step: 1, low: 1, high: 5, label: 'Sets on main lifts' },
+  rest: { step: 60, low: 30, high: 300, label: 'Rest between main lifts' },
+  calories: { step: 5, low: -20, high: 15, label: 'Calories' },
+  calorieOverride: { step: 150, low: 1500, high: 7000, label: 'Daily calorie target' },
+};
+const current = (profile, key) => (key in profile ? Number(profile[key]) : profile.plan[key]);
+const shown = {
+  calories: (value) => (value ? Math.abs(value) + '% ' + (value < 0 ? 'below' : 'above') + ' maintenance' : 'maintenance'),
+  calorieOverride: (value) => value + ' kcal', rest: (value) => value + ' seconds',
+};
+
+export function applyChanges(profile, changes) {
+  const next = { ...profile, plan: { ...profile.plan } };
+  // Skip a change if that number was edited after it was suggested.
+  for (const { key, from, to } of changes) if (current(profile, key) === from) (key in profile ? next : next.plan)[key] = to;
+  return next;
+}
+
+// Every suggestion, from the rules or the AI, has to be small, allowed, and an actual change.
+function allow(profile, key, to, why) {
+  const limit = Object.hasOwn(limits, key) ? limits[key] : null;
+  const from = limit ? current(profile, key) : null;
+  if (!limit || typeof to !== 'number' || !Number.isFinite(to)) return null;
+  if (profile.paused && key !== 'calories' && key !== 'calorieOverride') return null;
+  const food = key === 'calories' || key === 'calorieOverride';
+  if (food && profile.foodHold) return null;
+  // Someone with their own target follows that number, not the estimate.
+  if (food && (key === 'calorieOverride') !== Boolean(Number(profile.calorieOverride))) return null;
+  const high = key === 'sets' && profile.plan.experience === 'new' ? 3 : limit.high;
+  let value = Math.round(Math.min(high, limit.high, from + limit.step, Math.max(limit.low, from - limit.step, to)));
+  if (key === 'calories' && !calorieSteps.includes(value)) value = Math.round(value / 5) * 5;
+  // A limit must never turn a decrease into an increase.
+  if (value === from || (value > from) !== (to > from)) return null;
+  const changed = { key, from, to: value, why };
+  // Dropping below the lowest target the app will show is never an improvement.
+  if (food && !calorieTarget(applyChanges(profile, [changed]))) return null;
+  const text = shown[key] ?? String;
+  return { ...changed, label: limit.label + ': ' + text(from) + ' → ' + text(value) };
+}
+
+export function suggestChanges(profile, review, feeling = 'right') {
+  const { plan } = profile;
+  const { rate, eaten, target, thisWeek, lastWeek, hadLastWeek, lifts, up, changedLately, changedThisWeek } = review;
+  const changes = [];
+  const add = (key, to, why) => {
+    const allowed = allow(profile, key, to, why);
+    if (allowed) changes.push(allowed);
+  };
+
+  if (rate != null) {
+    const food = (direction, why) => {
+      // Eating less makes it harder to recover from a week that already felt too hard.
+      if (direction < 0 && ['hard', 'pain'].includes(feeling)) return;
+      if (Number(profile.calorieOverride)) add('calorieOverride', Number(profile.calorieOverride) + direction * 100, why);
+      else add('calories', plan.calories + direction * 5, why);
+    };
+    // Changing the target only makes sense when the person is roughly eating to it.
+    const followed = eaten?.days >= 8 && target && Math.abs(eaten.average - target) <= target * 0.1;
+    if (rate < -1) food(1, 'You’re losing weight faster than about 1% a week, which makes it harder to keep muscle.');
+    else if (plan.calories < 0 && rate > -0.1 && followed) food(-1, 'You’ve stayed close to your target, but your weight has held steady for two weeks or more.');
+    else if (plan.calories > 0 && rate > 0.5) food(-1, 'You’re gaining quickly, so more of it is likely to be fat.');
+    else if (plan.calories > 0 && rate < 0.05 && followed) food(1, 'You’ve stayed close to your target, but your weight isn’t going up yet.');
+    else if (plan.calories >= 0 && rate < -0.5) food(1, 'Your weight is drifting down, and your goal doesn’t call for that.');
+  }
+
+  const best = Math.max(thisWeek, lastWeek);
+  if (feeling === 'pain' || changedThisWeek) return changes;
+  if (hadLastWeek && best < profile.workoutDays - 1) {
+    add('workoutDays', Math.max(best, 1), 'Two weeks came in under the plan. A number you can hit beats one you can’t.');
+  } else if (feeling === 'hard') {
+    if (plan.sets > 2) add('sets', plan.sets - 1, 'Training felt too hard, so give yourself more room to recover.');
+    else add('rest', plan.rest + 30, 'Training felt too hard, so take longer between sets.');
+  } else if (feeling === 'easy' && thisWeek >= profile.workoutDays && !changedLately) {
+    add('sets', plan.sets + 1, 'You did every session and it felt easy, so there’s room for more.');
+  } else if (feeling === 'right' && lifts.length >= 2 && !up && plan.calories >= 0 && thisWeek >= profile.workoutDays - 1 && !changedLately) {
+    // Holding steady while eating less is a good result, so this only applies otherwise.
+    add('sets', plan.sets + 1, 'You’ve been consistent, but your regular lifts have stalled for a few weeks.');
+  }
+  return changes;
+}
+
+// The AI can reword, drop, or add training changes inside the same limits. Food changes need the
+// measured trend behind them, so only the ones the app suggested are accepted.
+export function readChanges(raw, profile, { review, suggested, feeling }) {
+  if (!Array.isArray(raw)) return suggested;
+  const changes = new Map();
+  for (const { key, to, why } of raw) {
+    const own = suggested.find((change) => change.key === key);
+    const food = key === 'calories' || key === 'calorieOverride';
+    const training = !food && !review.changedThisWeek && feeling !== 'pain';
+    const change = food ? own && { ...own, why: why || own.why } : training && allow(profile, key, to, why || own?.why || '');
+    if (!change || changes.has(key)) continue;
+    const harder = key === 'rest' ? change.to < change.from : change.to > change.from;
+    if (!food && harder && (feeling === 'hard' || review.changedLately)) continue;
+    changes.set(key, change);
+  }
+  // Eating more when weight is dropping too fast is not up to the AI to leave out.
+  const protective = suggested.filter(({ key, from, to }) => !changes.has(key) && to > from && ['calories', 'calorieOverride'].includes(key));
+  return [...protective, ...changes.values()].slice(0, 3);
+}
+
+export function finishCheckIn(checkIns, day, changes) {
+  return { last: day, log: [...checkIns.log, { day, keys: changes.map(({ key }) => key), labels: changes.map(({ label }) => label) }].slice(-26) };
+}

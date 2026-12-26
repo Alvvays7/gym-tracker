@@ -13,8 +13,40 @@ the coach what you actually did when you get back.
 - Workout days already logged this week. Only the current session is shown, and
   a rest day does not advance the session rotation.
 
-Try “I want a lean build and can train full body four times a week,” then ask
-“I'm going to the gym today. What should I do?” To log the session, try
+## Goals in your own words
+
+There is no list of goals to pick from. Tell the coach what you want, or say
+you're not sure and answer a few questions. It works out the goal and shows what
+it understood: your goal in your words, sets, reps, rest, food direction,
+equipment, and focus areas. Change the numbers, or reply with what it got wrong,
+then click **Use this plan**. The goal then shapes sessions, calorie and protein
+targets, and the order of your progress charts. You can change it any time.
+
+An AI key gives a real conversation. Without one, built-in questions recognize
+common wishes and mixtures of them. The app limits calorie changes to 20% below or
+15% above maintenance, and it keeps food at maintenance when someone mentions
+being under 18, pregnancy, an eating disorder, or certain medical conditions.
+That check goes by keywords and is not medical advice. The app remembers it, and
+you can turn it off in Profile under **Daily calorie target**.
+
+## Weekly check-ins
+
+Once a week, **Weekly check-in** looks back at your training days, lifts, body
+weight trend, calories, and protein, and asks how training felt. It may suggest a
+few small changes, each with its reason. Tick the ones you want. Nothing changes
+until you click **Save check-in**.
+
+- A calorie change needs at least two weeks of weigh-ins since the last food
+  change. It moves by 5% (or 100 kcal if you set your own target).
+- If weight isn't moving as planned, the app only adjusts calories when your
+  logged meals were close to the target.
+- If something hurt, workouts pause until you review your limits.
+
+With AI coaching on, the coach also reads your note and explains the week. It can
+suggest training changes within the same limits, but it can't add a calorie
+change that your data doesn't support.
+
+Then ask “I'm going to the gym today. What should I do?” To log the session, try
 “Bench press 60 kg × 8; Leg press 100 kg × 10” and review the recognized sets.
 You can still use the manual workout form.
 
@@ -28,26 +60,117 @@ starting target. The estimate uses the
 plus an activity multiplier and a modest goal adjustment. The app shows your
 logged intake and marks missing or estimated entries.
 
-## Meal photos on the website
+## AI coach
 
-1. Attach a meal photo, add any portion details you know, and click **Send**.
-2. Copy the prompt into your own ChatGPT or Claude chat and attach the photo there.
+Add a key in **AI setup** and leave **Use AI for coaching** on. The coach then
+answers in conversation, plans one session at a time, adjusts it when you ask,
+and turns a description of your workout into sets you review before saving. It
+remembers lasting facts, such as your equipment, which you can edit in Profile.
+
+Each message sends your recent chat, goal and plan, calorie and protein targets, injuries and limits,
+remembered facts, recent workouts and meals, weekly check-ins, and a short progress summary that
+includes body weight to your provider. Age and height are only sent if you type them
+in the chat. Complete set notes, such as “Bench press
+60 kg × 8”, and calorie targets are still handled in the browser.
+
+The app enforces limits itself. While training is paused it discards any session
+the AI returns, and it removes exercises whose names match your blocked movement
+groups. Name matching can miss unusual exercises, and limits written only as a
+note rely on the AI, so check each session yourself. Without a key, or when a
+request fails, the built-in planner still works.
+
+## Log a workout set by set
+
+When today's plan is ready, click **Start workout**. Each exercise shows its
+target and your last session, with those weights and reps already filled in. Tick
+each set as you finish it. Changing a weight also updates the later sets that
+were on the old one. You can add or skip sets and exercises as you go.
+
+The open workout is saved in the browser as you tick, so a reload doesn't lose
+it. Nothing enters your history until you click **Finish workout**, and only
+ticked sets are saved. If you report an injury or change your limits mid-workout,
+the affected sets turn off and the ones you already ticked stay.
+
+## See your progress
+
+**Progress** charts what you've logged over four weeks, three months, a year, or
+everything:
+
+- **Strength:** your best set each day, turned into an estimated one-rep max with
+  the Epley formula (weight × (1 + reps / 30)). Moves without added weight are
+  charted by reps.
+- **Body weight:** your weigh-ins and a seven-day average. Log one on the page or
+  tell the coach “I weigh 80 kg”. The newest weigh-in also updates Profile, and
+  with it an estimated calorie target.
+- **Calories:** each day for short ranges, then weekly or monthly averages of the
+  days you logged. Today and days with a meal missing calories stay out of the
+  averages.
+
+Ask the coach “How is my progress?” for a summary. With AI coaching on, the coach
+gets the same trends when it plans your sessions.
+
+## Meal estimates on the website
+
+### One step, with your own AI key
+
+1. Open **AI setup**, choose a provider, and paste your API key. You do this once.
+2. Attach a meal photo, or type what you ate, such as “2 eggs and toast”. Add any
+   portion details you know and click **Send**.
+3. Check each food. Change an amount, tap a portion button, or add and remove
+   foods, and the totals update.
+4. Or type a fix such as “that was brown rice, not white” and click **Fix**. The
+   current foods, your fix, and the photo go to your provider. **Undo** puts the
+   last version back.
+5. Click **Save meal**.
+
+Supported providers are OpenRouter (free models), Google Gemini, Claude, and
+OpenAI. Your browser sends the resized photo, or the meal you typed, directly to
+the provider you choose. If you type the calories yourself, nothing is sent. The key is saved unencrypted in that browser until you click
+**Remove key**, so avoid shared computers. ChatGPT and Claude chat subscriptions
+do not include an API key. Provider limits, charges, and data policies apply.
+
+### Scan a barcode
+
+Click **Scan barcode** and hold the pack in front of the camera. You can also type
+the number or choose a photo of the barcode. The product opens in the same food
+breakdown, set to one serving when the pack lists one, so you can set how much you
+had. **+ Scan** adds another product to the same meal. No AI key is needed.
+
+Barcodes are read on your device, and only the number is sent to
+[Open Food Facts](https://world.openfoodfacts.org). Its data is available under
+the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
+Anyone can edit it, so check the numbers against the label. It covers products
+from around the world. EU packs are usually complete, while more Indian ones are
+missing or have no calories, and you can type those in from the label. Cameras
+need HTTPS or localhost.
+
+### Meals you eat often
+
+Tick **Keep in saved meals for one-tap logging** when you save a meal. It then
+appears under **Saved meals**, where **Log** adds it to today without AI. **Undo**
+takes it back. Saving another meal under the same name replaces the saved one.
+**History** also has **Log again**, **Edit meal**, and **Delete** for any earlier
+meal. A deleted meal can be put back with **Undo** until you close History.
+
+### With your ChatGPT or Claude chat
+
+Without a key, or when an estimate fails:
+
+1. Attach the photo or type the meal, and click **Send**.
+2. Copy the prompt into your own chat, and attach the photo if you have one.
 3. Paste the reply back into Gym Tracker and click **Load estimate**.
-4. Review the calories and macros, then click **Save meal** when they look right.
-
-Gym Tracker keeps the attached photo in the current page. You choose what to
-share with your chat, and the pasted estimate only fills an editable draft.
+4. Review the numbers, then click **Save meal**.
 
 ## Automatic meal photos on desktop
 
-Automatic estimates use your own OpenAI or Gemini API key and the desktop
-server. With Node.js 22 or newer, run:
+The desktop server can hold your OpenAI or Gemini API key in memory instead of
+saving it in the browser. With Node.js 22 or newer, run:
 
 ```sh
 npm start
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000), choose **Photo setup**,
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000), choose **AI setup**,
 and paste your key there. Attach a photo, send it, then confirm or correct the
 suggested meal. The server sends the resized photo and any meal note with it to
 your selected provider. Provider usage rates apply. The key lives in the local
