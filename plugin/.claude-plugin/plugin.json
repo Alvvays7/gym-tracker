@@ -1,0 +1,12 @@
+{
+  "name": "gym-coach",
+  "version": "0.1.1",
+  "description": "A personal fitness coach with local memory.",
+  "license": "MIT",
+  "mcpServers": {
+    "gym-coach": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/gym-coach.mjs"]
+    }
+  }
+}

@@ -1,5 +1,21 @@
 # Gym Tracker
 
+## Gym Coach plugin
+
+The local chat plugin is in `plugin/` and requires Node.js 20.10 or newer on
+your `PATH`. From the repository root, install it in Codex with:
+
+```sh
+codex plugin marketplace add ./
+codex plugin add gym-coach@gym-tracker-local
+```
+
+In a new Codex chat, ask Gym Coach to remember or forget a training preference.
+The plugin stores these facts in `~/.gym-coach/data.json`, outside the installed
+copy. Forgetting a fact removes one exact match.
+
+## Web app
+
 Gym Tracker is a free, open-source desktop web coach. Tell it your goal and how
 often you can train. Ask for today's workout when you're ready to go, and tell
 the coach what you actually did when you get back.

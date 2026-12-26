@@ -1,0 +1,7 @@
+{
+  "name": "gym-tracker-local",
+  "owner": { "name": "Gym Tracker" },
+  "plugins": [
+    { "name": "gym-coach", "source": "./plugin" }
+  ]
+}

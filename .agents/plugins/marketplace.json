@@ -1,0 +1,11 @@
+{
+  "name": "gym-tracker-local",
+  "plugins": [
+    {
+      "name": "gym-coach",
+      "source": { "source": "local", "path": "./plugin" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Lifestyle"
+    }
+  ]
+}
