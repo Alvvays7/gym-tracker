@@ -3,6 +3,7 @@ import {
 } from './storage.js';
 import { calorieTarget, dayKey, defaultProfile, goals, movementGroups, planToday } from './planner.js';
 import { classify, nutritionLookups, profileFromMessage, restrictionsFromMessage, workoutSets } from './coach-input.js';
+import { mealPhotoPrompt, readMealEstimate } from './photo-handoff.js';
 
 const byId = (id) => document.getElementById(id);
 const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
@@ -165,7 +166,7 @@ function render() {
   byId('send-message').disabled = !state.ready || state.busy;
   byId('composer-status').textContent = state.provider
     ? 'Photo estimates use ' + providerName[state.provider] + ' when you send an attachment.'
-    : 'Photo attached? You can add your own estimate or connect a provider.';
+    : 'For meal photos, bring an estimate from your ChatGPT or Claude chat.';
 }
 
 async function remember(update) {
@@ -232,7 +233,81 @@ function mealDraft(text, estimate = null, photo = null) {
     estimated: Boolean(estimate),
     assumption: estimate?.assumption ?? '',
     photoUrl: photo ? URL.createObjectURL(photo) : null,
+    photoNote: photo ? text : '',
   };
+}
+
+function renderPhotoHandoff(draft) {
+  const section = make('section', null, 'photo-handoff');
+  const actions = make('div', null, 'photo-handoff-actions');
+  const status = make('p');
+  status.setAttribute('role', 'status');
+  const instructions = make('p', 'Paste the prompt into your chat, add the photo, then paste the reply here.');
+  const prompt = mealPhotoPrompt(draft.photoNote);
+  const copyPrompt = make('button', 'Copy prompt', 'secondary-button');
+  copyPrompt.type = 'button';
+  const copyPhoto = make('button', 'Copy photo', 'secondary-button');
+  copyPhoto.type = 'button';
+  const viewPrompt = make('details');
+  const promptText = make('textarea');
+  promptText.readOnly = true;
+  promptText.rows = 4;
+  promptText.value = prompt;
+  promptText.setAttribute('aria-label', 'Meal estimate prompt');
+  viewPrompt.append(make('summary', 'View prompt'), promptText);
+
+  copyPrompt.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      status.textContent = 'Prompt copied.';
+    } catch {
+      viewPrompt.open = true;
+      promptText.select();
+      status.textContent = 'Copy the selected prompt.';
+    }
+  });
+  copyPhoto.addEventListener('click', async () => {
+    try {
+      const png = fetch(draft.photoUrl).then((response) => response.blob())
+        .then((blob) => resizePhoto(blob, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      status.textContent = 'Photo copied. Paste it into your chat.';
+    } catch {
+      status.textContent = 'Attach the original photo in your chat.';
+    }
+  });
+
+  actions.append(copyPrompt);
+  if (navigator.clipboard?.write && typeof ClipboardItem === 'function') actions.append(copyPhoto);
+  for (const [name, url] of [['ChatGPT', 'https://chatgpt.com/'], ['Claude', 'https://claude.ai/new']]) {
+    const link = make('a', 'Open ' + name, 'text-button');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    actions.append(link);
+  }
+
+  const inputLabel = make('label', 'Paste chat estimate');
+  const input = make('textarea');
+  input.rows = 2;
+  input.maxLength = 8000;
+  input.placeholder = 'Paste the JSON reply here';
+  inputLabel.append(input);
+  const load = make('button', 'Load estimate', 'secondary-button');
+  load.type = 'button';
+  load.addEventListener('click', () => {
+    try {
+      const estimate = readMealEstimate(input.value);
+      state.draft = { ...draft, ...estimate, label: estimate.label || draft.label, estimated: true };
+      renderDraft();
+      byId('review-fields').querySelector('[name="calories"]').focus();
+    } catch (error) {
+      status.textContent = error.message;
+      input.focus();
+    }
+  });
+  section.append(make('h4', 'Estimate in your own chat'), instructions, actions, viewPrompt, inputLabel, load, status);
+  return section;
 }
 
 function renderDraft() {
@@ -254,6 +329,7 @@ function renderDraft() {
       preview.src = draft.photoUrl;
       preview.alt = 'Attached meal for this estimate';
       fields.append(preview);
+      if (!draft.estimated && !state.provider) fields.append(renderPhotoHandoff(draft));
     }
     fields.append(editable('Meal', 'label', draft.label, { required: true, maxLength: 120 }));
     const grid = make('div', null, 'review-grid');
@@ -373,7 +449,7 @@ async function api(path, data) {
   return payload;
 }
 
-async function resizePhoto(photo) {
+async function resizePhoto(photo, type = 'image/jpeg') {
   const bitmap = await createImageBitmap(photo);
   try {
     const factor = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
@@ -384,7 +460,12 @@ async function resizePhoto(photo) {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', .78);
+    if (type === 'image/png') {
+      return await new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not copy the photo.')), type);
+      });
+    }
+    return canvas.toDataURL(type, .78);
   } finally {
     bitmap.close();
   }
@@ -405,7 +486,7 @@ async function respond(text, photo) {
     state.draft = mealDraft(text, estimation, photo);
     return estimation
       ? 'Here’s a rough estimate from the photo. Review the amounts and correct anything I guessed before you save.'
-      : 'I can use the attached photo as a reference while you enter the meal. For an automatic estimate, connect a provider in Photo setup.';
+      : 'Your photo is attached. Bring an estimate from your ChatGPT or Claude chat, or enter the calories yourself.';
   }
   switch (classify(text)) {
     case 'today':

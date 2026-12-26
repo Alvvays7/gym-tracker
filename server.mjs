@@ -15,6 +15,7 @@ const allowed = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/coach-app.js': ['coach-app.js', 'text/javascript; charset=utf-8'],
   '/coach-input.js': ['coach-input.js', 'text/javascript; charset=utf-8'],
+  '/photo-handoff.js': ['photo-handoff.js', 'text/javascript; charset=utf-8'],
   '/planner.js': ['planner.js', 'text/javascript; charset=utf-8'],
 };
 const sessions = new Map();

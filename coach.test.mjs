@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { classify, nutritionLookups, profileFromMessage, restrictionsFromMessage, workoutSets } from './coach-input.js';
+import { mealPhotoPrompt, readMealEstimate } from './photo-handoff.js';
 import { calorieTarget, defaultProfile, planToday } from './planner.js';
 
 const monday = new Date(2026, 11, 21, 12);
@@ -58,4 +59,14 @@ test('separates meal numbers from a calorie target and requires estimate inputs'
   assert.equal(calorieTarget(profile), null);
   assert.equal(calorieTarget({ ...profile, calorieOverride: 2300 }).calories, 2300);
   assert.equal(calorieTarget({ ...profile, age: 30, height: 175, weight: 75, equation: 'male', activity: '1.4' }).calories, 2150);
+});
+
+test('imports a personal chat estimate into an editable meal draft', () => {
+  const reply = 'Here is the estimate.\n```json\n{"label":"Rice bowl","calories":510.27,"protein":27,"carbs":null,"assumption":"About one cup of rice."}\n```';
+  assert.match(mealPhotoPrompt('The bowl is half full.'), /Meal note: The bowl is half full/);
+  assert.deepEqual(readMealEstimate(reply), {
+    label: 'Rice bowl', calories: 510.3, protein: 27, carbs: null, fat: null, assumption: 'About one cup of rice.',
+  });
+  assert.throws(() => readMealEstimate('{"calories":null}'), /needs a calorie number/);
+  assert.throws(() => readMealEstimate('just text'), /Paste the JSON estimate/);
 });

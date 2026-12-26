@@ -28,10 +28,19 @@ starting target. The estimate uses the
 plus an activity multiplier and a modest goal adjustment. The app shows your
 logged intake and marks missing or estimated entries.
 
-## Automatic meal photos
+## Meal photos on the website
 
-On the public site, you can attach a photo and enter a meal estimate manually.
-Automatic estimates need your own OpenAI or Gemini API key and the desktop
+1. Attach a meal photo, add any portion details you know, and click **Send**.
+2. Copy the prompt into your own ChatGPT or Claude chat and attach the photo there.
+3. Paste the reply back into Gym Tracker and click **Load estimate**.
+4. Review the calories and macros, then click **Save meal** when they look right.
+
+Gym Tracker keeps the attached photo in the current page. You choose what to
+share with your chat, and the pasted estimate only fills an editable draft.
+
+## Automatic meal photos on desktop
+
+Automatic estimates use your own OpenAI or Gemini API key and the desktop
 server. With Node.js 22 or newer, run:
 
 ```sh
