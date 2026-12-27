@@ -1,18 +1,19 @@
 // Which muscles come on which day, for people who train often or who like it that way.
 import { areaOf } from './balance.mjs';
-import { currentKit } from './equipment.mjs';
+import { currentKit, withGear } from './equipment.mjs';
 import { allowedMoves } from './planner.js';
 import { isAvoided, legsRest } from './schedule.mjs';
 import { isSore, soreOn } from './soreness.mjs';
 import { bodyOf, unfit } from './conditions.mjs';
+import { focusMoves } from './full-body.mjs';
 import { dayNumber } from './progress.js';
 
 const legs = name => areaOf(name).some(area => /legs/.test(area)) || /\b(?:calf|calves|legs?|hips?|glutes?|adduct\w*|abduct\w*|squats?|lunges?)\b/i.test(name);
-const back = name => !legs(name) && (areaOf(name).includes('back') || /\bface pulls?\b|\brear delts?\b|\breverse fl|\bshrugs?\b/i.test(name));
-const chest = name => !legs(name) && !back(name) && areaOf(name).includes('chest');
+const back = name => !legs(name) && (areaOf(name).includes('back') || /\bface pulls?\b|\brear delts?\b|\breverse fl|\bshrugs?\b|\bsupermans?\b|\bsnow angels?\b/i.test(name));
+const chest = name => !legs(name) && !back(name) && areaOf(name).includes('chest') && !/\bpike\b/i.test(name);
 const triceps = name => /\btriceps?\b|\bpush ?-?downs?\b|\bskull ?crushers?\b|\bkickbacks?\b/i.test(name);
 const biceps = name => !legs(name) && /\bcurls?\b/i.test(name);
-const shoulders = name => !legs(name) && !back(name) && !chest(name) && /\braises?\b|\b(?:overhead|shoulder|military|arnold|push|kettlebell) press\b|\bpike\b/i.test(name);
+const shoulders = name => !legs(name) && !back(name) && !chest(name) && /\braises?\b|\b(?:overhead|shoulder|military|arnold|push|kettlebell) press\b|\bpike\b|\bshoulder taps?\b/i.test(name);
 const push = name => chest(name) || shoulders(name) || (!legs(name) && triceps(name));
 const pull = name => back(name) || biceps(name);
 const belongs = { push, pull, legs, upper: name => push(name) || pull(name), lower: legs, chest, back, shoulders, arms: name => biceps(name) || (!legs(name) && triceps(name)) };
@@ -59,7 +60,21 @@ const dumbbells = {
   shoulders: [[m('Dumbbell shoulder press', 'Shoulders'), m('Dumbbell lateral raise', 'Shoulders', true), m('Dumbbell front raise', 'Shoulders', true), m('Dumbbell reverse fly', 'Back', true)]],
   arms: [[m('Dumbbell curl', 'Arms', true), m('Dumbbell triceps extension', 'Arms', true), m('Hammer curl', 'Arms', true)]],
 };
-for (const lists of [gym, dumbbells]) lists.lower = lists.legs;
+// Nothing but a floor, a chair, and a towel. The harder versions take over as these get easy.
+const bodyweight = {
+  push: [[m('Push-ups', 'Chest'), m('Pike push-ups', 'Shoulders'), m('Close-grip push-ups', 'Arms', true), m('Bench dips', 'Arms', true)]],
+  pull: [[m('Doorway towel row', 'Back'), m('Towel biceps curl', 'Arms', true), m('Superman', 'Back', true), m('Reverse snow angel', 'Back', true)]],
+  legs: [
+    [m('Bodyweight squat', 'Legs'), m('Reverse lunge', 'Legs'), m('Single-leg glute bridge', 'Glutes', true), m('Side-lying leg raise', 'Glutes', true), m('Standing calf raise', 'Calves', true)],
+    [m('Bodyweight split squat', 'Legs'), m('Walking lunge', 'Legs'), m('Glute bridge', 'Glutes', true), m('Side-lying leg raise', 'Glutes', true), m('Standing calf raise', 'Calves', true)],
+  ],
+  upper: [[m('Push-ups', 'Chest'), m('Doorway towel row', 'Back'), m('Pike push-ups', 'Shoulders'), m('Close-grip push-ups', 'Arms', true), m('Superman', 'Back', true), m('Dead bug', 'Core', true)]],
+  chest: [[m('Push-ups', 'Chest'), m('Incline push-ups', 'Chest'), m('Close-grip push-ups', 'Arms', true)]],
+  back: [[m('Doorway towel row', 'Back'), m('Superman', 'Back', true), m('Reverse snow angel', 'Back', true)]],
+  shoulders: [[m('Pike push-ups', 'Shoulders'), m('Shoulder taps', 'Shoulders', true), m('Reverse snow angel', 'Back', true)]],
+  arms: [[m('Close-grip push-ups', 'Arms', true), m('Towel biceps curl', 'Arms', true), m('Bench dips', 'Arms', true)]],
+};
+for (const lists of [gym, dumbbells, bodyweight]) lists.lower = lists.legs;
 // Heavy sets are easier to load on a bar, for people who already lift.
 const onBar = { push: ['Bench press', 'Overhead press'], pull: ['Barbell row'], legs: ['Squat', 'Barbell Romanian deadlift'], lower: ['Squat', 'Barbell Romanian deadlift'], upper: ['Bench press', 'Barbell row', 'Overhead press'], chest: ['Bench press'], back: ['Barbell row'], shoulders: ['Overhead press'] };
 
@@ -80,10 +95,11 @@ function dayOf(order, { exercises }) {
 // Null when a split doesn't work here, such as without equipment, and then it's a full-body session.
 export function splitSession(state, plan, before, day, gymDays, blockedGroups) {
   const split = splitFor(state, gymDays);
-  const lists = { gym, dumbbells }[plan?.equipment ?? 'gym'];
-  if (!split || !lists || bodyOf(state).length) return null;
   const kit = currentKit(state, day);
-  if (kit && !kit.have.some(item => ['barbell', 'dumbbells', 'kettlebells', 'cables', 'machines', 'bands'].includes(item))) return null;
+  const loads = !kit || kit.have.some(item => ['barbell', 'dumbbells', 'kettlebells', 'cables', 'machines', 'smith machine', 'bands', 'suspension trainer', 'sandbag'].includes(item));
+  const kind = loads ? plan?.equipment ?? 'gym' : 'bodyweight';
+  const lists = { gym, dumbbells, bodyweight }[kind];
+  if (!split || !lists || bodyOf(state).length) return null;
   const sore = soreOn(state, day);
   const allowed = ({ name }) => allowedMoves([{ name }], blockedGroups).allowed.length > 0 && !unfit(state, name) && !isAvoided(state, name);
   const possible = move => allowed(move) && !isSore(sore, move.name);
@@ -97,15 +113,18 @@ export function splitSession(state, plan, before, day, gymDays, blockedGroups) {
   const next = ready.reduce((best, kind) => (last(kind) < last(best) ? kind : best));
   const versions = lists[next];
   const heavy = plan && plan.reps[0] <= 6 && plan.experience !== 'new' && (plan.equipment ?? 'gym') === 'gym' && (!kit || kit.have.includes('barbell')) ? onBar[next] ?? [] : [];
-  const moves = versions[done.filter(({ kind }) => kind === next).length % versions.length].filter(possible);
+  const moves = versions[done.filter(({ kind }) => kind === next).length % versions.length].map(move => (kind === 'bodyweight' ? { ...move, name: withGear(kit, move.name) } : move)).filter(possible);
   const bars = heavy.filter(name => possible({ name }));
   const big = moves.filter(({ light }) => !light);
   const { sets = 3, reps = [8, 12], focus = [] } = plan ?? {};
   const inFocus = area => focus.includes(area.toLowerCase()) || (focus.includes('arms') && area === 'Arms') || (focus.includes('glutes') && area === 'Glutes');
+  const turn = done.filter(({ kind }) => kind === next).length;
+  // What they care about gets more than an extra set, on the day it belongs to. Core work fits any day.
+  const more = focusMoves(focus, kind, turn, [...moves.map(({ name }) => name), ...bars], plan?.experience === 'new').filter(move => possible(move) && (belongs[next](move.name) || move.area === 'Core'));
   const exercises = [
     ...bars.map(name => ({ name, area: /squat/i.test(name) ? 'Legs' : /romanian/i.test(name) ? 'Hamstrings' : /row/i.test(name) ? 'Back' : /bench/i.test(name) ? 'Chest' : 'Shoulders', heavy: true })),
-    ...big.slice(bars.length), ...moves.filter(({ light }) => light),
-  ].map(({ name, area, light, heavy: onTheBar }) => ({
+    ...big.slice(bars.length), ...more, ...moves.filter(({ light }) => light),
+  ].slice(0, 7).map(({ name, area, light, heavy: onTheBar }) => ({
     name, area, sets: Math.min(5, (light ? Math.min(3, sets) : sets) + (inFocus(area) ? 1 : 0)),
     range: light ? [Math.max(8, reps[0]), Math.max(area === 'Calves' ? 15 : 12, reps[1])] : reps, ...(onTheBar ? { heavy: true } : {}),
   })).sort((first, second) => inFocus(second.area) - inFocus(first.area));

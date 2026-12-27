@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, soreFrom, validState,
+  changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, followPhases, recordLimits, soreFrom, validState,
 } from './lib/coaching.mjs';
 import { getPhotos, photoTools, savePhoto, undonePhoto } from './lib/photos.mjs';
 import { deleteEverything, renameExercise, tidyTools } from './lib/tidy-up.mjs';
@@ -37,8 +37,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 13;
-const pluginVersion = '0.13.0';
+const dataVersion = 14;
+const pluginVersion = '0.14.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -131,9 +131,9 @@ function parseData(bytes, what) {
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, version 8 no daily numbers, meal plan, or reminders, version 9 no conditions or places by weekday, and version 10 no diets, disabilities, listed weights, or settings, and version 12 no photos or places.
+    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, version 8 no daily numbers, meal plan, or reminders, version 9 no conditions or places by weekday, and version 10 no diets, disabilities, listed weights, or settings, version 12 no photos or places, and version 13 no sleds, sandbags, or suspension trainers.
     if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) Object.assign(entry, { alsoActive: entry.alsoActive ?? [], log: { ...emptyLog(), ...entry.log } });
-    if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
+    if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) { followPhases(state); return { state, undo, undoOf }; }
   } else if (data?.version === 2) {
     // Version 2 had goals and limits, but no log yet.
     const { version, undo, ...coaching } = data;

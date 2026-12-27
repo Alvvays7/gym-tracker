@@ -2,7 +2,7 @@ import { dayKey, exerciseKey } from './planner.js';
 import { isAssisted } from './progress.js';
 
 const inKg = (set) => set.weight * (set.unit === 'lb' ? 0.45359237 : 1);
-export const bodyweightMoves = /\b(?:push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|sit[- ]?ups?|dips?|planks?|crunch(?:es)?|burpees?|mountain climbers?|(?:hanging )?leg raises?|dead bugs?|bird dogs?|bodyweight [a-z -]+|inverted rows?|pistol squats?|hollow (?:body )?holds?|jumping jacks)\b/i;
+export const bodyweightMoves = /^(?!.*\b(?:cable|rope|machine)\b).*\b(?:push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|muscle[- ]?ups?|sit[- ]?ups?|dips?|planks?|crunch(?:es)?|burpees?|mountain climbers?|(?:hanging )?(?:leg|knee) raises?|dead bugs?|bird dogs?|bodyweight [a-z -]+|inverted rows?|pistol squats?|hollow (?:body )?holds?|(?:trx|suspension) [a-z -]+|doorway towel [a-z -]+|towel [a-z -]+|supermans?|shoulder taps?|reverse snow angels?|wall sits?|jumping jacks)\b/i;
 
 // The sets from the most recent day this exercise was logged, in the order they were done.
 export function lastSets(sets, name) {

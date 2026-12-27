@@ -86,7 +86,7 @@ const extraMoves = {
 };
 export const plannedMoves = [workouts, homeWorkouts.dumbbells, homeWorkouts.bodyweight].flat(2)
   .concat(Object.values(extraMoves).flatMap((moves) => Object.values(moves))).map((move) => move.name);
-export const movesFor = (equipment) => (homeWorkouts[equipment] ?? workouts).flat();
+export const sessionsFor = (equipment) => homeWorkouts[equipment] ?? workouts;
 const mainLifts = ['Chest', 'Back', 'Legs', 'Shoulders'];
 const bodyParts = { hamstrings: 'legs', calves: 'legs' };
 
@@ -154,7 +154,7 @@ export function calorieTarget(profile) {
   const calories = Math.round((maintenance + adjustment) / 50) * 50;
   const label = 'Estimated starting target';
   // About 1200 for women and 1500 for men is the least to eat without a doctor. Someone small who sits a lot can be close to that already.
-  const least = Math.min(equation === 'female' ? 1200 : 1500, Math.floor(maintenance / 50) * 50);
+  const least = Math.min(profile.leastCalories ?? (equation === 'female' ? 1200 : 1500), Math.floor(maintenance / 50) * 50);
   if (calories >= least) return { calories, label };
   return { calories: least, label, lowest: least < (equation === 'female' ? 1200 : 1500) ? 'as much as they use' : 'the least' };
 }

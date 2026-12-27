@@ -8,7 +8,8 @@ import { coachingContext, coachProfile, groupsFor, liveGoals, hiddenNumbers as h
 import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
-import { bodyShare, convert, dayFromNumber, dayNumber, isAssisted, localDate, weightTrend } from './progress.js';
+import { bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, isAssisted, localDate, weightTrend } from './progress.js';
+import { unlikely } from './first-weights.mjs';
 import { currentKit, storedEquipment } from './equipment.mjs';
 import { finishedProgram, programSummary, storedProgram } from './program.mjs';
 import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
@@ -151,12 +152,30 @@ function addSets(exercises, entry) {
 
 const heaviest = sets => Math.max(0, ...sets.map(set => convert(set.weight, set.unit, 'kg')));
 
-function workoutChecks(workout, earlier) {
+// Faster than nearly anyone, in minutes per km, or further than a day allows.
+const quickest = { running: 2.7, walking: 6, cycling: 1, swimming: 9, 'rowing machine': 2.6, elliptical: 2 };
+const furthest = { running: 100, walking: 80, cycling: 350, swimming: 20, 'rowing machine': 60, elliptical: 60 };
+function numberChecks(name, unit, sets, details) {
+  const kind = cardioKind(name);
+  const far = sets.filter(({ distanceKm }) => distanceKm);
+  const top = sets.filter(({ weight, reps }) => weight > 0 && reps).map(set => ({ ...set, kg: convert(estimatedMax(set), unit, 'kg') })).sort((first, second) => second.kg - first.kg)[0];
+  const many = Math.max(0, ...sets.map(({ reps }) => reps ?? 0));
+  return [
+    top && unlikely(name, top.kg, details) && name + ' at ' + top.weight + ' ' + unit + ' for ' + top.reps + ' is more than nearly anyone lifts. Ask if the number and the unit are right, and correct it if not.',
+    many > (sets.some(({ weight }) => weight > 0) ? 100 : 300) && name + ' has ' + many + ' reps in one set. Ask if that’s right.',
+    kind && far.some(({ distanceKm, seconds }) => distanceKm >= 0.4 && seconds && seconds / 60 / distanceKm < quickest[kind]) && name + ' would be faster than the best in the world. Ask for the distance and the time again.',
+    kind && far.reduce((all, { distanceKm }) => all + distanceKm, 0) > furthest[kind] && name + ' is a very long way for one day. Ask if the distance is right.',
+    sets.some(({ seconds }) => seconds > 12 * 3600) && name + ' lasted more than twelve hours. Ask if the time is right.',
+  ];
+}
+
+function workoutChecks(workout, earlier, details) {
   return workout.exercises.flatMap(({ name, unit, sets }) => {
     const known = sets.filter(set => set.reps && set.weight !== null).map(set => ({ ...set, unit }));
     const before = heaviest(lastSets(earlier, name));
     const now = heaviest(known);
     return [
+      ...numberChecks(name, unit, sets, details),
       sets.some(set => set.weight === null && !set.setting) && 'No weight was given for ' + name + '. Ask, then correct it.',
       before && now && (now > before * 1.4 && now - before > 10 || now < before * 0.4)
         && name + ' is very different from last time (' + Math.round(convert(before, 'kg', unit)) + ' to ' + Math.round(convert(now, 'kg', unit)) + ' ' + unit + '). Make sure it’s right.',
@@ -219,7 +238,7 @@ function logWorkout(state, args, now) {
   const avoided = entry.exercises.filter(({ name }) => groupsFor(name).some(group => limits.blockedGroups.includes(group))).map(({ name }) => name);
   return {
     saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
-    check: [...workoutChecks(entry, earlier), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
+    check: [...workoutChecks(entry, earlier, state.details), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}),
   };
 }
@@ -339,12 +358,15 @@ function logWeight(state, { weight, unit, day }, now) {
   if (kg < 20 || kg > 400) throw new Error('That body weight looks wrong. Check the number and the unit.');
   const on = entryDay(day, now);
   const before = state.log.weights.filter(entry => entry.day < on).at(-1);
+  // The first one has nothing to compare with but what they said about themselves.
+  const toldBefore = !before && state.details.weight;
+  const said = toldBefore && Math.abs(kg - toldBefore) / toldBefore > 0.12;
   const entry = recordWeight(state, kg, unit, on);
   if (hidesNumbers(state)) return { saved: true, weightId: entry.id, check: [], notices: [...coachingContext(state).notices, hidden] };
   const jump = before && dayNumber(on) - dayNumber(before.day) <= 14 && Math.abs(kg - before.kg) / before.kg > 0.05;
   return {
     saved: true, weightId: entry.id, weight: weightSummary(state.log.weights),
-    check: jump ? ['That’s more than 5% different from ' + before.day + '. Check the number and the unit.'] : [], notices: coachingContext(state).notices,
+    check: jump ? ['That’s more than 5% different from ' + before.day + '. Check the number and the unit.'] : said ? ['Their details said ' + Math.round(convert(toldBefore, 'kg', unit)) + ' ' + unit + ', which is quite different. Ask which one is right, and correct the other.'] : [], notices: coachingContext(state).notices,
   };
 }
 

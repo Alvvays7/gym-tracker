@@ -115,6 +115,11 @@ export function readPlan(raw, base = defaultPlan) {
   const targetWeight = between(plan.targetWeight, 30, 300, null);
   const practice = readPractice(plan.practice);
   const measure = readMeasure(plan.measure);
+  // Eating more until spring and less after it is one plan, with a date for each part.
+  const parts = Array.isArray(plan.phases) ? plan.phases.slice(0, 6).filter((part) => part && Number.isFinite(part.calories)).map((part) => ({
+    ...(validDate(part.until) ? { until: validDate(part.until) } : {}), calories: Math.round(between(part.calories, -20, 15, 0) / 5) * 5,
+  })) : [];
+  const phases = parts.length > 1 && parts.every(({ until }, index) => (index === parts.length - 1 || until) && (!index || !until || until > parts[index - 1].until)) ? parts : null;
   return {
     reason: words(plan.reason, 300) || base.reason,
     calories: Math.round(between(plan.calories, -20, 15, base.calories) / 5) * 5,
@@ -137,6 +142,8 @@ export function readPlan(raw, base = defaultPlan) {
     ...(practice ? { practice } : {}),
     ...(measure ? { measure } : {}),
     ...(plan.event === true && by ? { event: true } : {}),
+    ...(phases ? { phases } : {}),
+    ...(plan.hyrox === true ? { hyrox: true } : {}),
   };
 }
 

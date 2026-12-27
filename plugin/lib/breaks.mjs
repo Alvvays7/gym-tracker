@@ -19,6 +19,14 @@ export const breakOn = (state, day) => state.log.breaks.find(({ kind, from, unti
 export const dietBreakOn = (state, day) => state.log?.breaks?.find(({ kind, from, until }) => kind === 'diet' && from <= day && until >= day) ?? null;
 export const isOff = entry => entry?.kind === 'sick' || entry?.kind === 'away';
 
+// Reported as ill without a date. A few days to start with, and longer once they know.
+export function sickFor(state, days, now = coachNow()) {
+  const today = dayKey(now);
+  const already = state.log.breaks.find(({ kind, from, until }) => kind === 'sick' && from <= today && until >= today);
+  const { break: entry } = already ? { break: already } : planBreak(state, { kind: 'sick', until: dayFromNumber(dayNumber(today) + days - 1) }, now);
+  return { savedAsSick: entry, next: 'No training until ' + entry.until + '. Rest, drink, and eat what they can. Wait until the fever has been gone for a full day without medicine, and then start with an easy session. Change the end with plan_break when they feel better sooner or need longer.' + (days > 5 ? ' With this one, a doctor should say when training is fine again.' : '') + ' Trouble breathing, chest pain, or confusion needs urgent help.' };
+}
+
 export function planBreak(state, args, now = coachNow()) {
   const found = problem(breakTools[0].inputSchema, args);
   if (found) throw new Error(found);

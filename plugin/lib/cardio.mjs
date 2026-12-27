@@ -160,12 +160,18 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
     exercise: name, ...(byDistance ? { distanceKm: size(value) } : { minutes: size(value) }), change, why, lastTime: describeCardio(last, name), ...extra,
   });
   if (!wants && cardioKind(name) === 'running' && onBreaks(last) && usable.every(session => longestRun(session) < 15 * 60)) return nextRunWalk(state, name, history.slice(-12), { ...how, now }, today);
+  // After a month or more off, legs come back slower than lungs. The first two weeks stay short, with days between.
+  const gap = back > 0 ? dayNumber(history[back].day) - dayNumber(history[back - 1].day) : 0;
+  const before = history.slice(0, back > 0 ? back : history.length).filter(({ off }) => !off).slice(-12).map(amount).filter(value => value > 0).sort((first, second) => first - second);
+  const usualBefore = before.length ? before[Math.floor((before.length - 1) / 2)] : best;
   const longest = 'Their longest lately is ' + size(best) + ' ' + unit + '. ';
 
   const key = exerciseKey(name);
   const pain = state.log.pain.filter(({ day, exercise }) => exercise && exerciseKey(exercise) === key && day >= last.day && ago(day) <= 42).at(-1);
   if (pain) return result('down', best * 0.5, 'It hurt on ' + pain.day + ', so do about half, easy, and stop if it comes back.');
   const away = ago(last.day);
+  // The long run was one day a week, so a usual one says more about where to start again.
+  if (away >= 28 && cardioKind(name) === 'running' && byDistance) return result('down', Math.min(away >= 56 ? 5 : 8, usualBefore * (away >= 56 ? 0.4 : 0.5)), 'It’s been ' + Math.floor(away / 7) + ' weeks. The lungs come back fast, but tendons and shins need a few weeks, so start short and slow, with a day between runs for the first two weeks.');
   if (away >= 14) return result('down', best * (away >= 56 ? 0.4 : away >= 28 ? 0.6 : 0.8), 'It’s been ' + Math.floor(away / 7) + ' weeks. Start shorter and easy; it comes back quickly.');
   if (easeReason(how)) return result('down', best * (how.ease === 'taper' && best > 15 && eventPhase(state, today)?.left <= 7 ? 0.35 : 0.6), easeReason(how) + ', so keep it short and easy.');
   const pattern = patternFor(painPatterns(state, now), name);
@@ -173,6 +179,12 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   if (trainingCare(state.limits).pacing) return result('same', best * 0.6, 'Well within what they can do. Stop before they feel tired, and ask how the next two days were. It only goes up when their good days stay good.');
   if (coachingContext(state).limits.careful) {
     return result('same', best * 0.8, 'It doesn’t go up while a health condition is saved. Follow the care team’s advice.');
+  }
+
+  if (!wants && gap >= 28 && byDistance && cardioKind(name) === 'running' && ago(history[back].day) < 14 && best < usualBefore) {
+    const longer = Math.min(best * 1.15, usualBefore * 0.8);
+    return ago(last.day) < 2 ? result('same', best * 0.7, 'Coming back after ' + Math.floor(gap / 7) + ' weeks off, and they ran yesterday, so a day off or a walk is better. If they run, keep it very short.')
+      : result('up', longer, 'Coming back after ' + Math.floor(gap / 7) + ' weeks off. A little longer each time, easy, with a day between runs for the first two weeks.');
   }
 
   // Regular runners with a race or a time get a real running week. Once the goal time is run, it's time to celebrate instead.
@@ -201,6 +213,14 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   const limit = planned ?? wanted ?? Infinity;
   return result('up', Math.min(Math.max(best * 1.1, best + (byDistance ? step : 2)), limit),
     longest + 'Go a little further, at a pace where they can still talk.' + (wanted ? ' The goal is ' + wanted + ' ' + unit + '.' : ''));
+}
+
+// In the first two weeks after a month off, a run needs a day off after it.
+export function runsApart(state, name, day) {
+  if (cardioKind(name) !== 'running') return false;
+  const history = cardioHistory(state.log.workouts, name, day).filter(session => session.day < day);
+  const start = history.findLastIndex((session, index) => index && dayNumber(session.day) - dayNumber(history[index - 1].day) >= 28);
+  return start > 0 && dayNumber(day) - dayNumber(history[start].day) < 14 && dayNumber(day) - dayNumber(history.at(-1).day) < 2;
 }
 
 // With a very high body weight, joints get a few weeks of walking before the first jog.

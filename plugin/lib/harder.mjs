@@ -19,6 +19,19 @@ export function harderThan(name) {
   return ladder ? ladder[ladder.findIndex(step => exerciseKey(step) === key) + 1] : null;
 }
 
+// The same for weights that stop too early at home. When there's no better version, doing it slowly is one.
+const loaded = [
+  ['Goblet squat', 'Dumbbell split squat', 'Dumbbell Bulgarian split squat'], ['Kettlebell goblet squat', 'Kettlebell split squat', 'Kettlebell Bulgarian split squat'],
+  ['Dumbbell Romanian deadlift', 'Single-leg dumbbell Romanian deadlift'], ['Kettlebell deadlift', 'Single-leg kettlebell deadlift'],
+  ['Dumbbell glute bridge', 'Single-leg dumbbell glute bridge'], ['Dumbbell calf raise', 'Single-leg dumbbell calf raise'], ['Dumbbell bench press', 'One-arm dumbbell bench press'], ['Dumbbell floor press', 'One-arm dumbbell floor press'],
+];
+export function harderLoaded(name) {
+  const key = exerciseKey(name);
+  const steps = loaded.find(list => list.slice(0, -1).some(step => exerciseKey(step) === key));
+  if (steps) return steps[steps.findIndex(step => exerciseKey(step) === key) + 1];
+  return /^slow\b/i.test(name) ? 'Pause ' + name.replace(/^slow\s+/i, '').toLowerCase() : /^pause\b/i.test(name) ? name : 'Slow ' + name[0].toLowerCase() + name.slice(1);
+}
+
 // Bands and machines without kilos are saved by what they say on them, such as “red band” or “pin 7”.
 export function nextSetting(setting, up = true) {
   const found = setting?.match(/^(.*?)(\d+)(\D*)$/);

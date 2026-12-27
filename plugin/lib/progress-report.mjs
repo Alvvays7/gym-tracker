@@ -7,6 +7,7 @@ import { getForecast } from './forecast.mjs';
 import { describeSet, repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
 import { gymOnly } from './schedule.mjs';
+import { setsPerMuscle } from './muscle-sets.mjs';
 import { allRecords } from './records.mjs';
 import { countsFood } from './food-guide.mjs';
 import { timedProgress } from './timed.mjs';
@@ -85,6 +86,7 @@ export function getProgress(state, args, now = coachNow()) {
     weeks, from: start, goal: profile.goal || null, firstLogged: firstDay ?? null,
     training: { days: trained.length, perWeek: span ? one(trained.length / span) : 0, planned: profile.workoutDays },
     lifts: compared.sort((first, second) => second.sessions - first.sessions).slice(0, 10),
+    ...(setsPerMuscle(state, now, 4) ? { setsPerMuscle: setsPerMuscle(state, now, Math.min(4, Math.max(1, Math.ceil(span)))) } : {}),
     forecast: getForecast(state, now),
     cardio,
     bodyWeight: from && dayNumber(to.day) - dayNumber(from.day) >= 7

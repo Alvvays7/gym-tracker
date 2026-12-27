@@ -119,7 +119,7 @@ test('weights are ones they really have', () => {
   assert.equal(curl([25, 25, 25]).weight, 15);
   log(state, 0, [sets('Dumbbell fly', 12.5, [9, 9]), sets('Dumbbell shrug', 15, [12, 12])]);
   assert.equal(next(state, 'Dumbbell fly', 3).weight, 10);
-  assert.match(next(state, 'Dumbbell shrug', 3).why, /stop at 15/);
+  assert.match(next(state, 'Dumbbell shrug', 3).why, /heaviest they have.*up to 20/);
   assert.ok([5, 10, 15].includes(next(state, 'Dumbbell bench press', 3).tryFirst.weight));
   const bells = person();
   saveEquipment(bells, { place: 'Home', have: ['kettlebells'] }, at(0));

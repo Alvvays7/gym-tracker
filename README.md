@@ -99,6 +99,11 @@ your dietitian replace the coach's own, and lots of running adds food. Sessions 
 a short warm-up. Progress photos stay on this computer and aren't in the backup. You can
 join two names for one exercise, or delete everything it knows about you.
 
+It plans for a body part you care about, a first muscle-up, a powerlifting meet, or Hyrox.
+Say what you can already lift and first weights start from it. Food can change on a date,
+such as building until May and then losing fat, or be higher on training days. Splits work
+at home with no equipment, or with a sandbag, a TRX, or a Smith machine.
+
 Ask how to do an exercise, and save notes such as “seat 4” that come back with it. It works
 in kilometres or miles, plans around Ramadan and other fasts, and can guide you by portions
 if you don't want to count calories. From 65 it adds a few minutes of balance practice. For

@@ -29,13 +29,13 @@ const expects = (result, change, kilos, aim, why) => {
 test('weights go up in small steps only when the last session earned it', () => {
   const state = person();
   workout(state, 3, { 'Bench press': [60, 8, 8, 8] });
-  expects(weight(state, 'bench presses'), 'same', 60, 9, /8, 8, 8 reps at 60 kg/);
+  expects(weight(state, 'bench presses'), 'same', 60, 10, /8, 8, 8 reps at 60 kg/);
   expects(weight(state, 'Bench press', { reps: [6, 8] }), 'up', 62.5, 6, /Every set reached 8, so add 2.5 kg/);
 
   const full = person();
   workout(full, 3, { 'Bench press': [60, 12, 12, 12], Squat: [100, 12, 12], 'Dumbbell press': [22.5, 12, 12], 'Dumbbell curl': [12, 12, 12], Dips: [0, 12, 10], 'Assisted pull-up': [30, 12, 12] });
-  expects(weight(full, 'Bench press'), 'up', 62.5, 8);
-  expects(weight(full, 'Squat'), 'up', 105, 8);
+  expects(weight(full, 'Bench press'), 'up', 62.5, 9);
+  expects(weight(full, 'Squat'), 'up', 105, 9);
   assert.equal(weight(full, 'DB press').weight, 25);
   assert.equal(weight(full, 'Dumbbell press').perHand, true);
   expects(weight(full, 'Dumbbell curl'), 'same', 12, 14, /big jump/);
@@ -47,7 +47,7 @@ test('weights go up in small steps only when the last session earned it', () => 
   expects(weight(easy, 'Bench press'), 'up', 62.5, 8, /plenty left/);
   const pounds = person();
   workout(pounds, 3, { 'Bench press': [135, 12, 12] }, { unit: 'lb' });
-  expects(weight(pounds, 'Bench press'), 'up', 140, 8, /add 5 lb/);
+  expects(weight(pounds, 'Bench press'), 'up', 140, 10, /add 5 lb/);
 });
 
 test('missed reps hold the weight, two misses step back, and warm-ups are ignored', () => {

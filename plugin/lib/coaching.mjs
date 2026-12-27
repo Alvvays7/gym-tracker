@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { dietBreakOn } from './breaks.mjs';
+import { dietBreakOn, sickFor } from './breaks.mjs';
 import { coachNow } from './clock.mjs';
 import { dietBreakNote } from './diet-break.mjs';
 import { fastingField, fastingNotices, validFasting } from './fasting.mjs';
 import { countsFood, foodGuide } from './food-guide.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { dietTypes } from './allergies.mjs';
-import { bodyTypes, canBeCleared, conditionOf, conditionTypes, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
+import { bodyTypes, canBeCleared, conditionOf, conditionTypes, illnessIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
 import { saveSore, soreMuscles, soreNote } from './soreness.mjs';
 import { bodyAreas, choice, flag, integer, list, isRecord as record, number, object, problem, string, text, tool } from './schema.mjs';
-import { dayFromNumber, dayNumber, weekdays } from './progress.js';
+import { convert, dayFromNumber, dayNumber, weekdayOf, weekdays } from './progress.js';
+import { unlikely } from './first-weights.mjs';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
 const groups = Object.keys(movementGroups);
@@ -38,10 +39,14 @@ const extraFields = {
   dayStartsAt: { ...integer(0, 15), description: 'The hour their day begins, 4 unless they work nights. For someone who sleeps until 14:00 it could be 12. Everything before that hour counts for the day before.' },
   distanceUnit: { ...choice(['km', 'miles']), description: 'miles when they think in miles. Distances then come back in miles, and you can give distanceMiles instead of distanceKm.' },
   countsFood: { ...flag, description: 'False when they want to eat better without counting calories or protein. Guidance is then in hand sizes.' },
+  cycleCalories: { ...integer(0, 600), description: 'For people who want to eat more on training days than on rest days: how many kcal more. The week stays the same on average. 0 turns it off.' },
+  breastfeeding: { ...choice(['fully', 'partly', 'no']), description: 'fully when the baby gets only breast milk, partly with formula or solid food as well. Adds the food it takes. Save no when they stop.' },
   split: { ...choice(['full body', 'upper lower', 'push pull legs', 'body parts']), description: 'How they like to divide the week, only if they said so. Without it, up to four gym days are full body, five are upper and lower, and six are push, pull, and legs.' },
+  knownLifts: { ...list(object({ exercise: text(80), weight: number(0, 1000), unit: choice(['kg', 'lb']), reps: integer(1, 30), monthsAgo: integer(0, 600) }, ['exercise', 'weight', 'unit']), 1, 12),
+    description: 'What they say they can lift, or once could, before it’s in the log, such as benching 100 kg. reps is 1 for a max. Add monthsAgo when it was a while ago. First weights are worked out from it. Each one is added to the ones before; weight 0 removes it.' },
   fasting: fastingField,
-  foodTargets: { ...object({ calories: integer(600, 7000), proteinGrams: integer(20, 400), carbsGrams: integer(0, 1000), fatGrams: integer(10, 400), from: choice(['dietitian', 'doctor', 'own']) }),
-    description: 'Daily numbers they already have, from a dietitian or doctor, or their own choice, instead of the estimate. Give from, and only the numbers they gave. An empty object goes back to the estimate.' },
+  foodTargets: { ...object({ calories: integer(600, 7000), restDayCalories: integer(600, 7000), proteinGrams: integer(20, 400), carbsGrams: integer(0, 1000), fatGrams: integer(10, 400), from: choice(['dietitian', 'doctor', 'own']) }),
+    description: 'Daily numbers they already have, from a dietitian or doctor, or their own choice, instead of the estimate. Give from, and only the numbers they gave. With restDayCalories, calories is for training days. An empty object goes back to the estimate.' },
 };
 const targetFields = { steps: integer(1000, 40_000), waterMl: integer(500, 5000), sleepHours: number(5, 12) };
 const dailyTargets = { ...object(targetFields), description: 'Daily targets for steps, water in ml, or sleep, only if they want them. An empty object removes them.' };
@@ -65,6 +70,8 @@ const planFields = {
     }, required: ['moves'] },
   measure: { type: ['object', 'null'], description: 'A number that shows progress when lifts, distance, and body weight don’t, such as fingertips to floor in cm with target 0 and lessIsBetter. Save new ones with log_result.',
     properties: { name: string, unit: string, target: { type: 'number' }, lessIsBetter: flag }, required: ['name', 'unit'] },
+  phases: { type: 'array', description: 'When food changes on dates, such as gaining until May and then losing fat: each part in order with until (its last day) and calories in percent. The last one can leave out until. The food follows by itself.', items: { type: 'object', properties: { until: string, calories: { type: 'number' } }, required: ['calories'] } },
+  hyrox: { type: 'boolean', description: 'True when they train for Hyrox or a similar race of runs and stations. Half of the gym days then practise the stations. Add cardio Running with 8 km as well, and event with the date.' },
   event: { type: 'boolean', description: 'True when by is a race, match, or competition. Training then gets lighter before it and stops on the day.' },
 };
 
@@ -157,7 +164,27 @@ export function setPlan(goal, plan) {
   goal.plan = plan;
 }
 
+// When a goal has parts, such as more food until May and less after it, the calories follow the date.
+export function followPhases(state, today = dayKey(coachNow())) {
+  for (const goal of liveGoals(state)) {
+    const { phases } = goal.plan;
+    if (!phases) { delete goal.phase; continue; }
+    const found = phases.findIndex(({ until }) => !until || until >= today);
+    const now = found === -1 ? phases.length - 1 : found;
+    if (goal.phase === now) continue;
+    const since = now ? dayFromNumber(dayNumber(phases[now - 1].until) + 1) : goal.startedOn;
+    const { foodSince, dietSince, plan } = goal;
+    setPlan(goal, safePlan({ ...plan, calories: phases[now].calories }, restrictions(state), state.details));
+    goal.phase = now;
+    if (plan.calories !== goal.plan.calories) {
+      goal.foodSince = since > goal.startedOn ? since : foodSince ?? goal.startedOn;
+      if (goal.plan.calories < 0) goal.dietSince = plan.calories < 0 ? dietSince ?? since : since;
+    }
+  }
+}
+
 export function enforcePlan(state) {
+  followPhases(state);
   for (const goal of liveGoals(state)) setPlan(goal, safePlan(goal.plan, restrictions(state), state.details));
 }
 
@@ -174,7 +201,7 @@ function mergedPlan(state, limits) {
   const cardios = [plan, ...others].flatMap(({ cardio }) => cardio ?? []).filter(({ activity }, index, all) => all.findIndex(other => exerciseKey(other.activity) === exerciseKey(activity)) === index);
   return others.length ? {
     ...plan, protein: Math.max(plan.protein, ...others.map(({ protein }) => protein)), focus: add('focus').slice(0, 4), habits: add('habits'),
-    ...first('cardio'), ...(cardios.length > 1 ? { cardios } : {}), ...first('targetLift'), ...first('targetWeight'),
+    ...first('cardio'), ...first('hyrox'), ...(cardios.length > 1 ? { cardios } : {}), ...first('targetLift'), ...first('targetWeight'),
   } : plan;
 }
 
@@ -194,9 +221,11 @@ export function ownTargets(state) {
 }
 function checkTargets({ foodTargets, sex }) {
   if (!foodTargets || !Object.keys(foodTargets).length) return;
-  const { from, calories, proteinGrams = 0, carbsGrams = 0, fatGrams = 0 } = foodTargets;
+  const { from, calories, restDayCalories, proteinGrams = 0, carbsGrams = 0, fatGrams = 0 } = foodTargets;
   if (!from || Object.keys(foodTargets).length < 2) throw new Error('foodTargets needs at least one number, and from: dietitian, doctor, or own.');
   const least = sex === 'female' ? 1200 : 1500;
+  if (restDayCalories && !calories) throw new Error('With restDayCalories, give calories for the training days too.');
+  if (from === 'own' && restDayCalories < least) throw new Error(restDayCalories + ' kcal is less than anyone should eat without a doctor, on rest days too. Offer at least ' + least + '.');
   if (from === 'own' && calories < least) throw new Error(calories + ' kcal a day is less than anyone should eat without a doctor. Explain that kindly, and offer at least ' + least + ' or the estimate. If a doctor or dietitian gave them this number, save who.');
   const sum = 4 * proteinGrams + 4 * carbsGrams + 9 * fatGrams;
   if (calories && sum > calories * 1.15) throw new Error('The protein, carbs, and fat add up to about ' + Math.round(sum) + ' kcal, more than ' + calories + '. Check the numbers with them.');
@@ -222,6 +251,11 @@ export function coachProfile(state) {
   const today = dayKey(coachNow());
   const numbers = ownTargets(state);
   const plan = mergedPlan(state, limits);
+  // Feeding a baby takes energy, and eating far too little can cost milk.
+  const feeding = { fully: 400, partly: 200 }[details.breastfeeding] ?? 0;
+  if (feeding && plan?.calories < -10) plan.calories = -10;
+  const days = Math.min(7, details.workoutDays ?? 3);
+  const average = numbers?.calories && numbers.restDayCalories ? Math.round((numbers.calories * days + numbers.restDayCalories * (7 - days)) / 7) : numbers?.calories;
   const off = plan?.calories < 0 ? dietBreakOn(state, today) : null;
   if (off) plan.calories = 0;
   // Before about 16, more reps with less weight teach the movements and are easier on growing bones.
@@ -232,9 +266,20 @@ export function coachProfile(state) {
     ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan, cardioIsMain: Boolean(goal?.plan.cardio),
     workoutDays: Math.min(practiceDays(state) ?? details.workoutDays ?? 3, Math.max(1, gymDays(details).length)), equation: details.sex, activity: activities[details.activity],
     // A break from the diet means eating at maintenance, whatever number they diet with.
-    calorieOverride: (off && !numbers?.prescribed ? '' : numbers?.calories) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]),
+    calorieOverride: (off && !numbers?.prescribed ? '' : average) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]) + feeding, ...(feeding ? { feeding, leastCalories: 1800 } : {}),
     foodHold: limits.foodHold, foodSince: [goal?.foodSince ?? '', ...turns].sort().at(-1), paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
   };
+}
+
+// More food on training days and less on the others, with the same week. Null when every day is the same.
+function dayFood(state, average, own, day) {
+  const { cycleCalories, workoutDays = 3, trainingDays, sex } = state.details;
+  if (!average || (!own?.restDayCalories && !cycleCalories) || workoutDays >= 7) return null;
+  const round = value => Math.round(value / 50) * 50;
+  const rest = own?.restDayCalories ?? Math.max(round(average - cycleCalories * workoutDays / 7), Math.min(average, sex === 'female' ? 1200 : 1500));
+  const training = own?.restDayCalories ? own.calories : round(average + (average - rest) * (7 - workoutDays) / workoutDays);
+  const trains = Boolean(state.log?.workouts.some(workout => workout.day === day)) || (Boolean(trainingDays) && gymDays(state.details).includes(weekdayOf(day)));
+  return { calories: trains ? training : rest, today: trains ? 'training day' : 'rest day, or ' + training + ' if they train today', onTrainingDays: training, onRestDays: rest, weekAverage: average };
 }
 
 const waitForDoctor = ({ stopped }) => 'Training waits until a doctor has cleared them, because of: ' + stopped.join(', ') + '. Ask if that has happened.';
@@ -246,6 +291,7 @@ export function coachingContext(state) {
   const { details } = state;
   const profile = coachProfile(state);
   let { plan } = profile;
+  const phased = goal?.plan.phases;
   let milestones = liveGoals(state).flatMap(live => milestoneDates(live.plan, live.startedOn));
   const food = calorieTarget(profile);
   const own = ownTargets(state);
@@ -253,8 +299,9 @@ export function coachingContext(state) {
     calories: hidesNumbers(state) ? null : food?.calories ?? null,
     proteinGrams: hidesNumbers(state) || (limits.foodHold && !own?.proteinGrams) ? null : proteinTarget(profile),
     ...(own ? { from: own.from, ...(own.carbsGrams === undefined ? {} : { carbsGrams: own.carbsGrams }), ...(own.fatGrams ? { fatGrams: own.fatGrams } : {}) } : {}),
-    ...(profile.extraBurn && !profile.calorieOverride && food && !hidesNumbers(state) ? { forTraining: profile.extraBurn } : {}),
+    ...(profile.extraBurn && !profile.calorieOverride && food && !hidesNumbers(state) ? { ...(profile.extraBurn > (profile.feeding ?? 0) ? { forTraining: profile.extraBurn - (profile.feeding ?? 0) } : {}), ...(profile.feeding ? { forBreastfeeding: profile.feeding } : {}) } : {}),
   };
+  if (targets.calories) Object.assign(targets, dayFood(state, targets.calories, own, dayKey(coachNow())));
   const guide = foodGuide(state, profile, targets.proteinGrams);
   const notices = [];
   if (own?.prescribed) notices.push('Their food numbers come from their ' + own.from + '. Follow them, never change them, and send questions about them back to the ' + own.from + '.');
@@ -267,11 +314,17 @@ export function coachingContext(state) {
     ? 'They don’t use much more than ' + food.calories + ' kcal a day, so the target can’t go lower. More walking and lifting does the work here, not less food.'
     : 'The calorie target stops at ' + food.calories + ', because eating less than that without a doctor isn’t safe. Losing weight will be slow, and more walking helps more than less food.');
   if (wantsChange && !food && countsFood(state)) notices.push('There’s no calorie number yet: ' + whyNoTarget(profile) + ' Until then, use portions and the weight trend.');
+  if (profile.feeding) notices.push('They’re breastfeeding, so the food target includes about ' + profile.feeding + ' kcal more a day, and it never goes under 1800. Losing about half a kilo a week at most is fine once feeding goes well. Drink when thirsty, feed or pump before training, and ask now and then if they still breastfeed.');
   if (limits.underweight) notices.push('The calorie plan excludes a deficit because your weight is below the screening range or you reported being underweight.');
   const care = trainingCare(state.limits);
   if (care.stopped.length) notices.push(waitForDoctor(care));
   if (state.limits.some(({ kind }) => kind === 'injury')) notices.push('Training is paused until you clearly ask to resume.');
-  if (care.tips.length) notices.push('Because of ' + care.conditions.join(' and ') + ': ' + care.tips.join(' '));
+  if (care.tips.length) notices.push('Because of ' + care.names.join(' and ') + ': ' + care.tips.join(' '));
+  if (phased && goal.phase < phased.length - 1 && !limits.foodHold && !hidesNumbers(state)) {
+    const { until } = phased[goal.phase];
+    const left = dayNumber(until) - dayNumber(dayKey(coachNow()));
+    if (left <= 10 && left >= 0) notices.push('This part of the food plan ends on ' + until + '. After that it’s ' + (phased[goal.phase + 1].calories < 0 ? 'less food, to lose fat' : phased[goal.phase + 1].calories > 0 ? 'more food, to build' : 'eating to stay the same') + '. Tell them before it changes.');
+  }
   notices.push(...fastingNotices(state, dayKey(coachNow())));
   if (limits.blockedGroups.length) notices.push('Avoid these movement groups: ' + limits.blockedGroups.map(group => movementGroups[group]).join(', ') + '.');
 
@@ -332,7 +385,7 @@ export function recordLimits(state, text, kind, blockedGroups = [], named = null
   const sore = soreFrom(state, text, kind, area);
   if (sore) { saveSore(state, sore, dayKey(coachNow()), randomUUID()); return []; }
   const care = needsCare(text);
-  const condition = named ?? readCondition(text) ?? (kind === 'condition' ? 'other' : null);
+  const condition = named && named !== 'other' ? named : readCondition(text, kind === 'condition') ?? (kind === 'condition' ? 'other' : null);
   const food = kind === 'health' || care || ['pregnancy', 'after birth'].includes(condition);
   const ids = [];
   // The pregnancy is over once the baby is there.
@@ -495,19 +548,23 @@ const invalidArguments = () => new Error('Unknown tool or invalid tool arguments
 
 export function changeCoaching(state, name, args) {
   switch (name) {
-    case 'save_details':
+    case 'save_details': {
       if (!Object.keys(args).length || !validDetails(args)) throw invalidArguments();
       if (args.fasting && Object.keys(args.fasting).length && hidesNumbers(state)) throw new Error('With an eating disorder, don’t plan fasting. Say kindly that their care team, and for a religious fast their religious leader too, should decide this with them.');
       checkTargets({ ...state.details, ...args });
       if (args.foodTargets && !isDeepStrictEqual(args.foodTargets, state.details.foodTargets ?? {})) for (const goal of liveGoals(state)) goal.foodSince = dayKey(coachNow());
-      Object.assign(state.details, args);
+      const lifts = args.knownLifts && [...(state.details.knownLifts ?? []).filter(old => !args.knownLifts.some(({ exercise }) => exerciseKey(exercise) === exerciseKey(old.exercise))), ...args.knownLifts.filter(({ weight }) => weight > 0)].slice(-20);
+      Object.assign(state.details, args, lifts ? { knownLifts: lifts } : {});
+      if (lifts && !lifts.length) delete state.details.knownLifts;
       if (state.details.foodTargets && !Object.keys(state.details.foodTargets).length) delete state.details.foodTargets;
       if (state.details.fasting && !Object.keys(state.details.fasting).length) delete state.details.fasting;
       if (!state.details.sessionMinutes) delete state.details.sessionMinutes;
       if (args.trainingDays?.length && !args.workoutDays) state.details.workoutDays = Math.max(1, gymDays(state.details).length);
       for (const key of Object.keys(listFields)) if (state.details[key]?.length === 0) delete state.details[key];
       if (state.details.dailyTargets && !Object.keys(state.details.dailyTargets).length) delete state.details.dailyTargets;
-      return { saved: true };
+      const odd = (args.knownLifts ?? []).filter(({ exercise, weight, unit, reps = 1 }) => unlikely(exercise, convert(weight, unit, 'kg') * (1 + (reps > 1 ? reps : 0) / 30), state.details));
+      return { saved: true, ...(odd.length ? { check: odd.map(({ exercise, weight, unit }) => exercise + ' at ' + weight + ' ' + unit + ' is more than nearly anyone lifts. Ask if that’s right.') } : {}) };
+    }
     case 'save_goal':
       if (!only(args, ['text', 'plan', 'goalId', 'alongside']) || !['undefined', 'boolean'].includes(typeof args.alongside) || !nonempty(args.text) || !record(args.plan) ||
           (Object.hasOwn(args, 'goalId') && !nonempty(args.goalId))) throw invalidArguments();
@@ -543,6 +600,9 @@ export function changeCoaching(state, name, args) {
       if (!only(args, ['kind', 'text', 'blockedGroups', 'area', 'exercise', 'condition']) || (args.condition !== undefined && (!conditionTypes.includes(args.condition) || !['health', 'condition'].includes(kind))) ||
           ['area', 'exercise'].some(key => Object.hasOwn(args, key) && !nonempty(args[key])) || !limitTypes.includes(kind) ||
           !nonempty(text) || !validGroups(blockedGroups) || (kind === 'movement' && !blockedGroups.length)) throw invalidArguments();
+      // Being ill for a few days is time off, not something to train around for good.
+      const ill = ['health', 'condition'].includes(kind) && !args.condition ? illnessIn(text) : null;
+      if (ill && state.log) return ill === 'cold' ? { limitIds: [], notSaved: 'A cold isn’t saved as a condition. With only a runny nose or a mild sore throat, a shorter, easier session is fine: pass energy low to get_today. With fever, a cough from the chest, or aching all over, rest: use plan_break with kind sick.' } : { limitIds: [], ...sickFor(state, ill === 'long' ? 7 : 4) };
       const sore = soreFrom(state, text, kind, args.area);
       if (sore) saveSore(state, sore, dayKey(coachNow()), randomUUID());
       if (sore) return { limitIds: [], savedAsSoreness: soreNote(sore) };

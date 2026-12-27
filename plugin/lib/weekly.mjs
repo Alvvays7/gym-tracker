@@ -5,6 +5,7 @@ import { easyWeekDue } from './breaks.mjs';
 import { dietBreakDue, nearDietBreak } from './diet-break.mjs';
 import { practiceOnly, practiceWeek } from './practice.mjs';
 import { gymOnly } from './schedule.mjs';
+import { setsPerMuscle } from './muscle-sets.mjs';
 import { cardioWeeks, isOffDay } from './cardio.mjs';
 import { dailyAverages, dailyTargets } from './daily.mjs';
 import { coachingContext, coachProfile, foodOnly, gymDays, hidesNumbers, liveGoals, setPlan } from './coaching.mjs';
@@ -13,7 +14,7 @@ import { getForecast } from './forecast.mjs';
 import { repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
 import { calorieTarget, dayKey } from './planner.js';
-import { dayFromNumber, dayNumber } from './progress.js';
+import { calorieDays, dayFromNumber, dayNumber, weekdayOf } from './progress.js';
 import { choice, list, number, object, problem, text, tool } from './schema.mjs';
 import { daysInARow, stuckLifts } from './training.mjs';
 
@@ -42,6 +43,17 @@ function waterJump(entries, today) {
   const latest = mean(recent.map(({ kg }) => kg));
   const jump = latest - (y - daily * (x - mean(recent.map(({ ago }) => ago))));
   return jump >= Math.max(0.7, y * 0.009) ? { jump, lost: daily * 7 } : null;
+}
+
+// The weekends, or how many days, that are missing from the last two weeks of food. Null when there's enough to go by.
+function unloggedFood(meals, today) {
+  const full = new Set(calorieDays(meals.map(meal => (meal.partial ? { ...meal, calories: null } : meal)), dayFromNumber(today)).filter(({ complete }) => complete).map(({ day }) => day));
+  const days = Array.from({ length: 14 }, (_, back) => dayFromNumber(today - 1 - back));
+  const weekend = days.filter(day => ['Saturday', 'Sunday'].includes(weekdayOf(day)));
+  const logged = list => list.filter(day => full.has(day)).length;
+  if (logged(days) < 5) return null;
+  if (logged(weekend) <= 1 && logged(days) - logged(weekend) >= 5) return 'weekends';
+  return logged(days) <= 9 ? 14 - logged(days) : null;
 }
 
 function reviewed(state, feeling, now) {
@@ -78,14 +90,22 @@ function reviewed(state, feeling, now) {
     const shown = kg => Math.round((log.weights.at(-1).unit === 'lb' ? kg / 0.45359237 : kg) * 10) / 10 + ' ' + log.weights.at(-1).unit;
     review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days. That’s almost surely water, from salty food, hard training, travel, or a period, and not fat. Keep the plan and look again next week.');
   }
+  // Two quiet weeks on the scale with meals missing says more about the missing days than about the target.
+  const gaps = profile.notCounting ? null : unloggedFood(log.meals, today);
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !((practiceOnly(state) || foodOnly(state)) && ['workoutDays', 'sets', 'rest'].includes(key))
+    && !(gaps && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
     // Numbers from a dietitian or doctor are theirs to change.
     && !(key === 'calorieOverride' && profile.prescribed)
     // With a health condition, more training is their doctor's call.
     && !(coachingContext(state).limits.careful && ['workoutDays', 'sets'].includes(key) && to > from));
+  if (gaps && !quiet && profile.plan?.calories < 0 && review.rate !== null && review.rate > -0.1) {
+    review.missing = review.missing.filter(line => !/^Log meals/.test(line));
+    review.missing.push(gaps === 'weekends' ? 'Their weight holds steady, and no full weekend day is logged in the last two weeks. Weekends are where most of it usually is, so ask kindly what they looked like, and log the next two weekends before changing the target. Don’t suggest eating less yet.'
+      : 'Their weight holds steady, but ' + gaps + ' of the last 14 days have no full food log, so nobody knows whether the target works. Ask what those days looked like, and log them for two weeks before changing the target. Don’t suggest eating less yet.');
+  }
   if (foodOnly(state)) review.facts = review.facts.filter(fact => !/^You trained/.test(fact));
   if (profile.prescribed && Math.abs(review.rate ?? 0) > 1) review.facts.push('Their weight is changing by more than 1% a week. Their food numbers come from a professional, so ask them to say so there soon.');
   const least = calorieTarget(profile)?.lowest;
@@ -130,6 +150,7 @@ export function getReview(state, args, now = coachNow()) {
     cardio: cardioWeeks(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayFromNumber(dayNumber(dayKey(now)) - 13)),
     daily: dailyAverages(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayKey(now)), dailyTargets: dailyTargets(state),
     stuck: limits.trainingPaused ? [] : stuck.map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why })),
+    ...(!foodOnly(state) && !practiceOnly(state) && setsPerMuscle(state, now) ? { setsPerMuscle: setsPerMuscle(state, now) } : {}),
     ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
     notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
@@ -147,7 +168,10 @@ export function saveCheckIn(state, args, now = coachNow()) {
   const { workoutDays, calorieOverride, ...plan } = Object.fromEntries(allowed.map(({ key, to }) => [key, to]));
   if (workoutDays) state.details.workoutDays = workoutDays;
   if (calorieOverride) {
-    state.details.foodTargets = { ...state.details.foodTargets, calories: calorieOverride };
+    const { calories, restDayCalories } = state.details.foodTargets ?? {};
+    // With two numbers, both move by the same amount.
+    const moved = calorieOverride - Number(profile.calorieOverride);
+    state.details.foodTargets = { ...state.details.foodTargets, ...(restDayCalories ? { calories: calories + moved, restDayCalories: restDayCalories + moved } : { calories: calorieOverride }) };
     goal.foodSince = dayKey(now);
   }
   if (Object.keys(plan).length) {

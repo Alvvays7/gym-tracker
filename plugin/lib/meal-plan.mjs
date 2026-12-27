@@ -105,7 +105,8 @@ function dayCheck(state, day, meals) {
   const { calories, protein, incomplete } = dayTotals(meals);
   if (incomplete || calories === null) return [];
   const held = limits.foodHold && !targets.from;
-  const wanted = held ? null : targets.calories;
+  // With more food on training days, a plan is right when it fits either number.
+  const wanted = held ? null : [targets.onTrainingDays, targets.onRestDays].filter(Boolean).sort((first, second) => Math.abs(first - calories) - Math.abs(second - calories))[0] ?? targets.calories;
   return [
     calories < 1200 && !(targets.from && wanted <= 1300) && day + ' has only ' + calories + ' kcal, which is too little for anyone. Add food.',
     (calories >= 1200 || wanted <= 1300) && wanted && Math.abs(calories - wanted) > wanted * 0.12 && day + ' has ' + calories + ' kcal and the target is ' + wanted + '. Change the portions.',

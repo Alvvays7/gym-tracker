@@ -20,14 +20,19 @@ export const isGymDay = (state, day) => gymDays(state.details).includes(weekdayO
 
 const practiceKeys = state => new Set(liveGoals(state).flatMap(({ plan }) => plan.practice?.moves ?? []).map(({ name }) => exerciseKey(name)));
 
-export const generatedTitles = ['Full-body session', 'Modified session', 'Push session', 'Pull session', 'Leg session', 'Upper-body session', 'Lower-body session', 'Chest session', 'Back session', 'Shoulder session', 'Arm session'];
+export const generatedTitles = ['Full-body session', 'Modified session', 'Push session', 'Pull session', 'Leg session', 'Upper-body session', 'Lower-body session', 'Chest session', 'Back session', 'Shoulder session', 'Arm session', 'Hyrox session'];
+
+// Good for them, but not what builds the strength their sessions are for.
+const gentleClass = /\b(?:yoga|pilates|stretch(?:ing|es)?|mobility|tai chi|qi ?gong|foam roll\w*|barre|meditation|breathing)\b/i;
 
 // The log without matches, classes, and practice, so ten minutes of stretching doesn't use up a gym day.
 export function gymOnly(state) {
   const practice = practiceKeys(state);
-  if (!practice.size && !sports(state).length) return state;
   const goals = liveGoals(state).flatMap(({ plan }) => (plan.cardio ? [exerciseKey(plan.cardio.activity)] : []));
-  const extra = ({ name }) => practice.has(exerciseKey(name)) || (!goals.includes(exerciseKey(name)) && Boolean(sportNamed(state, name)));
+  const walks = liveGoals(state).some(({ plan }) => /walk|hik|run|jog|step/i.test(plan.cardio?.activity ?? ''));
+  const side = name => !goals.includes(exerciseKey(name)) && (gentleClass.test(name) || (!walks && cardioKind(name) === 'walking'));
+  if (!practice.size && !sports(state).length && !state.log.workouts.some(({ exercises }) => exercises.some(({ name }) => side(name)))) return state;
+  const extra = ({ name }) => side(name) || practice.has(exerciseKey(name)) || (!goals.includes(exerciseKey(name)) && Boolean(sportNamed(state, name)));
   // A run in their own program is part of that session, even when running is also their sport.
   const sessions = state.log.program[0]?.sessions ?? [];
   const inProgram = ({ title }, { name }) => Boolean(title) && sessions.some(session => session.name === title && session.exercises.some(entry => exerciseKey(entry.name) === exerciseKey(name)));
