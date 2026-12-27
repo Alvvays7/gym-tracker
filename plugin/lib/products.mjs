@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { readCode } from './barcode-number.js';
 import { allergensIn } from './allergies.mjs';
@@ -77,13 +78,13 @@ export async function searchProduct(state, args) {
   const round = value => (value === null ? null : Math.round(value * 10) / 10);
   const product = {
     id: randomUUID(), name: result.name, barcode: code, amount, unit, ...Object.fromEntries(nutrients.map(key => [key, round(reference[key])])),
-    ...(result.food.amount !== amount ? { serving: result.food.amount } : {}), source: 'database', day: dayKey(),
+    ...(result.food.amount !== amount ? { serving: result.food.amount } : {}), source: 'database', day: dayKey(coachNow()),
   };
   lookedUp.set(code, product);
   return { ...show(state, product, false), link: result.link, credit: 'Open Food Facts, which anyone can edit.' };
 }
 
-export function saveProduct(state, { name, barcode, amount, unit, calories = null, kj, protein = null, carbs = null, fat = null, serving }, now = new Date()) {
+export function saveProduct(state, { name, barcode, amount, unit, calories = null, kj, protein = null, carbs = null, fat = null, serving }, now = coachNow()) {
   const { products } = state.log;
   const code = barcode && readBarcode(barcode);
   const energy = calories ?? (kj === undefined ? null : Math.round(kj / 4.184 * 10) / 10);

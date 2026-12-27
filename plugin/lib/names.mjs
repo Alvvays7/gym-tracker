@@ -59,6 +59,6 @@ export function namesInEnglish(args) {
     if (named.includes(key) && Array.isArray(value)) return [key, value.map(entry => (typeof entry?.name === 'string' ? { ...namesInEnglish(entry), name: inEnglish(entry.name) } : entry))];
     if (['exercise', 'activity'].includes(key) && typeof value === 'string') return [key, inEnglish(value)];
     if (key === 'avoid' && Array.isArray(value)) return [key, value.map(entry => (typeof entry === 'string' ? inEnglish(entry) : entry))];
-    return [key, ['sessions', 'workouts', 'plan', 'practice', 'cardio', 'targetLift', 'pain'].includes(key) ? namesInEnglish(value) : value];
+    return [key, ['sessions', 'workouts', 'plan', 'practice', 'cardio', 'targetLift', 'moreLifts', 'pain'].includes(key) ? namesInEnglish(value) : value];
   }));
 }

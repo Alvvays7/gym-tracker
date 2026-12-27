@@ -1,34 +1,37 @@
+import { coachNow } from './clock.mjs';
 import { breakOn, isOff } from './breaks.mjs';
 import { dayKey, exerciseKey } from './planner.js';
 import { dayFromNumber, dayNumber, weekdayOf, weekdays } from './progress.js';
-import { choice, date, flag, integer, list, number, object, problem, text, tool } from './schema.mjs';
+import { choice, date, flag, integer, list, number, object, problem, string, text, tool } from './schema.mjs';
 
 const oneSet = object({ reps: integer(1, 50), percent: number(20, 110), more: flag }, ['reps']);
 const exercise = object({
   setPlan: list(oneSet, 1, 10), max: number(1, 1000), maxUnit: choice(['kg', 'lb']), superset: text(10),
-  name: text(80), sets: integer(1, 10), reps: list(integer(1, 50), 2, 2), minutes: number(1, 1440), distanceKm: number(0.05, 500),
+  name: text(80), sets: integer(1, 10), reps: list(integer(1, 50), 2, 2), minutes: number(1, 1440), distanceKm: number(0.05, 500), distanceMiles: number(0.03, 310),
 }, ['name']);
-const sessions = minimum => list(object({ name: text(60), weekday: choice(weekdays), exercises: list(exercise, 1, 15) }, ['name', 'exercises']), minimum, 28);
+const sessions = minimum => list(object({ name: text(60), weekday: choice(weekdays), exercises: list(exercise, 1, 15) }, ['name', 'exercises']), minimum, 84);
 
 export const programTools = [
   tool('save_program', 'Save the training program they follow, or one you wrote together, after they confirm it. Sessions repeat in order. Give weekday only when they train on fixed days, then for every session. '
     + 'List a session twice if it comes twice. For sets that differ, such as 5/3/1, use setPlan: one entry per set, with percent of their max if the program uses it and more for “as many as possible”. Give max if they know it; otherwise it’s estimated from the log. Exercises with the same superset letter are done back to back. For a cycle of several weeks, list every session in order without weekdays. This replaces the whole saved program; an empty list stops following it. Weights aren’t part of it, because they are worked out each day.',
-  object({ sessions: sessions(0) }, ['sessions'])),
+  object({ sessions: sessions(0), once: { ...flag, description: 'True for a program with an end, such as eight weeks that change every week. List every session in order, from the one they do next. When the last one is done, the coach asks what’s next instead of starting over. For the same few sessions again and again, leave it out.' } }, ['sessions'])),
 ];
-export const storedProgram = list(object({ savedOn: date, sessions: sessions(1) }, ['savedOn', 'sessions']), 0, 1);
+export const storedProgram = list(object({ savedOn: date, sessions: sessions(1), once: flag, after: string }, ['savedOn', 'sessions']), 0, 1);
 
 const mondayOf = day => dayFromNumber(dayNumber(day) - weekdays.indexOf(weekdayOf(day)));
 const same = (first, second) => first.trim().toLowerCase() === second?.trim().toLowerCase();
 
-export function saveProgram(state, args, now = new Date()) {
+export function saveProgram(state, args, now = coachNow()) {
   const found = problem(programTools[0].inputSchema, args);
   if (found) throw new Error(found);
   if (args.sessions.some(({ exercises }) => exercises.some(({ max, maxUnit }) => Boolean(max) !== Boolean(maxUnit)))) throw new Error('Give max and maxUnit together.');
   const fixed = args.sessions.filter(({ weekday }) => weekday);
   if (fixed.length && fixed.length < args.sessions.length) throw new Error('Give a weekday for every session, or for none of them.');
   if (new Set(fixed.map(({ weekday }) => weekday)).size < fixed.length) throw new Error('Two sessions are on the same weekday. Put them together as one session.');
+  if (args.once && fixed.length) throw new Error('A program that ends needs every session in order, without weekdays.');
+  const last = state.log.workouts.at(-1);
   state.log.program = args.sessions.length ? [{
-    savedOn: dayKey(now),
+    savedOn: dayKey(now), ...(args.once === undefined ? {} : { once: args.once }), ...(last ? { after: last.id } : {}),
     sessions: [...args.sessions].sort((first, second) => weekdays.indexOf(first.weekday) - weekdays.indexOf(second.weekday))
       .map(session => ({ ...session, exercises: session.exercises.map(move => (move.reps ? { ...move, reps: [Math.min(...move.reps), Math.max(...move.reps)] } : move)) })),
   }] : [];
@@ -59,20 +62,37 @@ function matchSession(workout, all, due) {
   return best?.index ?? null;
 }
 
+// Week 1 to week 8 is a plan with an end. The same names again and again aren't.
+export function endsOnce({ once, sessions: all }) {
+  if (once !== undefined || all[0].weekday) return Boolean(once);
+  return new Set(all.map(({ name }) => name.match(/\b(?:w|wk|week)\s*(\d+)/i)?.[1]).filter(Boolean)).size > 1;
+}
+export const finishedProgram = {
+  why: 'That was the last session of their program. Celebrate, say what they got out of it, and ask what’s next: do it again with the new weights, or a new one. Then save it with save_program. For the same one again, send every session again, and raise max where they got stronger.',
+};
+
 // The session for a day, or null on a day off with a fixed schedule. Something unrelated, such as a swim, doesn't use up a turn.
 export function programSession(state, workouts, day, anyway = false, again = false) {
   const program = state.log.program[0];
   if (!program) return null;
   const all = program.sessions;
-  const from = dayFromNumber(dayNumber(day) - 60);
+  const ends = endsOnce(program);
+  const from = ends ? program.savedOn : dayFromNumber(dayNumber(day) - 60);
+  // What was logged before they started it belongs to something else.
+  const first = ends ? workouts.findIndex(({ id }) => id === program.after) + 1 : 0;
   let due = 0;
   const done = [];
-  for (const workout of workouts) {
+  for (const workout of workouts.slice(first)) {
     if (workout.day < from || workout.day > day || (workout.day === day && !again)) continue;
     const index = matchSession(workout, all, due);
     if (index === null) continue;
     due = (index + 1) % all.length;
     done.push({ day: workout.day, index });
+  }
+  if (ends) {
+    const place = done.length ? done.at(-1).index + 1 : 0;
+    if (place === all.length) return { session: anyway ? all[0] : null, finished: done.at(-1).day, next: { name: all[0].name } };
+    return { session: all[due], place: place + 1, of: all.length };
   }
   if (!all[0].weekday) return { session: all[due] };
 
@@ -90,12 +110,12 @@ export function programSession(state, workouts, day, anyway = false, again = fal
   return { session: anyway ? all[missed[0] ?? next] : null, ...about };
 }
 
-export function programSummary(state, now = new Date()) {
+export function programSummary(state, now = coachNow()) {
   const program = state.log.program[0];
   if (!program) return null;
-  const { session, next } = programSession(state, state.log.workouts, dayKey(now));
+  const { session, next, finished, place, of } = programSession(state, state.log.workouts, dayKey(now), false, true);
   return {
-    savedOn: program.savedOn, next: session?.name ?? next.name + ' on ' + next.weekday,
+    savedOn: program.savedOn, ...(finished ? { finished } : of ? { progress: 'session ' + place + ' of ' + of + ' comes next' } : {}), next: finished ? null : session?.name ?? next.name + ' on ' + next.weekday,
     sessions: program.sessions.map(({ name, weekday, exercises }) => ({
       name, ...(weekday ? { weekday } : {}),
       exercises: exercises.map(({ name: move, sets, reps, minutes, distanceKm, setPlan, superset }) => [move, setPlan ? setPlan.map(set => set.reps + (set.more ? '+' : '') + (set.percent ? ' at ' + set.percent + '%' : '')).join(' / ') : sets && reps ? sets + ' x ' + (reps[0] === reps[1] ? reps[0] : reps.join('–')) : sets ? sets + ' sets' : reps ? reps.join('–') + ' reps' : '',

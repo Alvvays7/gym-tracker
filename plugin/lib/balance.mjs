@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { unfit } from './conditions.mjs';
 import { cardioKind, dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
@@ -16,7 +17,7 @@ export const areaOf = name => Object.keys(areas).filter(area => areas[area].patt
 export const ideasFor = area => areas[area].ideas;
 
 // Areas with next to no work in four weeks, while others got plenty.
-export function neglectedAreas(state, blockedGroups, now = new Date()) {
+export function neglectedAreas(state, blockedGroups, now = coachNow()) {
   const today = dayNumber(dayKey(now));
   const workouts = gymOnly(state).log.workouts.filter(({ day }) => today - dayNumber(day) < 28 && today >= dayNumber(day));
   const days = [...new Set(workouts.map(({ day }) => day))];

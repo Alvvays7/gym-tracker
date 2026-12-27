@@ -9,7 +9,7 @@ const keysOf = practice => practice.moves.map(({ name }) => exerciseKey(name));
 const mondayOf = day => dayFromNumber(dayNumber(day) - (dayNumber(day) + 3) % 7);
 
 // For someone whose only goal is a handstand or touching their toes, the practice is the training.
-export const practiceOnly = state => practising(state).length > 0 && liveGoals(state).every(({ plan }) => plan.practice?.only);
+export const practiceOnly = state => practising(state).length > 0 && liveGoals(state).every(({ plan }) => plan.practice?.only || plan.foodOnly);
 
 // A day counts once at least half of the moves were done.
 function daysDone(workouts, practice, from, to) {

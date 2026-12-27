@@ -1,15 +1,18 @@
+import { coachNow } from './clock.mjs';
 import { daysUntilCheckIn, feelings, mentionsPain, readChanges, reviewWeek, suggestChanges } from './check-in.js';
 import { neglectedAreas } from './balance.mjs';
 import { easyWeekDue } from './breaks.mjs';
+import { dietBreakDue, nearDietBreak } from './diet-break.mjs';
 import { practiceOnly, practiceWeek } from './practice.mjs';
 import { gymOnly } from './schedule.mjs';
 import { cardioWeeks, isOffDay } from './cardio.mjs';
 import { dailyAverages, dailyTargets } from './daily.mjs';
-import { coachingContext, coachProfile, gymDays, hidesNumbers, liveGoals, setPlan } from './coaching.mjs';
+import { coachingContext, coachProfile, foodOnly, gymDays, hidesNumbers, liveGoals, setPlan } from './coaching.mjs';
+import { countsFood } from './food-guide.mjs';
 import { getForecast } from './forecast.mjs';
 import { repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
-import { dayKey } from './planner.js';
+import { calorieTarget, dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { choice, list, number, object, problem, text, tool } from './schema.mjs';
 import { stuckLifts } from './training.mjs';
@@ -51,6 +54,7 @@ function reviewed(state, feeling, now) {
   const ticks = log.ticks.filter(({ goalId }) => liveGoals(state).some(({ id }) => id === goalId));
   const habitsByDay = {};
   for (const { kind, label, day } of ticks) if (kind === 'habit') (habitsByDay[day] ??= []).push(label);
+  if (!countsFood(state)) profile.notCounting = true;
   const checkIns = { last: log.checkIns.at(-1)?.day ?? null, log: log.checkIns };
   const review = reviewWeek({
     profile, checkIns,
@@ -62,7 +66,7 @@ function reviewed(state, feeling, now) {
     goalProgress: { goal: profile.goal, habitsByDay, milestones: ticks.filter(({ kind }) => kind === 'milestone').map(({ label }) => label) },
   }, now);
   const today = dayNumber(dayKey(now));
-  const rested = log.breaks.filter(({ from, until }) => dayNumber(until) > today - 14 && dayNumber(from) <= today);
+  const rested = log.breaks.filter(({ kind, from, until }) => kind !== 'diet' && dayNumber(until) > today - 14 && dayNumber(from) <= today);
   if (rested.length) review.facts.push('Time off or easy days in the last two weeks: ' + rested.map(({ kind, from, until }) => kind + ' ' + from + ' to ' + until).join(', ') + '.');
   const waist = measurementChanges(state, dayFromNumber(today - 42)).find(({ part }) => part === 'waist');
   const shrinking = waist?.trend === 'down' && dayNumber(waist.day) - dayNumber(waist.since) >= 13;
@@ -73,10 +77,22 @@ function reviewed(state, feeling, now) {
     review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days. That’s almost surely water, from salty food, hard training, travel, or a period, and not fat. Keep the plan and look again next week.');
   }
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
-  const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !(practiceOnly(state) && ['workoutDays', 'sets', 'rest'].includes(key))
+  const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !((practiceOnly(state) || foodOnly(state)) && ['workoutDays', 'sets', 'rest'].includes(key))
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && key === 'calories' && to < from)
+    && !(key === 'calories' && nearDietBreak(state, dayKey(now)))
     // With a health condition, more training is their doctor's call.
     && !(coachingContext(state).limits.careful && ['workoutDays', 'sets'].includes(key) && to > from));
+  if (foodOnly(state)) review.facts = review.facts.filter(fact => !/^You trained/.test(fact));
+  const least = calorieTarget(profile)?.lowest;
+  if (least && profile.plan?.calories < 0 && Math.abs(review.rate ?? 1) < 0.1) review.facts.push('Their calorie target is already as low as it should go, so more steps and training are what’s left to change, not less food.');
+  if (profile.notCounting) {
+    review.facts = review.facts.filter(fact => !/\bkcal\b|^Protein averaged/.test(fact));
+    review.missing = review.missing.filter(line => !/^Log meals/.test(line));
+    for (const change of suggested) if (change.key === 'calories') Object.assign(change, {
+      label: change.to < change.from ? 'Food: about one cupped hand of carbs or one thumb of fat less a day' : 'Food: about one cupped hand of carbs or one thumb of fat more a day',
+      why: change.why.replace('You’ve stayed close to your target, but your', 'Your').replace('two weeks or more.', 'two weeks or more. Only if they’ve kept to the portions.'),
+    });
+  }
   return { profile, checkIns, review, suggested };
 }
 
@@ -88,7 +104,7 @@ function checked(name, args) {
 const painNotices = ({ feeling, note }) => (feeling === 'pain' || (note && mentionsPain(note))
   ? ['Something hurt. Ask what and where, then use report_limit before suggesting more training.'] : []);
 
-export function checkInStatus(state, now = new Date()) {
+export function checkInStatus(state, now = coachNow()) {
   const goal = state.goals.find(({ id }) => id === state.activeGoalId);
   if (!goal) return null;
   const lastOn = state.log.checkIns.at(-1)?.day ?? null;
@@ -96,25 +112,26 @@ export function checkInStatus(state, now = new Date()) {
   return { lastOn, dueInDays: daysUntilCheckIn({ profile: { goal: goal.text }, checkIns: { last: lastOn ?? goal.startedOn } }, now) };
 }
 
-export function getReview(state, args, now = new Date()) {
+export function getReview(state, args, now = coachNow()) {
   checked('review_week', args);
   const { limits, notices } = coachingContext(state);
   const { review, suggested } = reviewed(state, args.feeling, now);
   const stuck = stuckLifts(state, now);
-  const due = limits.trainingPaused || practiceOnly(state) ? null : easyWeekDue(state, stuck.length + (args.feeling === 'hard' ? 2 : 0), now);
+  const due = limits.trainingPaused || practiceOnly(state) || foodOnly(state) ? null : easyWeekDue(state, stuck.length, now, args.feeling);
+  const dietBreak = dietBreakDue(state, now, args.feeling === 'hard' || stuck.length >= 2);
   return {
     checkIn: checkInStatus(state, now), trainedDays: review.thisWeek, facts: review.facts, missing: review.missing,
     forecast: getForecast(state, now), practice: limits.trainingPaused ? [] : practiceWeek(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayKey(now)),
     cardio: cardioWeeks(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayFromNumber(dayNumber(dayKey(now)) - 13)),
     daily: dailyAverages(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayKey(now)), dailyTargets: dailyTargets(state),
     stuck: limits.trainingPaused ? [] : stuck.map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why })),
-    ...(due ? { easyWeekDue: due } : {}), neglected: neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
+    ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
-    notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : ['Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
+    notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
   };
 }
 
-export function saveCheckIn(state, args, now = new Date()) {
+export function saveCheckIn(state, args, now = coachNow()) {
   checked('finish_check_in', args);
   const goal = state.goals.find(({ id }) => id === state.activeGoalId);
   if (!goal) throw new Error('There’s no goal yet, so there’s nothing to check in on.');

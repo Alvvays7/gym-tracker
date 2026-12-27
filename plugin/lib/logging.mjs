@@ -1,19 +1,25 @@
+import { coachNow, lateNote, onDay, stillYesterday } from './clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { allergensIn, mealNames } from './allergies.mjs';
 import { breakOn, storedBreaks } from './breaks.mjs';
 import { cardioImprovements } from './cardio.mjs';
-import { coachingContext, groupsFor, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits } from './coaching.mjs';
+import { coachingContext, coachProfile, groupsFor, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom } from './coaching.mjs';
+import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
 import { convert, dayFromNumber, dayNumber, isAssisted, localDate, weightTrend } from './progress.js';
 import { currentKit, storedEquipment } from './equipment.mjs';
-import { programSummary, storedProgram } from './program.mjs';
+import { finishedProgram, programSummary, storedProgram } from './program.mjs';
 import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
 import { dailySummary, dailyTools, logDay, storedDays } from './daily.mjs';
 import { planSummary, storedMealPlan, storedNames } from './meal-plan.mjs';
 import { logMeasurement, measurementChanges, measurementTools, storedMeasurements } from './measurements.mjs';
 import { storedReminders } from './reminders.mjs';
+import { keepNote, storedNotes } from './exercise-notes.mjs';
+import { countsFood, foodGuide, portionsInput, portionsOn } from './food-guide.mjs';
+import { canEat, fastingOn } from './fasting.mjs';
+import { timedResult } from './timed.mjs';
 import { painPatterns } from './pain.mjs';
 import { productFood, productTools, saveProduct, storedProducts } from './products.mjs';
 import { newRecords } from './records.mjs';
@@ -24,26 +30,30 @@ const units = ['kg', 'lb'];
 
 const setFields = {
   weight: number(0, 2000), setting: text(40), reps: integer(1, 999), seconds: integer(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
+  climbM: integer(1, 9000), side: choice(['left', 'right']),
 };
 // How the day went. Exact weights and bad-day sessions depend on these.
 const workoutFields = {
   title: text(80), felt: choice(['easy', 'right', 'hard']), minutes: integer(1, 1440), shortened: flag,
   sleepHours: number(0, 24), energy: choice(['low', 'normal', 'high']), note: text(600),
+  finishedIn: integer(1, 86_400), rounds: number(0.1, 500),
 };
 const nutrition = {
   calories: orNull(number(0, 10_000)), protein: orNull(number(0, 1500)), carbs: orNull(number(0, 1500)), fat: orNull(number(0, 1500)),
 };
 const itemFields = { name: text(120), amount: number(0.01, 100_000), unit: text(20), ...nutrition };
-const mealFields = { label: text(120), ...nutrition, estimated: flag, assumption: text(400) };
+const mealFields = { label: text(120), ...nutrition, estimated: flag, assumption: text(400), portions: portionsInput };
 
 export const loggedExercise = { name: text(80), unit: choice(units), sets: list(object(setFields), 1) };
 const painInput = { text: text(600), area: choice(bodyAreas), exercise: text(80) };
 
 export const loggingTools = [
   tool('log_workout', 'Save training the user did, after they confirm it. One entry per set. Leave weight out only if they didn’t say it; bodyweight is 0. For a band, or a machine that shows no kilos, put what it says in setting, such as “red band” or “pin 7”. For a run with walking breaks, each running part is its own set, and the walking isn’t logged. '
-    + 'repsLeft is how many more reps they had in them. For more exercises in the same session use addTo. To correct a saved workout use workoutId; exercises then replaces the whole list.',
+    + 'repsLeft is how many more reps they had in them. For one arm or leg at a time, set side when the two differ. For hikes, climbM is metres climbed and weight is the backpack. For more exercises in the same session use addTo. To correct a saved workout use workoutId; exercises then replaces the whole list.',
   object({
-    exercises: list(object(loggedExercise, ['name', 'sets']), 1), ...workoutFields, day: date,
+    exercises: list(object({ ...loggedExercise, sets: list(object({ ...setFields, distanceMiles: number(0.01, 600) }), 1), note: { ...text(200), description: 'Something to remember for this exercise from now on, such as seat 4.' } }, ['name', 'sets']), 1), ...workoutFields,
+    finishedIn: { ...workoutFields.finishedIn, description: 'Seconds the whole workout took, for one done for time, such as Fran. Give it the same title every time.' },
+    rounds: { ...workoutFields.rounds, description: 'Rounds done, for “as many rounds as possible”.' }, day: date,
     pain: object(painInput, ['text']), addTo: string, workoutId: string, again: flag,
   })),
   tool('log_meal', 'Save food the user had, after they confirm it. Prefer items with amounts; the totals are added up here. For packaged food, set product to its barcode or productId and give only amount and unit. Use null for numbers nobody knows. '
@@ -61,7 +71,7 @@ loggingTools.find(({ name }) => name === 'get_log').annotations.readOnlyHint = t
 loggingTools.push(productTools.find(({ name }) => name === 'save_product'), ...measurementTools, ...resultTools, ...dailyTools);
 
 const storedSet = object({
-  weight: orNull(setFields.weight), setting: setFields.setting, reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft,
+  weight: orNull(setFields.weight), setting: setFields.setting, reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft, climbM: setFields.climbM, side: setFields.side,
 }, ['weight']);
 const stored = {
   workouts: object({
@@ -74,8 +84,8 @@ const stored = {
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [], days: [], mealPlan: [], staples: [], extras: [], reminders: [] });
-const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults, days: storedDays, mealPlan: storedMealPlan, staples: storedNames, extras: storedNames, reminders: storedReminders }, Object.keys(emptyLog()));
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [], days: [], mealPlan: [], notes: [], staples: [], extras: [], reminders: [] });
+const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults, days: storedDays, notes: storedNotes, mealPlan: storedMealPlan, staples: storedNames, extras: storedNames, reminders: storedReminders }, Object.keys(emptyLog()));
 export const validLog = log => !problem(storedLog, log, 'log');
 
 const byDay = (first, second) => first.day.localeCompare(second.day);
@@ -88,9 +98,7 @@ const given = fields => Object.fromEntries(Object.entries(fields).filter(([, val
 const pick = (fields, keys) => given(Object.fromEntries(Object.keys(keys).map(key => [key, fields[key]])));
 
 function entryDay(day, now) {
-  const today = dayKey(now);
-  if (day && day > today) throw new Error('That day hasn’t happened yet. Today is ' + today + '.');
-  return day ?? today;
+  return onDay(day, dayKey(now));
 }
 
 // The shared progress code works on single sets with a time, and only on sets with reps and a known weight.
@@ -105,7 +113,7 @@ export function repSets(workouts) {
 export function describeSet(set, unit) {
   const load = set.weight === null ? set.setting ?? 'weight unknown' : set.weight ? set.weight + ' ' + unit : '';
   const work = [set.reps && (load || 'bodyweight') + ' x ' + set.reps, set.seconds && (set.seconds % 60 ? set.seconds + ' s' : set.seconds / 60 + ' min'),
-    set.distanceKm && set.distanceKm + ' km'].filter(Boolean).join(', ');
+    set.distanceKm && set.distanceKm + ' km', set.climbM && set.climbM + ' m up', set.side].filter(Boolean).join(', ');
   return work + (!set.reps && load ? ' with ' + load : '') + (set.repsLeft === undefined ? '' : ' (' + set.repsLeft + ' left)');
 }
 
@@ -153,7 +161,7 @@ function workoutChecks(workout, earlier) {
 }
 
 // Pain stays in the log after its limit is cleared, so patterns can be found later.
-export function recordPain(state, pain, day = dayKey(), workoutId) {
+export function recordPain(state, pain, day = dayKey(coachNow()), workoutId) {
   const words = pain.text.trim();
   if (state.log.pain.some(entry => entry.day === day && entry.text === words)) return;
   // Patterns are found by area, so read it from the words when it wasn't given.
@@ -183,21 +191,27 @@ function logWorkout(state, args, now) {
   if (saved) workouts[workouts.indexOf(saved)] = entry;
   else workouts.push(entry);
   workouts.sort(byDay);
-  if (pain) {
+  const sore = pain ? soreFrom(state, pain.text, 'injury', pain.area) : null;
+  if (sore) saveSore(state, sore, dayKey(now), randomUUID());
+  else if (pain) {
     recordPain(state, pain, day, entry.id);
     // Old pain is history. Pain from the last few days pauses training like any other report.
     if (dayNumber(dayKey(now)) - dayNumber(day) <= 3) recordLimits(state, pain.text.trim(), 'injury', pain.exercise ? groupsFor(pain.exercise) : []);
   }
 
+  for (const { name, note } of exercises ?? []) if (note) keepNote(state, name, note, dayKey(now));
+
   const past = workouts.filter(workout => workout.day < day);
+  const timed = timedResult(entry, workouts.filter(workout => workout.day <= day));
   const earlier = repSets(past);
   const records = newRecords(state, entry, past);
+  const finished = !saved && programSummary(state, now)?.finished === day;
   const { limits, notices } = coachingContext(state);
   const avoided = entry.exercises.filter(({ name }) => groupsFor(name).some(group => limits.blockedGroups.includes(group))).map(({ name }) => name);
   return {
-    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry]), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}),
+    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry]), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
     check: [...workoutChecks(entry, earlier), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
-    ...(pain ? { painPatterns: painPatterns(state, now) } : {}),
+    ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}),
   };
 }
 
@@ -210,6 +224,7 @@ function foodSummary(state, day) {
   const { targets, limits } = coachingContext(state);
   const eaten = foodDay(state.log.meals, day);
   const left = (target, had) => (target === null || limits.foodHold ? null : Math.round(target - (had ?? 0)));
+  if (!countsFood(state)) return { day, portions: portionsOn(state, day), ...(targets.notForThem ? { foodGuide: foodGuide(state, coachProfile(state), targets.proteinGrams) } : {}) };
   return { day, eaten, targets, left: { calories: left(targets.calories, eaten.calories), protein: left(targets.proteinGrams, eaten.protein) } };
 }
 
@@ -272,7 +287,7 @@ function logMeal(state, args, now) {
     ...danger,
     calories !== null && fromMacros !== null && Math.abs(fromMacros - calories) > Math.max(60, calories * 0.25)
       && 'The protein, carbs, and fat add up to about ' + Math.round(fromMacros) + ' kcal, not ' + calories + '. Check them unless it has alcohol or a lot of fibre.',
-    calories === null && 'No calories are saved for this meal, so the day’s total is incomplete.',
+    calories === null && countsFood(state) && 'No calories are saved for this meal, so the day’s total is incomplete.',
     entry.partial && 'Some foods have no calories, so the total is too low.',
   ].filter(Boolean);
   return { saved: true, mealId: entry.id, meal: entry, check, ...foodSummary(state, entry.day), notices: coachingContext(state).notices };
@@ -285,7 +300,7 @@ function useLatestWeight(state) {
   else delete state.details.weight;
 }
 
-export function recordWeight(state, kg, unit = state.log.weights.at(-1)?.unit ?? 'kg', day = dayKey()) {
+export function recordWeight(state, kg, unit = state.log.weights.at(-1)?.unit ?? 'kg', day = dayKey(coachNow())) {
   const { weights } = state.log;
   const same = weights.find(entry => entry.day === day);
   const entry = { id: same?.id ?? randomUUID(), day, kg: Math.round(kg * 100) / 100, unit };
@@ -372,7 +387,7 @@ function deleteEntry(state, { id }) {
   return { deleted: true, kind, entry: kind === 'workouts' ? describeWorkout(entry) : entry, notices: coachingContext(state).notices };
 }
 
-export function changeLog(state, name, args, now = new Date()) {
+export function changeLog(state, name, args, now = coachNow()) {
   const schema = loggingTools.find(tool => tool.name === name).inputSchema;
   const found = problem(schema, args);
   if (found) throw new Error(found);
@@ -406,27 +421,29 @@ function usualMeals(meals, today) {
     .map(({ times, meal }) => ({ mealId: meal.id, label: meal.label, calories: meal.calories, times }));
 }
 
-export function logContext(state, now = new Date()) {
+export function logContext(state, now = coachNow()) {
   const { log } = state;
   const today = dayKey(now);
   const past = dayFromNumber(dayNumber(today) - 7);
   const days = [...new Set(log.meals.map(meal => meal.day))].filter(day => day >= past && day < today).map(day => foodDay(log.meals, day));
   const complete = days.filter(({ calories, unknown }) => calories !== null && !unknown);
   const { eaten, left } = foodSummary(state, today);
+  const fast = fastingOn(state, today);
   const week = startOfWeek(now);
   const quiet = hidesNumbers(state);
   const eatenToday = log.meals.filter(({ day }) => day === today);
   return {
-    today: today + ' ' + new Intl.DateTimeFormat('en', { weekday: 'long' }).format(now),
+    today: today + ' ' + new Intl.DateTimeFormat('en', { weekday: 'long' }).format(now) + (stillYesterday(today) ? ' (' + lateNote() + ')' : ''),
     equipment: { now: currentKit(state, today), all: log.equipment },
     program: programSummary(state, now),
     ...(log.breaks.some(({ until }) => until >= today) ? { breaks: log.breaks.filter(({ until }) => until >= today), onBreak: breakOn(state, today)?.kind ?? null } : {}),
     ...(quiet || !log.measurements.length ? {} : { measurements: measurementChanges(state) }),
+    ...(fast ? { fasting: { ...fast, now: canEat(fast, new Date()) ? 'eating time' : 'fasting until ' + fast.eatFrom } } : {}),
     training: {
       daysThisWeek: new Set(log.workouts.filter(({ day }) => day >= week && day <= today).map(({ day }) => day)).size,
       recent: log.workouts.slice(-6).reverse().map(describeWorkout),
     },
-    food: quiet ? { today: { meals: eatenToday.map(({ id, label }) => ({ id, label })) }, note: hidden } : {
+    food: !quiet && !countsFood(state) ? { today: { portions: portionsOn(state, today), meals: eatenToday.map(({ id, label, portions }) => ({ id, label, ...(portions ? { portions } : {}) })) }, usual: usualMeals(log.meals, today).map(({ mealId, label, times }) => ({ mealId, label, times })), note: 'They don’t count food. Talk in portions, never in calories.' } : quiet ? { today: { meals: eatenToday.map(({ id, label }) => ({ id, label })) }, note: hidden } : {
       today: { eaten, left, meals: eatenToday.map(({ id, label, calories, protein }) => ({ id, label, calories, protein })) },
       last7Days: { daysWithFullCalories: complete.length, averageCalories: complete.length ? Math.round(complete.reduce((sum, { calories }) => sum + calories, 0) / complete.length) : null },
       usual: usualMeals(log.meals, today),

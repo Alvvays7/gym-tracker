@@ -5,6 +5,7 @@ export const focusAreas = ['chest', 'back', 'shoulders', 'arms', 'legs', 'glutes
 export const equipmentNames = { gym: 'Gym', dumbbells: 'Dumbbells', bodyweight: 'No equipment' };
 export const calorieSteps = [-20, -15, -10, -5, 0, 5, 10, 15];
 const experiences = ['new', 'some', 'experienced'];
+const bodyweightGoal = /\b(?:push|pull|chin|muscle|sit)[- ]?ups?\b|\bdips?\b|\bpistol\b|\bhandstand\b|\bburpees?\b|\bbodyweight\b|\binverted rows?\b/i;
 
 export const defaultPlan = {
   reason: '', calories: 0, protein: 1.6, sets: 3, reps: [8, 12], rest: 90,
@@ -75,6 +76,16 @@ function readMeasure(measure) {
   return name && unit ? { name, unit, ...(target === null ? {} : { target }), ...(measure.lessIsBetter === true ? { lessIsBetter: true } : {}) } : null;
 }
 
+// A weight of 0 is for bodyweight, where the reps are the goal, such as a first pull-up.
+function readLift(raw) {
+  const exercise = words(raw?.exercise, 80);
+  if (!exercise || !(raw.weight > 0 || (raw.weight === 0 && bodyweightGoal.test(exercise)))) return null;
+  return {
+    exercise, weight: raw.weight ? between(raw.weight, 1, 1000, null) : 0, unit: oneOf(raw.unit, ['kg', 'lb'], 'kg'),
+    reps: Math.round(between(raw.reps, 1, raw.weight ? 30 : 200, 1)),
+  };
+}
+
 export function readPlan(raw, base = defaultPlan) {
   const plan = raw && typeof raw === 'object' ? raw : {};
   const [low, high] = Array.isArray(plan.reps) ? plan.reps : [];
@@ -92,13 +103,13 @@ export function readPlan(raw, base = defaultPlan) {
     activity,
     ...(plan.cardio.distanceKm > 0 ? { distanceKm: between(plan.cardio.distanceKm, 0.2, 500, null) } : {}),
     ...(plan.cardio.minutes > 0 ? { minutes: between(plan.cardio.minutes, 1, 1440, null) } : {}),
+    // For hikes and mountains, the climb and the backpack matter as much as the distance.
+    ...(plan.cardio.climbM > 0 ? { climbM: Math.round(between(plan.cardio.climbM, 50, 9000, null)) } : {}),
+    ...(plan.cardio.packKg > 0 ? { packKg: between(plan.cardio.packKg, 1, 60, null) } : {}),
   } : null;
   // Numbers the person wants to reach, so progress can be compared with the date.
-  const lift = words(plan.targetLift?.exercise, 80);
-  const targetLift = lift && plan.targetLift.weight > 0 ? {
-    exercise: lift, weight: between(plan.targetLift.weight, 1, 1000, null), unit: oneOf(plan.targetLift.unit, ['kg', 'lb'], 'kg'),
-    reps: Math.round(between(plan.targetLift.reps, 1, 30, 1)),
-  } : null;
+  const targetLift = readLift(plan.targetLift);
+  const moreLifts = Array.isArray(plan.moreLifts) ? plan.moreLifts.slice(0, 3).map(readLift).filter(Boolean) : [];
   const targetWeight = between(plan.targetWeight, 30, 300, null);
   const practice = readPractice(plan.practice);
   const measure = readMeasure(plan.measure);
@@ -118,6 +129,8 @@ export function readPlan(raw, base = defaultPlan) {
     milestones: by ? labels(plan.milestones ?? suggestedMilestones, 120) : [],
     ...(cardio ? { cardio } : {}),
     ...(targetLift ? { targetLift } : {}),
+    ...(targetLift && moreLifts.length ? { moreLifts } : {}),
+    ...(plan.foodOnly === true ? { foodOnly: true } : {}),
     ...(targetWeight ? { targetWeight } : {}),
     ...(practice ? { practice } : {}),
     ...(measure ? { measure } : {}),

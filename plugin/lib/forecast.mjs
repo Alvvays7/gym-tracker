@@ -1,5 +1,7 @@
+import { coachNow } from './clock.mjs';
 import { cardioHistory, cardioStep, clock, isOffDay } from './cardio.mjs';
 import { hidesNumbers, liveGoals } from './coaching.mjs';
+import { liftsOf } from './lift-goals.mjs';
 import { resultsOf } from './results.mjs';
 import { repSets } from './logging.mjs';
 import { dayKey, exerciseKey } from './planner.js';
@@ -57,11 +59,32 @@ function cardioForecast(state, goal, today) {
   return answer(goal, today, weeks, { target, now: one(longest) + ' ' + unit, why: 'Safe growth is about 10% a week, which takes about ' + weeks + ' weeks' + (enough < wanted ? ' to reach ' + one(enough) + ' km in training, enough for the race' : '') + '.' });
 }
 
-function liftForecast(state, goal, today) {
-  const { exercise, weight, unit, reps } = goal.plan.targetLift;
+// For a first pull-up or 50 push-ups, the most reps in one set is what counts.
+function repsForecast(state, goal, today, { exercise, reps }) {
+  const target = reps > 1 ? reps + ' ' + exercise.toLowerCase() + ' in one set' : 'one ' + exercise.toLowerCase().replace(/s$/, '');
+  const count = value => value + (value === 1 ? ' rep' : ' reps');
+  const base = { goal: goal.text, by: goal.plan.by, target };
+  const best = new Map();
+  for (const { day, exercises } of state.log.workouts.filter(workout => !isOffDay(workout))) {
+    for (const { name, sets } of exercises) if (exerciseKey(name) === exerciseKey(exercise)) best.set(day, Math.max(best.get(day) ?? 0, ...sets.map(set => set.reps ?? 0)));
+  }
+  const all = [...best].map(([day, value]) => ({ day, value })).filter(({ value }) => value);
+  const points = all.filter(({ day }) => today - dayNumber(day) <= 84);
+  if (all.some(({ day, value }) => value >= reps && day >= goal.startedOn)) return { ...base, now: count(Math.max(...all.map(({ value }) => value))), verdict: 'reached' };
+  if (!points.length) return { ...base, verdict: 'unknown', why: reps <= 2 ? 'They haven’t logged one yet. The sessions build up to it, so ask them to try one every two weeks or so.' : 'It isn’t logged lately, so there’s nothing to judge yet. Ask how many they can do now.' };
+  const now = Math.max(...points.filter(({ day }) => dayNumber(day) >= dayNumber(points.at(-1).day) - 21).map(({ value }) => value));
+  if (points.length < 4 || dayNumber(points.at(-1).day) - dayNumber(points[0].day) < 21) return { ...base, now: count(now), verdict: 'unknown', why: 'It takes at least four sessions over three weeks to see how fast this goes up.' };
+  const rate = trendOf(points, today);
+  if (rate <= 0.05) return { ...base, now: count(now), verdict: 'not moving', why: 'The reps haven’t gone up lately. More sets on more days, each stopping one short of the limit, usually gets it moving.' };
+  return answer(goal, today, Math.max(0.5, (reps - now) / rate * 1.25), { target, now: count(now), why: 'Going up about ' + one(rate) + ' reps a week. Progress slows with time, and that’s allowed for.' });
+}
+
+function liftForecast(state, goal, today, lift) {
+  if (!lift.weight) return repsForecast(state, goal, today, lift);
+  const { exercise, weight, unit, reps } = lift;
   const target = exercise + ' ' + weight + ' ' + unit + (reps > 1 ? ' x ' + reps : '');
-  const lift = strengthHistory(repSets(state.log.workouts.filter(workout => !isOffDay(workout)))).find(({ key }) => key === exerciseKey(exercise));
-  const points = (lift && lift.unit !== 'reps' ? lift.points : []).filter(({ day }) => today - dayNumber(day) <= 84).map(point => ({ ...point, value: convert(point.value, lift.unit, unit) }));
+  const history = strengthHistory(repSets(state.log.workouts.filter(workout => !isOffDay(workout)))).find(({ key }) => key === exerciseKey(exercise));
+  const points = (history && history.unit !== 'reps' ? history.points : []).filter(({ day }) => today - dayNumber(day) <= 84).map(point => ({ ...point, value: convert(point.value, history.unit, unit) }));
   const wanted = estimatedMax({ weight, reps });
   if (!points.length) return { goal: goal.text, by: goal.plan.by, target, verdict: 'unknown', why: 'This lift isn’t logged lately, so there’s nothing to judge yet.' };
   const best = Math.max(...points.filter(({ day }) => today - dayNumber(day) <= 42).map(({ value }) => value), points.at(-1).value);
@@ -131,15 +154,15 @@ const forecastsFor = (state, now) => {
   const quiet = hidesNumbers(state);
   return liveGoals(state).map(goal => ({ goal, forecasts: [
     goal.plan.cardio && cardioForecast(state, goal, today),
-    goal.plan.targetLift && liftForecast(state, goal, today),
+    ...liftsOf(goal.plan).map(lift => liftForecast(state, goal, today, lift)),
     goal.plan.targetWeight && !quiet && weightForecast(state, goal, today),
     goal.plan.measure && resultForecast(state, goal, today),
   ].filter(Boolean) }));
 };
-export const getForecast = (state, now = new Date()) => forecastsFor(state, now).flatMap(({ forecasts }) => forecasts);
+export const getForecast = (state, now = coachNow()) => forecastsFor(state, now).flatMap(({ forecasts }) => forecasts);
 
 // Goals that are done or whose date has gone by, so the coach can celebrate or ask how it went.
-export const goalsToClose = (state, now = new Date()) => forecastsFor(state, now).flatMap(({ goal, forecasts }) => {
+export const goalsToClose = (state, now = coachNow()) => forecastsFor(state, now).flatMap(({ goal, forecasts }) => {
   if (forecasts.length && forecasts.every(({ verdict }) => verdict === 'reached')) return [{ goalId: goal.id, text: goal.text, why: 'reached' }];
   return goal.plan.by && goal.plan.by < dayKey(now) ? [{ goalId: goal.id, text: goal.text, why: goal.plan.event ? 'the event was on ' + goal.plan.by : 'the date was ' + goal.plan.by }] : [];
 });

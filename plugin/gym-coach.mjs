@@ -9,13 +9,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
+  changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, soreFrom, validState,
 } from './lib/coaching.mjs';
 import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBackup, otherBackups, restored, setBackup } from './lib/backup.mjs';
 import { breakTools, planBreak } from './lib/breaks.mjs';
 import { getMealIdeas, mealIdeaTools } from './lib/meal-ideas.mjs';
 import { getMealPlan, mealPlanTools, saveMealPlan, updateShopping } from './lib/meal-plan.mjs';
 import { namesInEnglish } from './lib/names.mjs';
+import { inMiles, milesToKm } from './lib/units.mjs';
+import { coachNow, dayStartsAt } from './lib/clock.mjs';
+import { noteTools, saveExerciseNote } from './lib/exercise-notes.mjs';
+import { dayKey } from './lib/planner.js';
 import { managePeople, peopleTools, personField, whoFor } from './lib/people.mjs';
 import { checkReminder } from './lib/reminder-check.mjs';
 import { reminderSummary, reminderTools, saveReminder } from './lib/reminders.mjs';
@@ -31,8 +35,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 11;
-const pluginVersion = '0.11.0';
+const dataVersion = 12;
+const pluginVersion = '0.12.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -70,6 +74,7 @@ const tools = [
   ...programTools,
   ...importTools,
   ...breakTools,
+  ...noteTools,
   ...mealIdeaTools,
   ...mealPlanTools,
   ...reminderTools,
@@ -78,7 +83,9 @@ const tools = [
 ];
 const listedTools = [...tools.map(tool => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, person: personField } } })), ...peopleTools];
 const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, get_week: getWeek, review_week: getReview, get_progress: getProgress, find_product: searchProduct, get_meal_ideas: getMealIdeas, get_meal_plan: getMealPlan, check_reminder: checkReminder };
-const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, plan_break: planBreak, import_workouts: importWorkouts, save_meal_plan: saveMealPlan, update_shopping: updateShopping, save_reminder: saveReminder };
+const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, plan_break: planBreak, save_exercise_note: (state, args, now) => saveExerciseNote(state, args, dayKey(now)), import_workouts: importWorkouts, save_meal_plan: saveMealPlan, update_shopping: updateShopping, save_reminder: saveReminder };
+// Whether the person being helped thinks in miles. Requests are handled one at a time.
+let miles = false;
 const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
 
 function validData({ log, ...coaching } = {}) {
@@ -86,6 +93,14 @@ function validData({ log, ...coaching } = {}) {
 }
 
 function readData(dataDir) {
+  const found = readFile(dataDir);
+  const { dayStartsAt: hour, distanceUnit } = found.state.details ?? {};
+  dayStartsAt(hour);
+  miles = distanceUnit === 'miles';
+  return found;
+}
+
+function readFile(dataDir) {
   const dataPath = join(dataDir, 'data.json');
   let entry;
   try {
@@ -215,7 +230,7 @@ const isFact = name => name === 'remember_fact' || name === 'forget_fact';
 function followUp(state, before, name, args) {
   if (name === 'save_details' && args.weight >= 20 && args.weight <= 400) recordWeight(state, args.weight);
   const known = new Set(before.limits.map(({ id }) => id));
-  const reported = name === 'report_limit' && args.kind === 'injury'
+  const reported = name === 'report_limit' && args.kind === 'injury' && soreFrom(state, args.text, 'injury', args.area) ? [] : name === 'report_limit' && args.kind === 'injury'
     ? [{ text: args.text, exercise: args.exercise, area: bodyAreas.includes(args.area) ? args.area : args.area && 'other' }]
     : name === 'clear_limit' ? [] : state.limits.filter(({ id, kind }) => kind === 'injury' && !known.has(id));
   for (const { text, area, exercise } of reported) recordPain(state, { text, area, exercise: exercise?.slice(0, 80) });
@@ -260,7 +275,7 @@ async function changeData(dataDir, name, args, person = null) {
         if (reached.length) result.goalReached = reached;
       }
     } else if (Object.hasOwn(savers, name)) {
-      result = savers[name](next, args, new Date(), { person });
+      result = savers[name](next, args, name === 'save_reminder' ? new Date() : coachNow(), { person });
     } else if (name === 'restore_backup') {
       const { file, bytes } = openBackup(dataDir, state, args);
       const backup = parseData(bytes, 'this backup').state;
@@ -287,21 +302,25 @@ function writeData(dataDir, ownerPath, data) {
   renameSync(tempPath, join(dataDir, 'data.json'));
 }
 
+const shown = value => (miles ? inMiles(value) : value);
+
 function toolResult(value, isError = false) {
   return {
-    content: [{ type: 'text', text: isError ? value : JSON.stringify(value) }],
+    content: [{ type: 'text', text: isError ? value : JSON.stringify(shown(value)) }],
     isError,
   };
 }
 
 async function callTool(home, { name, arguments: given = {} }) {
+  miles = false;
+  dayStartsAt();
   try {
     if (!given || typeof given !== 'object' || Array.isArray(given)) {
       throw new Error('Tool arguments must be an object.');
     }
     if (name === 'manage_people') return toolResult(await managePeople(home, given, withDataLock));
     const { person: wanted, ...said } = given;
-    const args = namesInEnglish(said);
+    const args = milesToKm(namesInEnglish(said));
     const { dataDir, person, names } = whoFor(home, wanted);
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
       const { state } = readData(dataDir);

@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { inEnglish } from './names.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
@@ -200,7 +201,7 @@ const questions = {
   dateOrder: 'Dates like 03/04/2026 could be read two ways. Does the day or the month come first? Pass dateOrder.',
 };
 
-export function importWorkouts(state, args, now = new Date()) {
+export function importWorkouts(state, args, now = coachNow()) {
   const found = problem(importTools[0].inputSchema, args);
   if (found) throw new Error(found);
   if (['file', 'csv', 'workouts'].filter(key => args[key]).length !== 1) throw new Error('Give one of file, csv, or workouts.');
@@ -209,7 +210,9 @@ export function importWorkouts(state, args, now = new Date()) {
   const { workouts, skipped, needs } = args.workouts
     ? { workouts: args.workouts.map(({ exercises, ...workout }) => ({ ...workout, exercises: readExercises(args.unit ? exercises.map(entry => ({ unit: args.unit, ...entry })) : exercises, saved) })), skipped: { warmUps: 0, unreadable: 0 }, needs: new Set() }
     : readRows(args.csv ?? readFile(args.file), args, today);
-  if (args.workouts?.some(({ day }) => day > today)) throw new Error('One of those days hasn’t happened yet. Today is ' + today + '.');
+  // Late at night, the calendar’s new day still belongs to today.
+  for (const workout of workouts) if (workout.day > today && workout.day === dayKey(new Date())) workout.day = today;
+  if (args.workouts?.some(({ day }) => day > today && day !== dayKey(new Date()))) throw new Error('One of those days hasn’t happened yet. Today is ' + today + '.');
 
   // Bringing in a newer export of the same history only adds what isn't here yet.
   const known = new Map();

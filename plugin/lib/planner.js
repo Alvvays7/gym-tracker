@@ -86,6 +86,7 @@ const extraMoves = {
 };
 export const plannedMoves = [workouts, homeWorkouts.dumbbells, homeWorkouts.bodyweight].flat(2)
   .concat(Object.values(extraMoves).flatMap((moves) => Object.values(moves))).map((move) => move.name);
+export const movesFor = (equipment) => (homeWorkouts[equipment] ?? workouts).flat();
 const mainLifts = ['Chest', 'Back', 'Legs', 'Shoulders'];
 const bodyParts = { hamstrings: 'legs', calves: 'legs' };
 
@@ -149,7 +150,17 @@ export function calorieTarget(profile) {
   if (share < 0 && isUnderweight(profile)) return null;
   const adjustment = Math.max(-500, Math.min(400, maintenance * share / 100));
   const calories = Math.round((maintenance + adjustment) / 50) * 50;
-  return calories >= 1500 ? { calories, label: 'Estimated starting target' } : null;
+  const label = 'Estimated starting target';
+  // About 1200 for women and 1500 for men is the least to eat without a doctor. Someone small who sits a lot can be close to that already.
+  const least = Math.min(equation === 'female' ? 1200 : 1500, Math.floor(maintenance / 50) * 50);
+  if (calories >= least) return { calories, label };
+  return { calories: least, label, lowest: least < (equation === 'female' ? 1200 : 1500) ? 'as much as they use' : 'the least' };
+}
+
+// What to ask for, or why an estimate wouldn’t be honest.
+export function whyNoTarget({ age, height, weight, equation, activity }) {
+  const missing = [!age && 'age', !height && 'height', !weight && 'weight', !['female', 'male'].includes(equation) && 'sex for the calorie equation', !activity && 'activity'].filter(Boolean);
+  return missing.length ? 'ask for ' + missing.join(', ') + '.' : 'the estimate only works for adults from 19 to 78 years, 120 to 230 cm, and 40 to 250 kg.';
 }
 
 // Grams per day, from a healthy weight for the person's height when it is known.

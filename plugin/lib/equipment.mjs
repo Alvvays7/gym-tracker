@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
 import { weekdayOf, weekdays } from './progress.js';
 import { choice, date, list, number, object, problem, text, tool } from './schema.mjs';
@@ -13,7 +14,7 @@ export const equipmentTools = [
 ];
 export const storedEquipment = list(object(fields, ['place', 'have']), 0, 9);
 
-export function saveEquipment(state, args, now = new Date()) {
+export function saveEquipment(state, args, now = coachNow()) {
   const found = problem(equipmentTools[0].inputSchema, args);
   if (found) throw new Error(found);
   // Someone who logs in pounds has pounds on the dumbbells too, unless they say otherwise.

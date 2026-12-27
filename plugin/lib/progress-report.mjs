@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { neglectedAreas } from './balance.mjs';
 import { cardioProgress, isOffDay } from './cardio.mjs';
 import { dailyAverages } from './daily.mjs';
@@ -7,6 +8,8 @@ import { describeSet, repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
 import { gymOnly } from './schedule.mjs';
 import { allRecords } from './records.mjs';
+import { countsFood } from './food-guide.mjs';
+import { timedProgress } from './timed.mjs';
 import { resultChanges } from './results.mjs';
 import { calorieTarget, dayKey, exerciseKey, proteinTarget } from './planner.js';
 import { between, calorieAverage, calorieDays, convert, dayFromNumber, dayNumber, isAssisted, strengthHistory, weightTrend } from './progress.js';
@@ -37,7 +40,7 @@ function thenAndNow({ name, unit, points }) {
   };
 }
 
-export function getProgress(state, args, now = new Date()) {
+export function getProgress(state, args, now = coachNow()) {
   const found = problem(progressTools[0].inputSchema, args);
   if (found) throw new Error(found);
   const { weeks = 12, exercise } = args;
@@ -86,11 +89,12 @@ export function getProgress(state, args, now = new Date()) {
     cardio,
     bodyWeight: from && dayNumber(to.day) - dayNumber(from.day) >= 7
       ? { fromAverage: one(from.value), nowAverage: one(to.value), change: one(to.value - from.value), unit: weights.at(-1).unit, since: from.day } : null,
-    food: eaten.days || protein.length ? {
+    food: !countsFood(state) ? null : eaten.days || protein.length ? {
       daysWithFullCalories: eaten.days, averageCalories: eaten.days ? Math.round(eaten.average) : null, targetCalories: calorieTarget(profile)?.calories ?? null,
       averageProtein: protein.length ? Math.round(protein.reduce((sum, value) => sum + value, 0) / protein.length) : null, targetProtein: limits.foodHold ? null : proteinTarget(profile),
     } : null,
     daily: { firstTwoWeeks: dailyAverages(state, start, dayFromNumber(dayNumber(start) + 13), today), lastTwoWeeks: dailyAverages(state, dayFromNumber(dayNumber(today) - 14), today) },
+    ...(timedProgress(workouts.filter(inRange)).length ? { timed: timedProgress(workouts.filter(inRange)) } : {}),
     records: allRecords(state, workouts), results: resultChanges(state, start, today), finishedGoals: state.goals.filter(({ finished }) => finished).map(({ text: words, startedOn, finished }) => ({ text: words, startedOn, ...finished })),
     measurements: measurementChanges(state, start, today), neglected: neglectedAreas(state, limits.blockedGroups, now),
     habits: (plan?.habits ?? []).map(label => ({ label, days: goalTicks.filter(tick => tick.kind === 'habit' && tick.label === label).length })),

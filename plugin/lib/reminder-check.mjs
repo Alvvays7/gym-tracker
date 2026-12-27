@@ -1,5 +1,7 @@
+import { coachNow } from './clock.mjs';
 import { coachingContext, hidesNumbers, liveGoals } from './coaching.mjs';
 import { dailyTargets } from './daily.mjs';
+import { canEat, fastingOn } from './fasting.mjs';
 import { planSummary, shoppingList } from './meal-plan.mjs';
 import { dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
@@ -8,7 +10,7 @@ import { problem } from './schema.mjs';
 import { getToday } from './training.mjs';
 import { checkInStatus } from './weekly.mjs';
 
-export function checkReminder(state, args, now = new Date()) {
+export function checkReminder(state, args, now = coachNow()) {
   const found = problem(reminderTools[1].inputSchema, args);
   if (found) throw new Error(found);
   const entry = state.log.reminders.find(({ id }) => id === args.id);
@@ -28,6 +30,8 @@ export function checkReminder(state, args, now = new Date()) {
     if (type === 'event') return remind({ event, say: 'Wish them well for today. No training.' });
     return quiet(why ?? 'There’s no training today.');
   }
+  const fast = fastingOn(state, today);
+  if (fast && !canEat(fast, new Date()) && (about === 'food' || (about === 'water' && fast.noWater))) return quiet('They’re fasting until ' + fast.eatFrom + '.');
   if (about === 'food') {
     const logged = log.meals.filter(({ day }) => day === today).length;
     const planned = planSummary(state, today)?.today.map(({ label }) => label) ?? [];

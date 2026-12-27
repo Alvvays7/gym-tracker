@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { coachingContext, coachProfile } from './coaching.mjs';
 import { painPatterns, patternFor } from './pain.mjs';
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
@@ -20,7 +21,8 @@ const kinds = {
 const kindOf = name => kinds[cardioKind(name)] ?? { step: 0.2, pace: 7 };
 export const cardioStep = name => kindOf(name).step;
 
-const cardioGoal = (state, name) => { const { plan } = coachProfile(state); return (plan?.cardios ?? [plan?.cardio ?? []].flat()).find(({ activity }) => exerciseKey(activity) === exerciseKey(name)); };
+const goalCardios = state => { const { plan } = coachProfile(state); return plan?.cardios ?? [plan?.cardio ?? []].flat(); };
+const cardioGoal = (state, name) => { return goalCardios(state).find(({ activity }) => exerciseKey(activity) === exerciseKey(name)); };
 
 // The goal can be any activity, such as skipping rope or football.
 export const isCardio = (state, name) => {
@@ -104,7 +106,7 @@ function nextRunWalk(state, name, sessions, how, today) {
 }
 
 // What to do next: longer about once a week, shorter and easy in between. asked is what their own program says.
-export function nextCardio(state, name, { now = new Date(), asked = {}, ...how } = {}) {
+function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) {
   const today = dayKey(now);
   const ago = day => dayNumber(today) - dayNumber(day);
   const history = cardioHistory(state.log.workouts, name, today);
@@ -177,6 +179,48 @@ export function nextCardio(state, name, { now = new Date(), asked = {}, ...how }
   const limit = planned ?? wanted ?? Infinity;
   return result('up', Math.min(Math.max(best * 1.1, best + (byDistance ? step : 2)), limit),
     longest + 'Go a little further, at a pace where they can still talk.' + (wanted ? ' The goal is ' + wanted + ' ' + unit + '.' : ''));
+}
+
+// With a very high body weight, joints get a few weeks of walking before the first jog.
+const walksNeeded = 8;
+function walksDone(state, day) {
+  const from = dayNumber(day) - 60;
+  return state.log.workouts.filter(entry => entry.day < day && dayNumber(entry.day) >= from).flatMap(({ exercises }) => exercises)
+    .filter(({ name, sets }) => cardioKind(name) === 'walking' && sum(sets.map(set => set.seconds ?? (set.distanceKm ?? 0) * 720)) >= 20 * 60 - 1).length;
+}
+export function walkFirst(state, name, day) {
+  const { height, weight } = state.details;
+  if (cardioKind(name) !== 'running' || !(weight / (height / 100) ** 2 >= 35)) return null;
+  if (cardioHistory(state.log.workouts, name, day).some(session => dayNumber(day) - dayNumber(session.day) <= 60)) return null;
+  const left = walksNeeded - walksDone(state, day);
+  return left > 0 ? { left, why: 'Walking comes first, so knees, shins, and feet get used to it. After ' + left + ' more walks of 20 minutes or longer, the first short jogs come in. If they already run regularly, log a recent run and it starts from there.' } : null;
+}
+
+// One hike a week grows. It carries the backpack and has the climbing, and the others stay easy.
+function withHill(state, name, load, today) {
+  const { climbM, packKg } = cardioGoal(state, name) ?? {};
+  if (!climbM && !packKg) return load;
+  if (load.change === 'same' && !load.goalReached) return { ...load, why: load.why + ' No heavy backpack on this one.' };
+  const sets = cardioHistory(state.log.workouts, name, today).filter(({ day, off }) => !off && dayNumber(today) - dayNumber(day) <= 42).flatMap(session => session.sets);
+  const [pack, climb] = [Math.max(0, ...sets.map(({ weight }) => weight ?? 0)), Math.max(0, ...sets.map(set => set.climbM ?? 0))];
+  const down = load.change === 'down' ? 0.7 : 1;
+  const cap = state.details.weight ? state.details.weight * 0.25 : Infinity;
+  const nextPack = packKg && Math.round(Math.min(packKg, cap, pack ? pack + Math.max(1, packKg * 0.1) : Math.max(2, packKg * 0.3)) * down * 2) / 2;
+  const nextClimb = climbM && Math.max(50, Math.round(Math.min(climbM, climb ? Math.max(climb * 1.15, climb + 50) : Math.max(100, climbM * 0.2)) * down / 10) * 10);
+  return {
+    ...load, ...(nextPack ? { packKg: nextPack } : {}), ...(nextClimb ? { climbM: nextClimb } : {}),
+    why: load.why + (nextPack ? ' With a ' + nextPack + ' kg backpack; the goal is ' + packKg + ' kg.' + (packKg > cap ? ' That goal is over a quarter of their body weight, so talk about packing lighter.' : '') : '')
+      + (nextClimb ? ' Climb about ' + nextClimb + ' m; the goal is ' + climbM + ' m. Without hills, use stairs, where 10 m is about three floors, or a treadmill at 8 to 12%. Go down slowly, because that’s what makes legs sore.' : ''),
+  };
+}
+
+export function nextCardio(state, name, options = {}) {
+  const today = dayKey(options.now ?? coachNow());
+  const first = options.asked?.distanceKm || options.asked?.minutes ? null : walkFirst(state, name, today);
+  if (first) return { ...planCardio(state, 'Walking', options), insteadOf: name, walkFirst: first.why };
+  const running = cardioKind(name) === 'walking' && !cardioGoal(state, name) && goalCardios(state).find(({ activity }) => walkFirst(state, activity, today));
+  const load = withHill(state, name, planCardio(state, name, options), today);
+  return running ? { ...load, walkFirst: walkFirst(state, running.activity, today).why } : load;
 }
 
 const names = workouts => [...new Map(workouts.flatMap(({ exercises }) => exercises.map(({ name }) => [exerciseKey(name), name]))).values()];

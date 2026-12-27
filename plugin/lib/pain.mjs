@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { groupsFor } from './coaching.mjs';
 import { dayKey, exerciseKey } from './planner.js';
 import { dayNumber } from './progress.js';
@@ -25,7 +26,7 @@ function episodesOf(reports, trainedDays) {
 }
 
 // Looks for an area that hurt at least three separate times, and for what was trained that day or the day before.
-export function painPatterns(state, now = new Date()) {
+export function painPatterns(state, now = coachNow()) {
   const today = dayNumber(dayKey(now));
   const recent = ({ day }) => today - dayNumber(day) <= 120;
   const names = new Map();

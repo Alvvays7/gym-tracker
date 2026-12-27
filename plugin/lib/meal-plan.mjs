@@ -1,3 +1,4 @@
+import { coachNow } from './clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { foodNotes, mealNames, notForThem } from './allergies.mjs';
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
@@ -116,7 +117,7 @@ const grouped = meals => [...new Set(meals.map(({ day }) => day))].sort().map(da
 // An allergy or diet they mention later still counts for meals that were already planned.
 const nowRisky = (state, meals) => meals.filter(meal => !meal.allergyChecked && !isEaten(state, meal)).flatMap(meal => { const risky = notForThem(state, mealNames(meal)); return risky.length ? [meal.day + ': “' + meal.label + '” ' + risky.join(', and it ') + '. Replace it.'] : []; });
 
-export function saveMealPlan(state, args, now = new Date()) {
+export function saveMealPlan(state, args, now = coachNow()) {
   const found = problem(mealPlanTools[0].inputSchema, args);
   if (found) throw new Error(found);
   const { meals = [], add, remove = [] } = args;
@@ -178,7 +179,7 @@ export function shoppingList(state, from, to) {
 
 const lastPlanned = (state, today) => [state.log.mealPlan.at(-1)?.day ?? today, today].sort().at(-1);
 
-export function getMealPlan(state, args, now = new Date()) {
+export function getMealPlan(state, args, now = coachNow()) {
   const found = problem(mealPlanTools[1].inputSchema, args);
   if (found) throw new Error(found);
   const today = dayKey(now);
@@ -201,7 +202,7 @@ export function getMealPlan(state, args, now = new Date()) {
   };
 }
 
-export function updateShopping(state, args, now = new Date()) {
+export function updateShopping(state, args, now = coachNow()) {
   const found = problem(mealPlanTools[2].inputSchema, args);
   if (found) throw new Error(found);
   const { got = [], notGot = [], staples = [], add = [], remove = [] } = args;

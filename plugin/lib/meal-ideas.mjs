@@ -1,5 +1,8 @@
+import { coachNow } from './clock.mjs';
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
 import { foodNotes, mealNames, notForThem } from './allergies.mjs';
+import { canEat, fastingOn } from './fasting.mjs';
+import { countsFood, portionsOn } from './food-guide.mjs';
 import { planSummary } from './meal-plan.mjs';
 import { dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
@@ -22,10 +25,11 @@ function distance(calories, protein, want) {
 }
 
 export function getMealIdeas(state, args, now = new Date()) {
+  // The real time, because it decides whether they’re fasting.
   const found = problem(mealIdeaTools[0].inputSchema, args);
   if (found) throw new Error(found);
   const { targets, limits, notices } = coachingContext(state);
-  const today = dayKey(now);
+  const today = dayKey(coachNow(now));
   const planned = planSummary(state, today)?.today ?? [];
   const recent = state.log.meals.filter(({ day }) => day <= today && dayNumber(today) - dayNumber(day) <= 120);
   const unsafe = new Set();
@@ -46,11 +50,17 @@ export function getMealIdeas(state, args, now = new Date()) {
     calories: limits.foodHold || targets.calories === null ? null : targets.calories - round(sum('calories')),
     protein: limits.foodHold || targets.proteinGrams === null ? null : targets.proteinGrams - round(sum('protein')),
   };
-  const base = { left, ...(planned.length ? { planned } : {}), ...(unknown ? { unknownMealsToday: unknown } : {}), notices };
+  const fast = fastingOn(state, today);
+  const waiting = fast && !canEat(fast, now);
+  const base = { ...(fast ? { fasting: waiting ? 'They’re fasting until ' + fast.eatFrom + ', so nothing now. These are for then. Never tempt them to eat earlier.' : 'They can eat until ' + fast.eatUntil + '. Something with protein, slow carbs, and plenty to drink before then helps the next day.' } : {}), left, ...(planned.length ? { planned } : {}), ...(unknown ? { unknownMealsToday: unknown } : {}), notices };
+  if (!countsFood(state)) {
+    const { left: _, ...rest } = base;
+    return { ...rest, foodGuide: coachingContext(state).foodGuide, portionsToday: portionsOn(state, today), meals: usual.slice(0, 6).map(({ meal }) => ({ mealId: meal.id, label: meal.label })), hint: 'They don’t count food. Offer two or three meals in portions, such as a palm of chicken and a cupped hand of rice, and fill what today still lacks. No calories or grams.' };
+  }
   if (left.calories === null) {
     return { ...base, meals: usual.slice(0, 5).map(({ meal }) => ({ mealId: meal.id, label: meal.label, calories: meal.calories, protein: meal.protein })), hint: 'There’s no calorie number to fit, so suggest a balanced meal with a good protein source, and ask what they feel like.' };
   }
-  const { mealsLeft = 1 } = args;
+  const { mealsLeft = waiting ? 2 : 1 } = args;
   // Nobody should end the day on a crumb because lunch was big.
   const want = { calories: Math.max(250, left.calories / mealsLeft), protein: Math.max(0, (left.protein ?? 0) / mealsLeft) };
   const meals = usual.filter(({ meal }) => meal.calories > 0 && !meal.partial).map(({ meal, times: count, today: had }) => {

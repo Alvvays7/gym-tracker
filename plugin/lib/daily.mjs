@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { onDay } from './clock.mjs';
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
 import { dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { choice, date, flag, integer, list, number, object, string, tool } from './schema.mjs';
+import { soreNote, soreParts } from './soreness.mjs';
 
 const units = { ml: 1, l: 1000, cups: 240, 'fl oz': 29.5735 };
 const kinds = ['steps', 'water', 'sleepHours'];
 
 export const dailyTools = [
-  tool('log_day', 'Save steps, water, or hours slept for one day, after they confirm it. Each replaces what that day had. Set more when the water is on top of what’s saved, such as another glass. Sleep belongs to the day they woke up.',
-    object({ steps: integer(0, 200_000), water: number(0, 1000), waterUnit: choice(Object.keys(units)), more: flag, sleepHours: number(0, 24), day: date })),
+  tool('log_day', 'Save steps, water, hours slept, or sore muscles for one day, after they confirm it. Each replaces what that day had. Set more when the water is on top of what’s saved, such as another glass. Sleep belongs to the day they woke up.',
+    object({ steps: integer(0, 200_000), water: number(0, 1000), waterUnit: choice(Object.keys(units)), more: flag, sleepHours: number(0, 24), sore: { ...list(choice(soreParts), 0, soreParts.length), description: 'Muscles that ache the normal way after training. Today’s and tomorrow’s sessions then train something else. An empty list means they’re fine again. Not for pain in a joint, or sharp or one-sided pain.' }, day: date })),
 ];
-export const storedDays = list(object({ id: string, day: date, steps: integer(0, 200_000), waterMl: number(0, 20_000), waterUnit: choice(Object.keys(units)), sleepHours: number(0, 24) }, ['id', 'day']), 0, Infinity);
+export const storedDays = list(object({ id: string, day: date, steps: integer(0, 200_000), waterMl: number(0, 20_000), waterUnit: choice(Object.keys(units)), sleepHours: number(0, 24), sore: list(choice(soreParts), 0, soreParts.length) }, ['id', 'day']), 0, Infinity);
 
 const tidy = value => Math.round(value * 10) / 10;
 const shownWater = (ml, unit = 'ml') => tidy(ml / units[unit]);
@@ -25,23 +27,22 @@ export function dailyTargets(state) {
 
 export const sleptBefore = (state, day) => state.log.days.find(entry => entry.day === day)?.sleepHours;
 
-const shown = (state, { steps, waterMl, waterUnit, sleepHours }) => ({
-  ...(steps === undefined || hidesNumbers(state) ? {} : { steps }), ...(waterMl === undefined ? {} : { water: shownWater(waterMl, waterUnit), waterUnit }), ...(sleepHours === undefined ? {} : { sleepHours }),
+const shown = (state, { steps, waterMl, waterUnit, sleepHours, sore }) => ({
+  ...(steps === undefined || hidesNumbers(state) ? {} : { steps }), ...(waterMl === undefined ? {} : { water: shownWater(waterMl, waterUnit), waterUnit }), ...(sleepHours === undefined ? {} : { sleepHours }), ...(sore?.length ? { sore } : {}),
 });
 
 export function logDay(state, args, now) {
-  const { steps, water, waterUnit, more, sleepHours, day } = args;
+  const { steps, water, waterUnit, more, sleepHours, sore, day } = args;
   const today = dayKey(now);
-  if (day > today) throw new Error('That day hasn’t happened yet. Today is ' + today + '.');
-  if (kinds.every(key => args[key] === undefined)) throw new Error('Give steps, water, or sleepHours.');
+  if ([...kinds, 'sore'].every(key => args[key] === undefined)) throw new Error('Give steps, water, sleepHours, or sore.');
   if (water !== undefined && !waterUnit) throw new Error('Say which waterUnit: ' + Object.keys(units).join(', ') + '.');
   if (more && water === undefined) throw new Error('more only works with water.');
-  const on = day ?? today;
+  const on = onDay(day, today);
   const same = state.log.days.find(entry => entry.day === on);
   const waterMl = water === undefined ? undefined : Math.round(water * units[waterUnit]) + (more ? same?.waterMl ?? 0 : 0);
   if (waterMl > 20_000) throw new Error('Nobody drinks that much in a day. Check the number and the unit.');
   const entry = {
-    ...(same ?? { id: randomUUID(), day: on }), ...(steps === undefined ? {} : { steps }), ...(waterMl === undefined ? {} : { waterMl, waterUnit }), ...(sleepHours === undefined ? {} : { sleepHours }),
+    ...(same ?? { id: randomUUID(), day: on }), ...(steps === undefined ? {} : { steps }), ...(waterMl === undefined ? {} : { waterMl, waterUnit }), ...(sleepHours === undefined ? {} : { sleepHours }), ...(sore ? { sore: [...new Set(sore)] } : {}),
   };
   state.log.days = [...state.log.days.filter(item => item !== same), entry].sort((first, second) => first.day.localeCompare(second.day));
   const check = [
@@ -49,7 +50,7 @@ export function logDay(state, args, now) {
     steps > 60_000 && 'That’s an unusual number of steps. Check it.',
     sleepHours > 14 && 'That’s a very long sleep. Check it.',
   ].filter(Boolean);
-  return { saved: true, dayId: entry.id, day: on, now: shown(state, entry), targets: dailyTargets(state), check, notices: [...coachingContext(state).notices, ...(hidesNumbers(state) ? [hiddenNumbers] : [])] };
+  return { saved: true, dayId: entry.id, day: on, now: shown(state, entry), targets: dailyTargets(state), ...(sore?.length ? { soreness: soreNote(sore).why } : {}), check, notices: [...coachingContext(state).notices, ...(hidesNumbers(state) ? [hiddenNumbers] : [])] };
 }
 
 // Averages only count days with a number. Today’s steps and water aren’t finished yet.

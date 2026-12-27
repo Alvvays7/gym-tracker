@@ -88,6 +88,17 @@ product is missing, send a photo of its nutrition label and Gym Coach remembers 
 Ask how you're doing to see then and now. If the same area hurts three separate
 times after the same exercise, it tells you and leaves that exercise out of the plan.
 
+Name a lift you're working toward and it comes up twice a week. Say how long you usually
+train and sessions fit that time. Sore legs move the session to other muscles, without
+treating it as an injury. After months of dieting it suggests a week or two at maintenance.
+Programs with an end, such as eight weeks, tell you when they're done.
+
+Ask how to do an exercise, and save notes such as “seat 4” that come back with it. It works
+in kilometres or miles, plans around Ramadan and other fasts, and can guide you by portions
+if you don't want to count calories. From 65 it adds a few minutes of balance practice. For
+hikes it builds up the climb and the backpack, and for workouts against the clock it compares
+your times. Anything you log before four in the morning counts for the day before.
+
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can

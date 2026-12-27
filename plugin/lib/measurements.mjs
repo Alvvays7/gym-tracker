@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { onDay } from './clock.mjs';
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
 import { dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
@@ -19,11 +20,10 @@ const shown = (cm, unit) => one(unit === 'in' ? cm / 2.54 : cm);
 
 export function logMeasurement(state, { part, value, unit, day }, now) {
   const today = dayKey(now);
-  if (day > today) throw new Error('That day hasn’t happened yet. Today is ' + today + '.');
   const cm = Math.round(value * (unit === 'in' ? 2.54 : 1) * 100) / 100;
   const [low, high] = ranges[part];
   if (cm < low || cm > high) throw new Error('That ' + part + ' measurement looks wrong. Check the number and the unit.');
-  const on = day ?? today;
+  const on = onDay(day, today);
   const { measurements } = state.log;
   const same = measurements.find(entry => entry.day === on && entry.part === part);
   const before = measurements.filter(entry => entry.part === part && entry.day < on).at(-1);

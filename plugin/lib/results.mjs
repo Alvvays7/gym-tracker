@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { onDay } from './clock.mjs';
 import { coachingContext, liveGoals } from './coaching.mjs';
 import { dayKey } from './planner.js';
 import { date, list, number, object, string, text, tool } from './schema.mjs';
@@ -15,12 +16,11 @@ export const resultsOf = (state, { id, plan: { measure } }) => (measure ? state.
 
 export function logResult(state, { value: amount, goalId, day }, now) {
   const today = dayKey(now);
-  if (day > today) throw new Error('That day hasn’t happened yet. Today is ' + today + '.');
   const measured = liveGoals(state).filter(({ plan }) => plan.measure);
   const goal = goalId ? measured.find(({ id }) => id === goalId) : measured.length === 1 ? measured[0] : null;
   if (!goal) throw new Error(measured.length > 1 ? 'Say which goal with goalId.' : 'No current goal has a measure like that. Add measure to its plan with save_goal first.');
   const { name, unit, target, lessIsBetter } = goal.plan.measure;
-  const on = day ?? today;
+  const on = onDay(day, today);
   const same = state.log.results.find(entry => entry.day === on && entry.goalId === goal.id);
   const before = resultsOf(state, goal).filter(entry => entry.day < on).at(-1);
   const entry = { id: same?.id ?? randomUUID(), day: on, goalId: goal.id, value: amount, name, unit };

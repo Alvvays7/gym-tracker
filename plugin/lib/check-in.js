@@ -156,7 +156,8 @@ function allow(profile, key, to, why) {
   if (value === from || (value > from) !== (to > from)) return null;
   const changed = { key, from, to: value, why };
   // Dropping below the lowest target the app will show is never an improvement.
-  if (food && !calorieTarget(applyChanges(profile, [changed]))) return null;
+  const next = food && calorieTarget(applyChanges(profile, [changed]));
+  if (food && (!next || (value < from && next.calories >= (calorieTarget(profile)?.calories ?? 0)))) return null;
   const text = shown[key] ?? String;
   return { ...changed, label: limit.label + ': ' + text(from) + ' → ' + text(value) };
 }
@@ -178,7 +179,7 @@ export function suggestChanges(profile, review, feeling = 'right') {
       else add('calories', plan.calories + direction * 5, why);
     };
     // Changing the target only makes sense when the person is roughly eating to it.
-    const followed = eaten?.days >= 8 && target && Math.abs(eaten.average - target) <= target * 0.1;
+    const followed = profile.notCounting || eaten?.days >= 8 && target && Math.abs(eaten.average - target) <= target * 0.1;
     if (rate < -1) food(1, 'You’re losing weight faster than about 1% a week, which makes it harder to keep muscle.');
     else if (plan.calories < 0 && rate > -0.1 && followed) food(-1, 'You’ve stayed close to your target, but your weight has held steady for two weeks or more.');
     else if (plan.calories > 0 && rate > 0.5) food(-1, 'You’re gaining quickly, so more of it is likely to be fat.');
