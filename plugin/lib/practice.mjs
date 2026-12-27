@@ -2,7 +2,7 @@ import { liveGoals } from './coaching.mjs';
 import { allowedMoves, exerciseKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { isOffDay } from './cardio.mjs';
-import { sportsOn } from './schedule.mjs';
+import { eventPhase, sportsOn } from './schedule.mjs';
 
 const practising = state => liveGoals(state).filter(({ plan }) => plan.practice);
 const keysOf = practice => practice.moves.map(({ name }) => exerciseKey(name));
@@ -50,6 +50,9 @@ export function practiceFor(state, day, { gym = false, easy = false, anyway = fa
   const position = (dayNumber(day) + 3) % 7;
   const yesterday = dayFromNumber(dayNumber(day) - 1);
   const played = sportsOn(state, day).some(({ hard }) => hard);
+  // Two days before an event is for resting, unless practice is all they do or a session is planned anyway.
+  const phase = eventPhase(state, day);
+  if (phase?.kind === 'taper' && phase.left <= 2 && !gym && !anyway && !(practiceOnly(state) && !state.log.program.length)) return [];
   let room = minutes;
   return practising(state).flatMap(({ text, plan: { practice } }) => {
     const done = daysDone(state.log.workouts, practice, mondayOf(day), day);

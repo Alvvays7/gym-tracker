@@ -3,7 +3,7 @@ import {
   lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -11,11 +11,16 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
 } from './lib/coaching.mjs';
-import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBackup, restored, setBackup } from './lib/backup.mjs';
+import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBackup, otherBackups, restored, setBackup } from './lib/backup.mjs';
 import { breakTools, planBreak } from './lib/breaks.mjs';
 import { getMealIdeas, mealIdeaTools } from './lib/meal-ideas.mjs';
+import { getMealPlan, mealPlanTools, saveMealPlan, updateShopping } from './lib/meal-plan.mjs';
+import { managePeople, peopleTools, personField, whoFor } from './lib/people.mjs';
+import { checkReminder } from './lib/reminder-check.mjs';
+import { reminderSummary, reminderTools, saveReminder } from './lib/reminders.mjs';
 import { equipmentTools, saveEquipment } from './lib/equipment.mjs';
 import { getForecast, goalsToClose } from './lib/forecast.mjs';
+import { readUserPath } from './lib/files.mjs';
 import { importTools, importWorkouts } from './lib/import-workouts.mjs';
 import { changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
 import { bodyAreas, isRecord } from './lib/schema.mjs';
@@ -25,8 +30,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 8;
-const pluginVersion = '0.8.0';
+const dataVersion = 9;
+const pluginVersion = '0.9.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -65,11 +70,14 @@ const tools = [
   ...importTools,
   ...breakTools,
   ...mealIdeaTools,
+  ...mealPlanTools,
+  ...reminderTools,
   ...backupTools,
   productTools.find(tool => tool.name === 'find_product'),
 ];
-const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, get_week: getWeek, review_week: getReview, get_progress: getProgress, find_product: searchProduct, get_meal_ideas: getMealIdeas };
-const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, plan_break: planBreak, import_workouts: importWorkouts };
+const listedTools = [...tools.map(tool => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, person: personField } } })), ...peopleTools];
+const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, get_week: getWeek, review_week: getReview, get_progress: getProgress, find_product: searchProduct, get_meal_ideas: getMealIdeas, get_meal_plan: getMealPlan, check_reminder: checkReminder };
+const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, plan_break: planBreak, import_workouts: importWorkouts, save_meal_plan: saveMealPlan, update_shopping: updateShopping, save_reminder: saveReminder };
 const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
 
 function validData({ log, ...coaching } = {}) {
@@ -103,7 +111,7 @@ function parseData(bytes, what) {
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, and version 7 no goal results.
+    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, and version 8 no daily numbers, meal plan, or reminders.
     if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) Object.assign(entry, { alsoActive: entry.alsoActive ?? [], log: { ...emptyLog(), ...entry.log } });
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
@@ -222,7 +230,16 @@ function readOrStartOver(dataDir) {
   }
 }
 
-async function changeData(dataDir, name, args) {
+// Lets them pick the right backup when a folder holds more than one person's.
+function olderOnes(from, file) {
+  if (resolve(readUserPath(from)) === resolve(file)) return {};
+  const others = otherBackups(readUserPath(from), file).flatMap(path => {
+    try { return [{ file: path, ...describeData(parseData(readFileSync(path), 'this backup').state) }]; } catch { return []; }
+  });
+  return others.length ? { otherBackupsHere: others } : {};
+}
+
+async function changeData(dataDir, name, args, person = null) {
   return withDataLock(dataDir, ownerPath => {
     const { state, undo, undoOf, damaged } = name === 'restore_backup' ? readOrStartOver(dataDir) : readData(dataDir);
     let next = structuredClone(state);
@@ -242,11 +259,11 @@ async function changeData(dataDir, name, args) {
         if (reached.length) result.goalReached = reached;
       }
     } else if (Object.hasOwn(savers, name)) {
-      result = savers[name](next, args);
+      result = savers[name](next, args, new Date(), { person });
     } else if (name === 'restore_backup') {
       const { file, bytes } = openBackup(dataDir, state, args);
       const backup = parseData(bytes, 'this backup').state;
-      if (!args.confirm) return { restored: false, file, backup: describeData(backup), savedNow: describeData(state), next: 'Nothing has changed yet. Say what would be replaced, and call again with confirm once they agree.' };
+      if (!args.confirm) return { restored: false, file, backup: describeData(backup), ...olderOnes(args.from, file), savedNow: describeData(state), next: 'Nothing has changed yet. Say what would be replaced, and call again with confirm once they agree.' };
       const { next: merged, keptLimits } = restored(state, backup);
       next = merged;
       result = { restored: true, ...describeData(next), keptLimits, previousCopy: keepCurrent(dataDir, damaged ? null : { version: dataVersion, ...state }) };
@@ -276,15 +293,18 @@ function toolResult(value, isError = false) {
   };
 }
 
-async function callTool(dataDir, { name, arguments: args = {} }) {
+async function callTool(home, { name, arguments: given = {} }) {
   try {
-    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    if (!given || typeof given !== 'object' || Array.isArray(given)) {
       throw new Error('Tool arguments must be an object.');
     }
+    if (name === 'manage_people') return toolResult(await managePeople(home, given, withDataLock));
+    const { person: wanted, ...args } = given;
+    const { dataDir, person, names } = whoFor(home, wanted);
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
       const { state } = readData(dataDir);
       const closing = goalsToClose(state);
-      return toolResult({ ...coachingContext(state), ...logContext(state), ...(closing.length ? { goalsToClose: closing } : {}), checkIn: checkInStatus(state), backup: backupStatus(dataDir) });
+      return toolResult({ ...(person ? { person, people: names } : {}), ...coachingContext(state), ...logContext(state), ...(closing.length ? { goalsToClose: closing } : {}), checkIn: checkInStatus(state), backup: backupStatus(dataDir), ...(state.log.reminders.length ? { reminders: reminderSummary(state) } : {}) });
     }
     if (name === 'set_backup') {
       return toolResult(await withDataLock(dataDir, () => setBackup(dataDir, readData(dataDir).state, args, dataVersion)));
@@ -296,7 +316,7 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
       return toolResult(await changeData(dataDir, name, { fact }));
     }
     if (isLogging(name) || Object.hasOwn(savers, name) || name === 'restore_backup' || coachingTools.some(tool => tool.name === name)) {
-      return toolResult(await changeData(dataDir, name, args));
+      return toolResult(await changeData(dataDir, name, args, person));
     }
     throw new Error('Unknown tool or invalid tool arguments.');
   } catch (error) {
@@ -328,7 +348,7 @@ async function handleRequest(dataDir, line) {
     case 'ping':
       return { id, result: {} };
     case 'tools/list':
-      return { id, result: { tools } };
+      return { id, result: { tools: listedTools } };
     case 'tools/call':
       return { id, result: await callTool(dataDir, params ?? {}) };
     default:

@@ -9,7 +9,10 @@ import { convert, dayFromNumber, dayNumber, localDate, weightTrend } from './pro
 import { currentKit, storedEquipment } from './equipment.mjs';
 import { programSummary, storedProgram } from './program.mjs';
 import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
+import { dailySummary, dailyTools, logDay, storedDays } from './daily.mjs';
+import { planSummary, storedMealPlan, storedNames } from './meal-plan.mjs';
 import { logMeasurement, measurementChanges, measurementTools, storedMeasurements } from './measurements.mjs';
+import { storedReminders } from './reminders.mjs';
 import { painPatterns } from './pain.mjs';
 import { productFood, productTools, saveProduct, storedProducts } from './products.mjs';
 import { newRecords } from './records.mjs';
@@ -43,18 +46,18 @@ export const loggingTools = [
     pain: object(painInput, ['text']), addTo: string, workoutId: string, again: flag,
   })),
   tool('log_meal', 'Save food the user had, after they confirm it. Prefer items with amounts; the totals are added up here. For packaged food, set product to its barcode or productId and give only amount and unit. Use null for numbers nobody knows. '
-    + 'Set estimated for guesses and say what you assumed. copyOf repeats an earlier meal, scaled by portion. To correct a saved meal use mealId; items then replaces the whole list.',
-  object({ ...mealFields, items: list(object({ ...itemFields, product: text(60) }), 1), day: date, copyOf: string, portion: number(0.1, 10), mealId: string, again: flag })),
+    + 'Set estimated for guesses and say what you assumed. copyOf repeats an earlier meal, scaled by portion. For a planned meal give its plannedId as planned; that brings the food too, unless you give what they really had. To correct a saved meal use mealId; items then replaces the whole list.',
+  object({ ...mealFields, items: list(object({ ...itemFields, product: text(60) }), 1), day: date, copyOf: string, planned: string, portion: number(0.1, 10), mealId: string, again: flag })),
   tool('log_weight', 'Save a body weight the user told you. One per day; a new one replaces that day’s.',
     object({ weight: number(1, 1000), unit: choice(units), day: date }, ['weight', 'unit'])),
   tool('check_off', 'Mark habits or milestones from the current goal as done, using their saved wording. Use done: false to untick.',
     object({ habits: list(string, 1, 3), milestones: list(string, 1, 3), day: date, done: flag })),
   tool('get_log', 'Look up saved entries, newest first, when the recent ones in the coaching context aren’t enough.',
-    object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits', 'checkIns', 'measurements', 'results']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
-  tool('delete_entry', 'Delete one logged workout, meal, body weight, measurement, result, pain report, or saved product by ID when the user asks.', object({ id: string }, ['id']), true),
+    object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits', 'checkIns', 'measurements', 'results', 'days']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
+  tool('delete_entry', 'Delete one logged workout, meal, body weight, measurement, result, day’s numbers, pain report, or saved product by ID when the user asks.', object({ id: string }, ['id']), true),
 ];
 loggingTools.find(({ name }) => name === 'get_log').annotations.readOnlyHint = true;
-loggingTools.push(productTools.find(({ name }) => name === 'save_product'), ...measurementTools, ...resultTools);
+loggingTools.push(productTools.find(({ name }) => name === 'save_product'), ...measurementTools, ...resultTools, ...dailyTools);
 
 const storedSet = object({
   weight: orNull(setFields.weight), reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft,
@@ -63,15 +66,15 @@ const stored = {
   workouts: object({
     id: string, day: date, ...workoutFields, exercises: list(object({ ...loggedExercise, sets: list(storedSet, 1, 200) }, ['name', 'unit', 'sets']), 1, 200),
   }, ['id', 'day', 'exercises']),
-  meals: object({ id: string, day: date, ...mealFields, partial: flag, items: list(object(itemFields, ['name', 'amount', 'unit']), 1) }, ['id', 'day', 'label', ...nutrients]),
+  meals: object({ id: string, day: date, ...mealFields, planned: string, partial: flag, items: list(object(itemFields, ['name', 'amount', 'unit']), 1) }, ['id', 'day', 'label', ...nutrients]),
   weights: object({ id: string, day: date, kg: number(20, 400), unit: choice(units) }, ['id', 'day', 'kg', 'unit']),
   pain: object({ id: string, day: date, ...painInput, workoutId: string }, ['id', 'day', 'text']),
   ticks: object({ goalId: string, kind: choice(['habit', 'milestone']), label: string, day: date }, ['goalId', 'kind', 'label', 'day']),
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [] });
-const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults }, Object.keys(emptyLog()));
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [], days: [], mealPlan: [], staples: [], extras: [], reminders: [] });
+const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults, days: storedDays, mealPlan: storedMealPlan, staples: storedNames, extras: storedNames, reminders: storedReminders }, Object.keys(emptyLog()));
 export const validLog = log => !problem(storedLog, log, 'log');
 
 const byDay = (first, second) => first.day.localeCompare(second.day);
@@ -210,18 +213,25 @@ function foodSummary(state, day) {
 
 function logMeal(state, args, now) {
   const { meals } = state.log;
-  const { mealId, copyOf, portion = 1, again } = args;
-  if (mealId && copyOf) throw new Error('Use mealId to correct a meal or copyOf to repeat one, not both.');
-  if (portion !== 1 && !copyOf) throw new Error('portion only works with copyOf. Otherwise give the amounts they had.');
-  if (copyOf && (args.items || nutrients.some(key => Object.hasOwn(args, key)))) throw new Error('copyOf already brings the numbers. Use portion to change the size.');
+  const { mealId, copyOf, planned, portion = 1, again } = args;
+  if (mealId && (copyOf || planned)) throw new Error('Use mealId to correct a meal or copyOf to repeat one, not both.');
+  if (copyOf && planned) throw new Error('Use copyOf or planned, not both.');
+  // What they really had wins over what was planned.
+  const changed = args.items || nutrients.some(key => Object.hasOwn(args, key));
+  if (portion !== 1 && !copyOf && !(planned && !changed)) throw new Error('portion only works with copyOf. Otherwise give the amounts they had.');
+  if (copyOf && changed) throw new Error('copyOf already brings the numbers. Use portion to change the size.');
   const saved = mealId ? find(meals, mealId, 'meal') : null;
-  const source = copyOf ? find(meals, copyOf, 'meal') : null;
-  const base = saved ?? source;
+  const plan = planned && state.log.mealPlan.find(({ id }) => id === planned);
+  if (planned && !plan) throw new Error('No planned meal has that ID. Use get_meal_plan to find it.');
+  const twice = planned && !again && meals.find(meal => meal.planned === planned);
+  if (twice) return { saved: false, alreadySaved: twice.id, hint: 'That planned meal is already logged. If they had it twice, use again.' };
+  const source = copyOf ? find(meals, copyOf, 'meal') : plan && !changed ? plan : null;
+  const base = saved ?? source ?? (plan ? { label: plan.label } : null);
   if (!base && !args.label) throw new Error('Give the meal a short label.');
 
   const entry = {
     id: saved?.id ?? randomUUID(), day: saved && !args.day ? saved.day : entryDay(args.day, now),
-    ...Object.fromEntries(nutrients.map(key => [key, null])), ...pick(base ?? {}, { ...mealFields, partial: flag, items: true }), ...pick(args, mealFields),
+    ...Object.fromEntries(nutrients.map(key => [key, null])), ...pick(base ?? {}, { ...mealFields, partial: flag, items: true }), ...pick(args, mealFields), ...given({ planned: planned ?? saved?.planned }),
   };
   let foods = args.items?.map(item => {
     if (!item.product && !item.name) throw new Error('Every item needs a name or a product.');
@@ -348,7 +358,7 @@ function checkOff(state, { habits = [], milestones = [], day, done = true }, now
 
 function deleteEntry(state, { id }) {
   const { log } = state;
-  const kind = ['workouts', 'meals', 'weights', 'pain', 'products', 'measurements', 'results'].find(key => log[key].some(entry => entry.id === id));
+  const kind = ['workouts', 'meals', 'weights', 'pain', 'products', 'measurements', 'results', 'days'].find(key => log[key].some(entry => entry.id === id));
   if (!kind) return { deleted: false };
   const entry = log[kind].find(item => item.id === id);
   log[kind] = log[kind].filter(item => item !== entry);
@@ -361,7 +371,7 @@ export function changeLog(state, name, args, now = new Date()) {
   const schema = loggingTools.find(tool => tool.name === name).inputSchema;
   const found = problem(schema, args);
   if (found) throw new Error(found);
-  return { log_workout: logWorkout, log_meal: logMeal, log_weight: logWeight, check_off: checkOff, delete_entry: deleteEntry, save_product: saveProduct, log_measurement: logMeasurement, log_result: logResult }[name](state, args, now);
+  return { log_workout: logWorkout, log_meal: logMeal, log_weight: logWeight, check_off: checkOff, delete_entry: deleteEntry, save_product: saveProduct, log_measurement: logMeasurement, log_result: logResult, log_day: logDay }[name](state, args, now);
 }
 
 export function readLog(state, args) {
@@ -418,6 +428,7 @@ export function logContext(state, now = new Date()) {
       savedProducts: log.products.slice(-8).map(({ id, name }) => ({ productId: id, name })),
     },
     bodyWeight: quiet ? null : weightSummary(log.weights),
+    ...(dailySummary(state, today) ? { daily: dailySummary(state, today) } : {}), ...(planSummary(state, today) ? { mealPlan: planSummary(state, today) } : {}),
     habits: habitSummary(state, now),
     milestones: milestoneSummary(state),
     painPatterns: painPatterns(state, now),

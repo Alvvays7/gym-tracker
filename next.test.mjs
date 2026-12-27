@@ -54,6 +54,16 @@ test('any goal can have its own practice, next to the gym or instead of it', () 
   const last = changeLog(state, 'log_result', { value: 0, day: key(30) }, at(30));
   assert.deepEqual([last.better, goalsToClose(state, at(30))[0].why], [true, 'reached']);
 
+  // A move that's also in the session doesn't make the practice disappear from the week.
+  const shared = person({ practice: { days: 3, moves: [{ name: 'Squat', sets: 2, reps: [5, 8] }, { name: 'Splits', sets: 2, seconds: 40 }] } });
+  saveProgram(shared, { sessions: [{ name: 'A', exercises: [{ name: 'Squat' }] }] }, at(0));
+  assert.deepEqual([Boolean(getToday(shared, {}, at(0)).practice), Boolean(getWeek(shared, {}, at(0)).days[0].practice)], [true, true]);
+  // With their own program next to it, a class still isn't one of its sessions.
+  const both = person({ practice: { days: 2, only: true, moves: [{ name: 'Splits', sets: 2, seconds: 40 }] } }, { workoutDays: 2, sports: [{ name: 'Yoga', weekdays: ['Monday', 'Tuesday'], hard: false, legs: true }] });
+  saveProgram(both, { sessions: [{ name: 'A', exercises: [{ name: 'Squat' }] }, { name: 'B', exercises: [{ name: 'Bench press' }] }] }, at(0));
+  for (const day of [0, 1]) log(both, day, [hold('Yoga', 3600, 1)]);
+  assert.deepEqual([getToday(both, {}, at(2)).week.done, getToday(both, {}, at(2)).title], [0, 'A']);
+
   const only = person({ practice: { days: 4, only: true, moves: [{ name: 'Wall handstand', sets: 4, seconds: 30 }] } }, {}, 'Learn a handstand');
   const session = getToday(only, {}, at(0));
   assert.deepEqual([session.type, session.title, session.exercises, session.practice[0].minutes, session.week.planned], ['train', 'Practice', [], 4, 4]);
@@ -129,6 +139,10 @@ test('training eases off before a race, stops on the day, and comes back gently'
   assert.deepEqual([-4, 4, 6, 7, 9].map(day => eventPhase(state, key(day))?.kind), [undefined, 'taper', 'after', 'after', undefined]);
   assert.equal(goalsToClose(state, at(6))[0].why, 'the event was on ' + key(5));
   assert.ok(eventPhase(race(42, 20), key(8)) && !eventPhase(race(42, 20), key(5)));
+  // Practice rests too, in today's plan and in the week, even on a day off from their own program.
+  const skill = person({ by: key(2), event: true, practice: { days: 6, moves: [{ name: 'Splits', sets: 2, seconds: 40 }] } });
+  saveProgram(skill, { sessions: [{ name: 'A', weekday: 'Sunday', exercises: [{ name: 'Squat' }] }] }, at(0));
+  assert.deepEqual([getToday(skill, {}, at(0)).practice, getWeek(skill, {}, at(0)).days[0].practice], [undefined, undefined]);
   // A plain target date changes nothing, and their own program is only stopped by the event itself.
   assert.equal(eventPhase(person({ by: key(3) }), key(1)), null);
   saveProgram(state, { sessions: [{ name: 'Coach plan', exercises: [{ name: 'Squat' }] }] }, at(0));

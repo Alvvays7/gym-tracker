@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { extname, isAbsolute } from 'node:path';
+import { extname } from 'node:path';
+import { fileProblem, readUserPath } from './files.mjs';
 import { validDate } from './goal.js';
 import { describeSet, loggedExercise, readExercises } from './logging.mjs';
 import { dayKey, exerciseKey } from './planner.js';
@@ -18,18 +18,6 @@ export const importTools = [
     unit: choice(units), distanceUnit: choice(['km', 'mi']), dateOrder: choice(['day first', 'month first']), dumbbells: choice(['one', 'both']), confirm: flag,
   })),
 ];
-
-export function readUserPath(path) {
-  const full = path.trim().replace(/^~(?=$|[\\/])/, () => homedir());
-  if (!isAbsolute(full)) throw new Error('Give the full path, such as ~/Downloads/workouts.csv.');
-  return full;
-}
-
-export function fileProblem(error, what) {
-  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return new Error('There’s no ' + what + ' at that path.');
-  if (error.code === 'EACCES' || error.code === 'EPERM') return new Error('This computer doesn’t let the coach open that ' + what + '. Try another folder, or allow access in the system’s privacy settings.');
-  return error;
-}
 
 function readFile(path) {
   const full = readUserPath(path);

@@ -1,4 +1,5 @@
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
+import { planSummary } from './meal-plan.mjs';
 import { dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
 import { integer, object, problem, tool } from './schema.mjs';
@@ -24,6 +25,7 @@ export function getMealIdeas(state, args, now = new Date()) {
   if (found) throw new Error(found);
   const { targets, limits, notices } = coachingContext(state);
   const today = dayKey(now);
+  const planned = planSummary(state, today)?.today ?? [];
   const recent = state.log.meals.filter(({ day }) => day <= today && dayNumber(today) - dayNumber(day) <= 120);
   const known = new Map();
   for (const meal of recent) {
@@ -31,7 +33,7 @@ export function getMealIdeas(state, args, now = new Date()) {
     known.set(key, { meal, times: (known.get(key)?.times ?? 0) + 1, today: meal.day === today });
   }
   const usual = [...known.values()].sort((first, second) => second.times - first.times);
-  if (hidesNumbers(state)) return { meals: usual.slice(0, 5).map(({ meal }) => ({ mealId: meal.id, label: meal.label })), notices: [...notices, hiddenNumbers], hint: 'Suggest regular, enjoyable meals without any numbers.' };
+  if (hidesNumbers(state)) return { ...(planned.length ? { planned } : {}), meals: usual.slice(0, 5).map(({ meal }) => ({ mealId: meal.id, label: meal.label })), notices: [...notices, hiddenNumbers], hint: 'Suggest regular, enjoyable meals without any numbers.' };
 
   const eaten = recent.filter(({ day }) => day === today);
   const sum = key => eaten.reduce((all, meal) => all + (meal[key] ?? 0), 0);
@@ -40,7 +42,7 @@ export function getMealIdeas(state, args, now = new Date()) {
     calories: limits.foodHold || targets.calories === null ? null : targets.calories - round(sum('calories')),
     protein: limits.foodHold || targets.proteinGrams === null ? null : targets.proteinGrams - round(sum('protein')),
   };
-  const base = { left, ...(unknown ? { unknownMealsToday: unknown } : {}), notices };
+  const base = { left, ...(planned.length ? { planned } : {}), ...(unknown ? { unknownMealsToday: unknown } : {}), notices };
   if (left.calories === null) {
     return { ...base, meals: usual.slice(0, 5).map(({ meal }) => ({ mealId: meal.id, label: meal.label, calories: meal.calories, protein: meal.protein })), hint: 'There’s no calorie number to fit, so suggest a balanced meal with a good protein source, and ask what they feel like.' };
   }

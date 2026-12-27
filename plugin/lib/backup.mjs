@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
-import { fileProblem, readUserPath } from './import-workouts.mjs';
+import { basename, dirname, join, relative } from 'node:path';
+import { fileProblem, readUserPath, replaceFile } from './files.mjs';
 import { dayKey } from './planner.js';
 import { flag, isRecord, object, problem, text, tool } from './schema.mjs';
 
@@ -24,17 +24,6 @@ function readSettings(dataDir) {
     return isRecord(settings) && typeof settings.folder === 'string' && /^[0-9a-f]{8}$/.test(settings.id) ? settings : null;
   } catch {
     return null;
-  }
-}
-
-function replaceFile(path, words) {
-  const temporary = path + '.' + process.pid + '.tmp';
-  try {
-    writeFileSync(temporary, words, { mode: 0o600, flush: true });
-    renameSync(temporary, path);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
   }
 }
 
@@ -68,8 +57,15 @@ export function backupStatus(dataDir) {
   return settings && { folder: settings.folder, lastOn: settings.lastOn ?? null, ...(settings.problem ? { problem: settings.problem } : {}) };
 }
 
-const newest = (folder, skip) => readdirSync(folder).filter(file => pattern.test(file) && file.match(pattern)[1] !== skip)
-  .map(file => ({ path: join(folder, file), at: statSync(join(folder, file)).mtimeMs })).sort((first, second) => second.at - first.at)[0]?.path;
+const copies = (folder, skip) => readdirSync(folder).filter(file => pattern.test(file) && file.match(pattern)[1] !== skip)
+  .map(file => ({ path: join(folder, file), at: statSync(join(folder, file)).mtimeMs })).sort((first, second) => second.at - first.at);
+const newest = (folder, skip) => copies(folder, skip)[0]?.path;
+// A shared folder can hold several people's backups, so the newest one might be someone else's.
+export function otherBackups(folder, chosen) {
+  const id = basename(chosen).match(pattern)?.[1];
+  const seen = new Set([id]);
+  return id ? copies(folder).filter(({ path }) => { const [, other] = basename(path).match(pattern); return !seen.has(other) && seen.add(other); }).slice(0, 8).map(({ path }) => path) : [];
+}
 
 export const isEmpty = ({ facts, goals, details, limits, log }) => ![facts, goals, limits, Object.keys(details), ...Object.values(log)].some(entries => entries.length);
 
@@ -84,7 +80,8 @@ export function setBackup(dataDir, state, args, version, now = new Date()) {
   }
   if (!args.folder) throw new Error('Ask which folder to use.');
   const folder = readUserPath(args.folder);
-  const inside = relative(dataDir, folder);
+  // Someone added later has their folder inside the shared one.
+  const inside = relative(basename(dirname(dataDir)) === 'people' ? dirname(dirname(dataDir)) : dataDir, folder);
   if (!inside || !(inside.startsWith('..') || /^(?:[a-z]:)?[\\/]/i.test(inside))) throw new Error('That’s where the coach already keeps its data. Choose a folder somewhere else.');
   try {
     if (!statSync(folder).isDirectory()) throw new Error('That path isn’t a folder.');

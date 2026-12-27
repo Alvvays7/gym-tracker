@@ -1,6 +1,7 @@
 import { ideasFor, areaOf, neglectedAreas } from './balance.mjs';
 import { breakOn, comingBack, easyWeekDue, isOff } from './breaks.mjs';
 import { cardioHistory, cardioMinutes, easeReason, isCardio, isOffDay, isTired, nextCardio } from './cardio.mjs';
+import { sleptBefore } from './daily.mjs';
 import { coachingContext, coachProfile, groupsFor } from './coaching.mjs';
 import { describeSet } from './logging.mjs';
 import { currentKit, fitEquipment } from './equipment.mjs';
@@ -528,6 +529,9 @@ function balanceOffer(state, moves, kit, possible, now) {
 
 export function getToday(state, args, now = new Date()) {
   checked('get_today', args);
+  // A short night they already told the coach about counts without saying it again.
+  const slept = sleptBefore(state, dayKey(now));
+  if (args.sleepHours === undefined && slept !== undefined) args = { ...args, sleepHours: slept };
   const session = sessionToday(state, args, now);
   const only = practiceOnly(state) && !state.log.program.length;
   if (args.exercises || coachingContext(state).limits.trainingPaused || ['setup', 'event'].includes(session.type) || isOff(session.break) || session.event || (only && session.type !== 'train')) return session;
@@ -555,7 +559,7 @@ function sessionToday(state, args, now) {
   const profile = coachProfile(state);
   const today = dayKey(now);
   const monday = startOfWeek(now);
-  const practising = practiceOnly(state);
+  const practising = practiceOnly(state) && !state.log.program.length;
   const trained = [...new Set((practising ? state : gymOnly(state)).log.workouts.filter(({ day }) => day >= monday && day <= today).map(({ day }) => day))];
   const doneToday = trained.includes(today);
   const daysLeft = Array.from({ length: 7 - daysBetween(monday, today) }, (_, ahead) => dayFromNumber(dayNumber(today) + ahead)).filter(day => isGymDay(state, day) && !(doneToday && day === today)).length;
@@ -575,7 +579,7 @@ function sessionToday(state, args, now) {
   // Matches, race days, and days they can't train come first, unless they ask to train anyway.
   const clear = custom || args.anyway ? null : clearDay(state, today);
   if (clear && !(doneToday && clear.type === 'rest')) return { ...base, exercises: [], ...clear };
-  if (practising && !custom && !state.log.program.length) return doneToday && !args.anyway ? { ...base, type: 'completed', exercises: [], why: 'Today’s practice is already logged.' } : { ...base, type: 'train', title: 'Practice', exercises: [] };
+  if (practising && !custom) return doneToday && !args.anyway ? { ...base, type: 'completed', exercises: [], why: 'Today’s practice is already logged.' } : { ...base, type: 'train', title: 'Practice', exercises: [] };
   const plan = profile.plan ?? {};
   const full = custom ? { title: 'Today’s session', exercises: custom.map(move => planned({ ...move, sets: move.sets ?? plan.sets ?? 3 })) } : fullSession(state, today, args.anyway);
   if (!custom && !args.anyway) {
@@ -743,8 +747,9 @@ export function getWeek(state, args, now = new Date()) {
         return { exercise: name, ...pair, ...(first || !(distanceKm || minutes) ? amount : { easy: true }) };
       }),
     });
-    ahead.log.workouts.push({ id: 'ahead', day, title: full.title, exercises: full.exercises.map(({ name, sets = 1 }) => ({ name, unit: 'kg', sets: Array.from({ length: sets }, () => ({ weight: null, reps: 1 })) })) });
+    // Before the session is added, or a move in both would count as today's practice.
     Object.assign(days.at(-1), practise(true));
+    ahead.log.workouts.push({ id: 'ahead', day, title: full.title, exercises: full.exercises.map(({ name, sets = 1 }) => ({ name, unit: 'kg', sets: Array.from({ length: sets }, () => ({ weight: null, reps: 1 })) })) });
   }
   return { type: 'week', days, note: 'Days are a suggestion unless their program has fixed ones. Later weights depend on how the earlier sessions go.', notices };
 }

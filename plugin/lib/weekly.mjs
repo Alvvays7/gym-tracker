@@ -4,6 +4,7 @@ import { easyWeekDue } from './breaks.mjs';
 import { practiceOnly, practiceWeek } from './practice.mjs';
 import { gymOnly } from './schedule.mjs';
 import { cardioWeeks, isOffDay } from './cardio.mjs';
+import { dailyAverages, dailyTargets } from './daily.mjs';
 import { coachingContext, coachProfile, gymDays, hidesNumbers, liveGoals, setPlan } from './coaching.mjs';
 import { getForecast } from './forecast.mjs';
 import { repSets } from './logging.mjs';
@@ -81,6 +82,7 @@ export function getReview(state, args, now = new Date()) {
     checkIn: checkInStatus(state, now), trainedDays: review.thisWeek, facts: review.facts, missing: review.missing,
     forecast: getForecast(state, now), practice: limits.trainingPaused ? [] : practiceWeek(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayKey(now)),
     cardio: cardioWeeks(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayFromNumber(dayNumber(dayKey(now)) - 13)),
+    daily: dailyAverages(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayKey(now)), dailyTargets: dailyTargets(state),
     stuck: limits.trainingPaused ? [] : stuck.map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why })),
     ...(due ? { easyWeekDue: due } : {}), neglected: neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),

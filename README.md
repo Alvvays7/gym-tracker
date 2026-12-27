@@ -49,6 +49,13 @@ your matches or classes are. It eases off before a race and comes back gently af
 Finished goals and personal records are kept, and a lift you've never done comes with a
 careful first weight to try.
 
+It can plan your meals for up to four weeks and turn them into one shopping list. It keeps
+steps, water, and sleep when you mention them, and a short night makes today's session
+easier. Reminders use the scheduler in the Claude or Codex app, which runs only while the
+app is open and your computer is awake. For a reminder on your phone, it can make a calendar
+file instead. Several people can share one computer, each with their own data, but anyone
+using the same computer account can read all of it.
+
 Bring in years of training from a Hevy, Strong, or FitNotes export, or from your
 notes. It shows what it found before saving. Choose a folder for backups, such as
 one in iCloud Drive or Dropbox, and a copy is kept there after every change. On a new

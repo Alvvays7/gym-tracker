@@ -1,5 +1,6 @@
 import { neglectedAreas } from './balance.mjs';
 import { cardioProgress, isOffDay } from './cardio.mjs';
+import { dailyAverages } from './daily.mjs';
 import { coachProfile, coachingContext, liveGoals, hidesNumbers, hiddenNumbers } from './coaching.mjs';
 import { getForecast } from './forecast.mjs';
 import { describeSet, repSets } from './logging.mjs';
@@ -89,6 +90,7 @@ export function getProgress(state, args, now = new Date()) {
       daysWithFullCalories: eaten.days, averageCalories: eaten.days ? Math.round(eaten.average) : null, targetCalories: calorieTarget(profile)?.calories ?? null,
       averageProtein: protein.length ? Math.round(protein.reduce((sum, value) => sum + value, 0) / protein.length) : null, targetProtein: limits.foodHold ? null : proteinTarget(profile),
     } : null,
+    daily: { firstTwoWeeks: dailyAverages(state, start, dayFromNumber(dayNumber(start) + 13), today), lastTwoWeeks: dailyAverages(state, dayFromNumber(dayNumber(today) - 14), today) },
     records: allRecords(state, workouts), results: resultChanges(state, start, today), finishedGoals: state.goals.filter(({ finished }) => finished).map(({ text: words, startedOn, finished }) => ({ text: words, startedOn, ...finished })),
     measurements: measurementChanges(state, start, today), neglected: neglectedAreas(state, limits.blockedGroups, now),
     habits: (plan?.habits ?? []).map(label => ({ label, days: goalTicks.filter(tick => tick.kind === 'habit' && tick.label === label).length })),
