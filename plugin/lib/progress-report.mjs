@@ -50,7 +50,7 @@ export function getProgress(state, args, now = coachNow()) {
   const inRange = ({ day }) => day >= start && day <= today;
   // Bad days count as training, but not as a sign of strength.
   const normal = workouts.filter(workout => inRange(workout) && !isOffDay(workout));
-  const lifts = strengthHistory(repSets(normal));
+  const lifts = strengthHistory(repSets(normal, state.details.weight));
 
   if (exercise) {
     const lift = lifts.find(({ key }) => key === exerciseKey(exercise));
@@ -91,7 +91,7 @@ export function getProgress(state, args, now = coachNow()) {
       ? { fromAverage: one(from.value), nowAverage: one(to.value), change: one(to.value - from.value), unit: weights.at(-1).unit, since: from.day } : null,
     food: !countsFood(state) ? null : eaten.days || protein.length ? {
       daysWithFullCalories: eaten.days, averageCalories: eaten.days ? Math.round(eaten.average) : null, targetCalories: calorieTarget(profile)?.calories ?? null,
-      averageProtein: protein.length ? Math.round(protein.reduce((sum, value) => sum + value, 0) / protein.length) : null, targetProtein: limits.foodHold ? null : proteinTarget(profile),
+      averageProtein: protein.length ? Math.round(protein.reduce((sum, value) => sum + value, 0) / protein.length) : null, targetProtein: limits.foodHold && !profile.proteinOverride ? null : proteinTarget(profile),
     } : null,
     daily: { firstTwoWeeks: dailyAverages(state, start, dayFromNumber(dayNumber(start) + 13), today), lastTwoWeeks: dailyAverages(state, dayFromNumber(dayNumber(today) - 14), today) },
     ...(timedProgress(workouts.filter(inRange)).length ? { timed: timedProgress(workouts.filter(inRange)) } : {}),

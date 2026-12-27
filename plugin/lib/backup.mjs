@@ -52,6 +52,19 @@ export function backUp(dataDir, data, now = new Date()) {
   }
 }
 
+// Only this computer's own copies, never anyone else's in a shared folder.
+export function removeCopies(dataDir) {
+  const settings = readSettings(dataDir);
+  if (!settings) return 0;
+  try {
+    const own = readdirSync(settings.folder).filter(file => file.match(pattern)?.[1] === settings.id);
+    for (const file of own) rmSync(join(settings.folder, file), { force: true });
+    return own.length;
+  } catch (error) {
+    throw fileProblem(error, 'folder');
+  }
+}
+
 export function backupStatus(dataDir) {
   const settings = readSettings(dataDir);
   return settings && { folder: settings.folder, lastOn: settings.lastOn ?? null, ...(settings.problem ? { problem: settings.problem } : {}) };

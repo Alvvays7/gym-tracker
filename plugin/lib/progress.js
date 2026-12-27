@@ -40,7 +40,10 @@ const loggedDay = (set) => dayKey(new Date(set.loggedAt));
 // On an assisted machine the weight is help, so less of it is harder.
 export const isAssisted = name => /\bassist/i.test(name);
 
-export const estimatedMax = ({ weight, reps }) => (reps === 1 ? weight : weight * (1 + reps / 30));
+// In a pull-up or a dip, their own body is most of the load. carried is that part, in the unit of the set.
+export const bodyShare = name => (isAssisted(name) || /\b(?:machine|bench dips?|bands?|banded)\b/i.test(name) ? 0
+  : /\b(?:pull|chin|muscle)[- ]?ups?\b/i.test(name) ? 1 : /\bdips?\b/i.test(name) ? 0.95 : /\bpush[- ]?ups?\b/i.test(name) ? 0.65 : 0);
+export const estimatedMax = ({ weight, reps, carried = 0 }) => (reps === 1 ? weight : (weight + carried) * (1 + reps / 30) - carried);
 
 export function strengthHistory(sets) {
   const groups = new Map();

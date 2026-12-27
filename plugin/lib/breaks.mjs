@@ -1,5 +1,5 @@
 import { coachNow } from './clock.mjs';
-import { liveGoals } from './coaching.mjs';
+import { liveGoals, ownTargets } from './coaching.mjs';
 import { dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { choice, date, flag, list, object, problem, tool } from './schema.mjs';
@@ -36,6 +36,7 @@ export function planBreak(state, args, now = coachNow()) {
   const { kind, from = today } = args;
   if (!kind) throw new Error('Say which kind: easy, sick, away, or diet.');
   if (kind === 'diet' && !(liveGoals(state)[0]?.plan.calories < 0)) throw new Error('Their main goal isn’t to eat less right now, so there’s no diet to take a break from.');
+  if (kind === 'diet' && ownTargets(state)?.prescribed) throw new Error('Their food numbers come from a professional, so a break from the diet is a question for them.');
   if (['sick', 'away'].includes(kind) && !args.until) throw new Error('Ask roughly until when.');
   const until = args.until ?? dayFromNumber(dayNumber(from) + (kind === 'diet' ? 13 : 6));
   const length = dayNumber(until) - dayNumber(from) + 1;

@@ -93,6 +93,12 @@ train and sessions fit that time. Sore legs move the session to other muscles, w
 treating it as an injury. After months of dieting it suggests a week or two at maintenance.
 Programs with an end, such as eight weeks, tell you when they're done.
 
+Train five or six days a week and sessions split into upper and lower body, or push, pull,
+and legs. Runners with a race goal get long, easy, and faster runs with a pace. Numbers from
+your dietitian replace the coach's own, and lots of running adds food. Sessions start with
+a short warm-up. Progress photos stay on this computer and aren't in the backup. You can
+join two names for one exercise, or delete everything it knows about you.
+
 Ask how to do an exercise, and save notes such as “seat 4” that come back with it. It works
 in kilometres or miles, plans around Ramadan and other fasts, and can guide you by portions
 if you don't want to count calories. From 65 it adds a few minutes of balance practice. For

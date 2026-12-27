@@ -111,7 +111,7 @@ test('tired days, time off, pain, and pregnancy never raise a weight', () => {
   assert.equal(weight(steady, 'Bench press').weight, 60);
   const hurt = person();
   workout(hurt, 8, { Dips: [10, 12, 12] }, { pain: { text: 'Shoulder hurt', exercise: 'Dips' } });
-  expects(weight(hurt, 'Dips'), 'down', 7.5, 8, /It hurt on/);
+  expects(weight(hurt, 'Dips'), 'down', 2.5, 8, /It hurt on/);
   const pregnant = ready();
   changeCoaching(pregnant, 'report_limit', { kind: 'health', text: 'I’m pregnant' });
   expects(weight(pregnant, 'Bench press'), 'same', 60, 12, /care team/);

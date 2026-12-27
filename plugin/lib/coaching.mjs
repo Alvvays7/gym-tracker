@@ -7,6 +7,7 @@ import { countsFood, foodGuide } from './food-guide.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { dietTypes } from './allergies.mjs';
 import { bodyTypes, canBeCleared, conditionOf, conditionTypes, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
+import { cardioBurn } from './burn.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
 import { saveSore, soreMuscles, soreNote } from './soreness.mjs';
@@ -37,7 +38,10 @@ const extraFields = {
   dayStartsAt: { ...integer(0, 15), description: 'The hour their day begins, 4 unless they work nights. For someone who sleeps until 14:00 it could be 12. Everything before that hour counts for the day before.' },
   distanceUnit: { ...choice(['km', 'miles']), description: 'miles when they think in miles. Distances then come back in miles, and you can give distanceMiles instead of distanceKm.' },
   countsFood: { ...flag, description: 'False when they want to eat better without counting calories or protein. Guidance is then in hand sizes.' },
+  split: { ...choice(['full body', 'upper lower', 'push pull legs', 'body parts']), description: 'How they like to divide the week, only if they said so. Without it, up to four gym days are full body, five are upper and lower, and six are push, pull, and legs.' },
   fasting: fastingField,
+  foodTargets: { ...object({ calories: integer(600, 7000), proteinGrams: integer(20, 400), carbsGrams: integer(0, 1000), fatGrams: integer(10, 400), from: choice(['dietitian', 'doctor', 'own']) }),
+    description: 'Daily numbers they already have, from a dietitian or doctor, or their own choice, instead of the estimate. Give from, and only the numbers they gave. An empty object goes back to the estimate.' },
 };
 const targetFields = { steps: integer(1000, 40_000), waterMl: integer(500, 5000), sleepHours: number(5, 12) };
 const dailyTargets = { ...object(targetFields), description: 'Daily targets for steps, water in ml, or sleep, only if they want them. An empty object removes them.' };
@@ -49,7 +53,7 @@ const planFields = {
   habits: { type: 'array', items: string }, by: { type: ['string', 'null'], description: 'Target date, like 2027-06-01. Milestones are only kept when there is one.' },
   milestones: { type: 'array', items: string },
   cardio: { type: ['object', 'null'], description: 'For goals like running 5 km. The activity, with the distance or time they want to reach.',
-    properties: { activity: string, distanceKm: { type: 'number' }, distanceMiles: { type: 'number' }, minutes: { type: 'number' }, climbM: { type: 'number', description: 'For hikes: metres of climbing on the hardest day.' }, packKg: { type: 'number', description: 'For hikes: the backpack in kg.' } }, required: ['activity'] },
+    properties: { activity: string, distanceKm: { type: 'number' }, distanceMiles: { type: 'number' }, minutes: { type: 'number' }, days: { type: 'number', description: 'Days a week for it, only if they said so. The rest of workoutDays goes to strength.' }, climbM: { type: 'number', description: 'For hikes: metres of climbing on the hardest day.' }, packKg: { type: 'number', description: 'For hikes: the backpack in kg.' } }, required: ['activity'] },
   targetLift: { ...liftGoal, type: ['object', 'null'], description: 'For goals like benching 100 kg. reps is 1 unless they say otherwise. For bodyweight goals, such as a first pull-up or 20 push-ups, weight is 0 and reps is the goal. The sessions then train it.' },
   moreLifts: { type: 'array', items: liftGoal, description: 'More lifts for the same goal, such as bench and deadlift next to the squat for a powerlifting meet.' },
   foodOnly: { type: 'boolean', description: 'True when they only want help with food and no training. No sessions come up then.' },
@@ -174,6 +178,30 @@ function mergedPlan(state, limits) {
   } : plan;
 }
 
+export const isChild = ({ age }) => age < 16;
+const youngNotice = ({ age }) => 'They’re ' + age + '. ' + (age < 13 ? 'At this age a parent should be part of this conversation. ' : 'Ask if a parent knows about the plan. ')
+  + (isChild({ age }) ? 'Lifting is safe and good for them with a coach, trainer, or parent who knows the exercises there. Good form comes before weight: sets of 10 to 15 that always look clean, never to failure, two or three days a week with a day between, and never testing the most they can lift.'
+    : 'Good form comes before weight, and someone should be there for heavy lifts.') + ' Sport and play count too.';
+
+// Numbers from a dietitian or doctor count even while food is on hold. Their own ones don't.
+export function ownTargets(state) {
+  const { from, ...numbers } = state.details.foodTargets ?? {};
+  if (!from || hidesNumbers(state)) return null;
+  const prescribed = from !== 'own';
+  const { foodHold, underweight } = restrictions(state);
+  if (!prescribed && (foodHold || underweight)) return null;
+  return { ...numbers, from, prescribed };
+}
+function checkTargets({ foodTargets, sex }) {
+  if (!foodTargets || !Object.keys(foodTargets).length) return;
+  const { from, calories, proteinGrams = 0, carbsGrams = 0, fatGrams = 0 } = foodTargets;
+  if (!from || Object.keys(foodTargets).length < 2) throw new Error('foodTargets needs at least one number, and from: dietitian, doctor, or own.');
+  const least = sex === 'female' ? 1200 : 1500;
+  if (from === 'own' && calories < least) throw new Error(calories + ' kcal a day is less than anyone should eat without a doctor. Explain that kindly, and offer at least ' + least + ' or the estimate. If a doctor or dietitian gave them this number, save who.');
+  const sum = 4 * proteinGrams + 4 * carbsGrams + 9 * fatGrams;
+  if (calories && sum > calories * 1.15) throw new Error('The protein, carbs, and fat add up to about ' + Math.round(sum) + ' kcal, more than ' + calories + '. Check the numbers with them.');
+}
+
 const restricting = /\b(?:skip\w*|fast(?:s|ed|ing)?|starv\w*|deficit|diet\w*|calories?|kcal|carbs?|cut\w*|los(?:e|ing)|lost|less|smaller|weigh\w*)\b/i;
 
 // Calorie counts and weight trends can do harm to someone with an eating disorder.
@@ -192,14 +220,19 @@ export function coachProfile(state) {
   const limits = restrictions(state);
   const { details } = state;
   const today = dayKey(coachNow());
+  const numbers = ownTargets(state);
   const plan = mergedPlan(state, limits);
   const off = plan?.calories < 0 ? dietBreakOn(state, today) : null;
   if (off) plan.calories = 0;
+  // Before about 16, more reps with less weight teach the movements and are easier on growing bones.
+  if (plan && isChild(details)) Object.assign(plan, { reps: [10, 15], sets: Math.min(plan.sets, 3) });
   // Weigh-ins from the diet say nothing about the break, and the other way round.
   const turns = (state.log?.breaks ?? []).filter(({ kind, from }) => kind === 'diet' && from <= today).map(({ from, until }) => (until < today ? dayFromNumber(dayNumber(until) + 1) : from));
   return {
     ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan, cardioIsMain: Boolean(goal?.plan.cardio),
-    workoutDays: Math.min(practiceDays(state) ?? details.workoutDays ?? 3, Math.max(1, gymDays(details).length)), equation: details.sex, activity: activities[details.activity], calorieOverride: '',
+    workoutDays: Math.min(practiceDays(state) ?? details.workoutDays ?? 3, Math.max(1, gymDays(details).length)), equation: details.sex, activity: activities[details.activity],
+    // A break from the diet means eating at maintenance, whatever number they diet with.
+    calorieOverride: (off && !numbers?.prescribed ? '' : numbers?.calories) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]),
     foodHold: limits.foodHold, foodSince: [goal?.foodSince ?? '', ...turns].sort().at(-1), paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
   };
 }
@@ -215,14 +248,21 @@ export function coachingContext(state) {
   let { plan } = profile;
   let milestones = liveGoals(state).flatMap(live => milestoneDates(live.plan, live.startedOn));
   const food = calorieTarget(profile);
+  const own = ownTargets(state);
   const targets = {
-    calories: food?.calories ?? null,
-    proteinGrams: limits.foodHold ? null : proteinTarget(profile),
+    calories: hidesNumbers(state) ? null : food?.calories ?? null,
+    proteinGrams: hidesNumbers(state) || (limits.foodHold && !own?.proteinGrams) ? null : proteinTarget(profile),
+    ...(own ? { from: own.from, ...(own.carbsGrams === undefined ? {} : { carbsGrams: own.carbsGrams }), ...(own.fatGrams ? { fatGrams: own.fatGrams } : {}) } : {}),
+    ...(profile.extraBurn && !profile.calorieOverride && food && !hidesNumbers(state) ? { forTraining: profile.extraBurn } : {}),
   };
   const guide = foodGuide(state, profile, targets.proteinGrams);
   const notices = [];
-  if (limits.foodHold) notices.push('Food is held at maintenance. Follow any nutrition advice from your care team.');
-  const wantsChange = Boolean(plan?.calories) && !limits.foodHold && !limits.underweight && !hidesNumbers(state);
+  if (own?.prescribed) notices.push('Their food numbers come from their ' + own.from + '. Follow them, never change them, and send questions about them back to the ' + own.from + '.');
+  else if (details.foodTargets && !own && !hidesNumbers(state)) notices.push('Their own food numbers don’t count while the food limits apply.');
+  if (details.age < 18) notices.push(youngNotice(details));
+  if (state.limits.some(({ kind, care }) => kind === 'health' && care !== 'young')) notices.push('Food is held at maintenance. Follow any nutrition advice from your care team.');
+  else if (limits.foodHold) notices.push('They’re still growing, so food stays at maintenance: regular meals and enough to eat. Don’t talk about calories or losing weight. If they worry about their weight, a parent and a doctor are the right people to ask.');
+  const wantsChange = !profile.calorieOverride && Boolean(plan?.calories) && !limits.foodHold && !limits.underweight && !hidesNumbers(state);
   if (wantsChange && food?.lowest && plan.calories < 0) notices.push(food.lowest === 'as much as they use'
     ? 'They don’t use much more than ' + food.calories + ' kcal a day, so the target can’t go lower. More walking and lifting does the work here, not less food.'
     : 'The calorie target stops at ' + food.calories + ', because eating less than that without a doctor isn’t safe. Losing weight will be slow, and more walking helps more than less food.');
@@ -337,6 +377,7 @@ function saveGoal(state, { text, goalId, plan, alongside = false }) {
       ...(stopped.length ? { paused: stopped } : {}),
       // Muscles are all the built-in sessions can focus on, so anything else needs its own exercises.
       ...(!entry.plan.practice && adjusted.some(({ field }) => field === 'focus') ? { hint: 'The gym sessions can’t focus on that. Choose exercises for it and save them in plan.practice.' } : {}),
+      ...(state.details.foodTargets?.calories && 'calories' in plan ? { ownNumbers: 'They still eat to ' + state.details.foodTargets.calories + ' kcal, a number from ' + (state.details.foodTargets.from === 'own' ? 'themselves' : 'their ' + state.details.foodTargets.from) + ', so the calories in this plan change nothing. Ask if that number still holds.' } : {}),
       ...(others.some(other => other.plan.calories * main.plan.calories < 0) ? { conflict: 'One goal needs more food and another less. Food follows the main goal, “' + main.text + '”. Say so, and offer to do them one after the other.' } : {}),
     };
   };
@@ -457,7 +498,10 @@ export function changeCoaching(state, name, args) {
     case 'save_details':
       if (!Object.keys(args).length || !validDetails(args)) throw invalidArguments();
       if (args.fasting && Object.keys(args.fasting).length && hidesNumbers(state)) throw new Error('With an eating disorder, don’t plan fasting. Say kindly that their care team, and for a religious fast their religious leader too, should decide this with them.');
+      checkTargets({ ...state.details, ...args });
+      if (args.foodTargets && !isDeepStrictEqual(args.foodTargets, state.details.foodTargets ?? {})) for (const goal of liveGoals(state)) goal.foodSince = dayKey(coachNow());
       Object.assign(state.details, args);
+      if (state.details.foodTargets && !Object.keys(state.details.foodTargets).length) delete state.details.foodTargets;
       if (state.details.fasting && !Object.keys(state.details.fasting).length) delete state.details.fasting;
       if (!state.details.sessionMinutes) delete state.details.sessionMinutes;
       if (args.trainingDays?.length && !args.workoutDays) state.details.workoutDays = Math.max(1, gymDays(state.details).length);

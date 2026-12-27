@@ -134,7 +134,8 @@ export function isUnderweight({ height, weight }) {
 
 export function calorieTarget(profile) {
   const manual = Number(profile.calorieOverride);
-  if (Number.isFinite(manual) && manual >= 1200 && manual <= 7000) {
+  // A doctor or dietitian can set less than anyone should choose alone.
+  if (Number.isFinite(manual) && manual >= (profile.prescribed ? 600 : 1200) && manual <= 7000) {
     return { calories: manual, label: 'Your daily target' };
   }
   const { age, height, weight, equation, activity, goal, plan } = profile;
@@ -144,7 +145,8 @@ export function calorieTarget(profile) {
   // Adult resting energy estimate, then an activity multiplier. See README for the reference.
   const resting = 10 * Number(weight) + 6.25 * Number(height) - 5 * Number(age)
     + (equation === 'male' ? 5 : -161);
-  const maintenance = resting * Number(activity);
+  // Long runs and rides use more than any activity level covers.
+  const maintenance = resting * Number(activity) + (profile.extraBurn ?? 0);
   // Avoid offering a reduction for people who are already below this screening range.
   const share = profile.foodHold ? 0 : plan?.calories ?? 0;
   if (share < 0 && isUnderweight(profile)) return null;
@@ -164,7 +166,8 @@ export function whyNoTarget({ age, height, weight, equation, activity }) {
 }
 
 // Grams per day, from a healthy weight for the person's height when it is known.
-export function proteinTarget({ weight, height, plan, restrictionNotes }) {
+export function proteinTarget({ weight, height, plan, restrictionNotes, proteinOverride }) {
+  if (proteinOverride) return proteinOverride;
   if (!plan || !(weight >= 40 && weight <= 250) || /kidney|renal/i.test(restrictionNotes ?? '')) return null;
   const ceiling = height >= 120 && height <= 230 ? 27 * (height / 100) ** 2 : 100;
   return Math.round(Math.min(weight, ceiling) * plan.protein / 5) * 5;

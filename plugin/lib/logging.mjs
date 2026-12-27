@@ -7,14 +7,15 @@ import { cardioImprovements } from './cardio.mjs';
 import { coachingContext, coachProfile, groupsFor, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom } from './coaching.mjs';
 import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
-import { dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
-import { convert, dayFromNumber, dayNumber, isAssisted, localDate, weightTrend } from './progress.js';
+import { cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
+import { bodyShare, convert, dayFromNumber, dayNumber, isAssisted, localDate, weightTrend } from './progress.js';
 import { currentKit, storedEquipment } from './equipment.mjs';
 import { finishedProgram, programSummary, storedProgram } from './program.mjs';
 import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
 import { dailySummary, dailyTools, logDay, storedDays } from './daily.mjs';
 import { planSummary, storedMealPlan, storedNames } from './meal-plan.mjs';
 import { logMeasurement, measurementChanges, measurementTools, storedMeasurements } from './measurements.mjs';
+import { storedPhotos } from './photos.mjs';
 import { storedReminders } from './reminders.mjs';
 import { keepNote, storedNotes } from './exercise-notes.mjs';
 import { countsFood, foodGuide, portionsInput, portionsOn } from './food-guide.mjs';
@@ -23,6 +24,7 @@ import { timedResult } from './timed.mjs';
 import { painPatterns } from './pain.mjs';
 import { productFood, productTools, saveProduct, storedProducts } from './products.mjs';
 import { newRecords } from './records.mjs';
+import { runKinds } from './run-week.mjs';
 import { logResult, resultTools, storedResults } from './results.mjs';
 import { bodyweightMoves, improvements, lastSets } from './workout-log.js';
 
@@ -37,6 +39,7 @@ const workoutFields = {
   title: text(80), felt: choice(['easy', 'right', 'hard']), minutes: integer(1, 1440), shortened: flag,
   sleepHours: number(0, 24), energy: choice(['low', 'normal', 'high']), note: text(600),
   finishedIn: integer(1, 86_400), rounds: number(0.1, 500),
+  place: { ...text(60), description: 'Which saved place it was at, only when it isn’t the usual one for that day. The same machine can feel different in another gym.' },
 };
 const nutrition = {
   calories: orNull(number(0, 10_000)), protein: orNull(number(0, 1500)), carbs: orNull(number(0, 1500)), fat: orNull(number(0, 1500)),
@@ -51,7 +54,7 @@ export const loggingTools = [
   tool('log_workout', 'Save training the user did, after they confirm it. One entry per set. Leave weight out only if they didn’t say it; bodyweight is 0. For a band, or a machine that shows no kilos, put what it says in setting, such as “red band” or “pin 7”. For a run with walking breaks, each running part is its own set, and the walking isn’t logged. '
     + 'repsLeft is how many more reps they had in them. For one arm or leg at a time, set side when the two differ. For hikes, climbM is metres climbed and weight is the backpack. For more exercises in the same session use addTo. To correct a saved workout use workoutId; exercises then replaces the whole list.',
   object({
-    exercises: list(object({ ...loggedExercise, sets: list(object({ ...setFields, distanceMiles: number(0.01, 600) }), 1), note: { ...text(200), description: 'Something to remember for this exercise from now on, such as seat 4.' } }, ['name', 'sets']), 1), ...workoutFields,
+    exercises: list(object({ ...loggedExercise, sets: list(object({ ...setFields, distanceMiles: number(0.01, 600) }), 1), note: { ...text(200), description: 'Something to remember for this exercise from now on, such as seat 4.' }, run: { ...choice(runKinds), description: 'What kind of run it was, as get_today called it.' } }, ['name', 'sets']), 1), ...workoutFields,
     finishedIn: { ...workoutFields.finishedIn, description: 'Seconds the whole workout took, for one done for time, such as Fran. Give it the same title every time.' },
     rounds: { ...workoutFields.rounds, description: 'Rounds done, for “as many rounds as possible”.' }, day: date,
     pain: object(painInput, ['text']), addTo: string, workoutId: string, again: flag,
@@ -75,7 +78,7 @@ const storedSet = object({
 }, ['weight']);
 const stored = {
   workouts: object({
-    id: string, day: date, ...workoutFields, exercises: list(object({ ...loggedExercise, sets: list(storedSet, 1, 200) }, ['name', 'unit', 'sets']), 1, 200),
+    id: string, day: date, ...workoutFields, exercises: list(object({ ...loggedExercise, run: choice(runKinds), sets: list(storedSet, 1, 200) }, ['name', 'unit', 'sets']), 1, 200),
   }, ['id', 'day', 'exercises']),
   meals: object({ id: string, day: date, ...mealFields, planned: string, partial: flag, items: list(object(itemFields, ['name', 'amount', 'unit']), 1) }, ['id', 'day', 'label', ...nutrients]),
   weights: object({ id: string, day: date, kg: number(20, 400), unit: choice(units) }, ['id', 'day', 'kg', 'unit']),
@@ -84,8 +87,8 @@ const stored = {
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [], days: [], mealPlan: [], notes: [], staples: [], extras: [], reminders: [] });
-const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults, days: storedDays, notes: storedNotes, mealPlan: storedMealPlan, staples: storedNames, extras: storedNames, reminders: storedReminders }, Object.keys(emptyLog()));
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [], days: [], mealPlan: [], notes: [], staples: [], extras: [], reminders: [], photos: [] });
+const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults, days: storedDays, notes: storedNotes, mealPlan: storedMealPlan, staples: storedNames, extras: storedNames, photos: storedPhotos, reminders: storedReminders }, Object.keys(emptyLog()));
 export const validLog = log => !problem(storedLog, log, 'log');
 
 const byDay = (first, second) => first.day.localeCompare(second.day);
@@ -102,11 +105,11 @@ function entryDay(day, now) {
 }
 
 // The shared progress code works on single sets with a time, and only on sets with reps and a known weight.
-export function repSets(workouts) {
+export function repSets(workouts, bodyKg) {
   return [...workouts].sort(byDay).flatMap(({ day, exercises }) => {
     const noon = localDate(day).getTime() + 43_200_000;
     return exercises.flatMap(({ name, unit, sets }) => sets.filter(set => set.reps && set.weight !== null)
-      .map((set, index) => ({ exercise: name, weight: set.weight, unit, reps: set.reps, loggedAt: noon + index })));
+      .map((set, index) => ({ exercise: name, weight: set.weight, unit, reps: set.reps, ...(bodyKg && bodyShare(name) ? { carried: convert(bodyKg * bodyShare(name), 'kg', unit) } : {}), loggedAt: noon + index })));
   });
 }
 
@@ -123,13 +126,13 @@ const describeWorkout = ({ exercises, ...workout }) => ({
 
 export function readExercises(exercises, workouts) {
   const newest = [...workouts].sort(byDay).reverse().flatMap(workout => workout.exercises);
-  return exercises.reduce((all, { name, unit, sets }) => {
+  return exercises.reduce((all, { name, unit, sets, run }) => {
     const key = exerciseKey(name);
     const known = newest.find(exercise => exerciseKey(exercise.name) === key);
     const bare = sets.find(set => !set.reps && !set.seconds && !set.distanceKm);
     if (bare) throw new Error(name + ' needs reps, seconds, or a distance for every set.');
     const entry = {
-      name: known?.name ?? name.trim(), unit: unit ?? known?.unit ?? newest[0]?.unit ?? 'kg',
+      ...(run && cardioKind(name) === 'running' ? { run } : {}), name: known?.name ?? name.trim(), unit: unit ?? known?.unit ?? newest[0]?.unit ?? 'kg',
       // A band has no kilos, so there’s nothing missing to ask for.
       sets: sets.map(set => (set.reps && !set.weight && /\bbands?(?:ed)?\b/i.test(name) && !isAssisted(name) ? given({ ...set, weight: null, setting: set.setting ?? 'band' }) : given({ ...set, weight: set.weight ?? (!set.reps || bodyweightMoves.test(name) ? 0 : null) }))),
     };
@@ -142,6 +145,7 @@ function addSets(exercises, entry) {
   const same = exercises.find(exercise => exerciseKey(exercise.name) === exerciseKey(entry.name) && exercise.unit === entry.unit);
   if (!same) return [...exercises, entry];
   same.sets.push(...entry.sets);
+  if (entry.run) same.run ??= entry.run;
   return exercises;
 }
 
@@ -185,6 +189,11 @@ function logWorkout(state, args, now) {
     id: saved?.id ?? randomUUID(), day, ...pick(saved ?? {}, workoutFields), ...pick(args, workoutFields),
     exercises: addTo && done ? done.reduce(addSets, structuredClone(saved.exercises)) : done ?? saved.exercises,
   };
+  // With more than one place, remember where it was, because machines differ.
+  const { equipment } = state.log;
+  if (args.place && !equipment.some(({ place }) => plain(place) === plain(args.place))) delete entry.place;
+  else if (args.place) entry.place = equipment.find(({ place }) => plain(place) === plain(args.place)).place;
+  else if (!saved && equipment.length > 1 && currentKit(state, day)) entry.place = currentKit(state, day).place;
   const repeat = !saved && !again && isRepeat(workouts, entry);
   if (repeat) return { saved: false, alreadySaved: repeat.id, hint: 'The same workout is already saved for that day. If they really did it twice, use again.' };
 
@@ -203,13 +212,13 @@ function logWorkout(state, args, now) {
 
   const past = workouts.filter(workout => workout.day < day);
   const timed = timedResult(entry, workouts.filter(workout => workout.day <= day));
-  const earlier = repSets(past);
+  const earlier = repSets(past, state.details.weight);
   const records = newRecords(state, entry, past);
   const finished = !saved && programSummary(state, now)?.finished === day;
   const { limits, notices } = coachingContext(state);
   const avoided = entry.exercises.filter(({ name }) => groupsFor(name).some(group => limits.blockedGroups.includes(group))).map(({ name }) => name);
   return {
-    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry]), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
+    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
     check: [...workoutChecks(entry, earlier), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}),
   };
@@ -223,9 +232,9 @@ function foodDay(meals, day) {
 function foodSummary(state, day) {
   const { targets, limits } = coachingContext(state);
   const eaten = foodDay(state.log.meals, day);
-  const left = (target, had) => (target === null || limits.foodHold ? null : Math.round(target - (had ?? 0)));
+  const left = (target, had) => (target === null || (limits.foodHold && !targets.from) ? null : Math.round(target - (had ?? 0)));
   if (!countsFood(state)) return { day, portions: portionsOn(state, day), ...(targets.notForThem ? { foodGuide: foodGuide(state, coachProfile(state), targets.proteinGrams) } : {}) };
-  return { day, eaten, targets, left: { calories: left(targets.calories, eaten.calories), protein: left(targets.proteinGrams, eaten.protein) } };
+  return { day, eaten, targets, left: { calories: left(targets.calories, eaten.calories), protein: left(targets.proteinGrams, eaten.protein), ...(targets.carbsGrams === undefined ? {} : { carbs: left(targets.carbsGrams, eaten.carbs) }), ...(targets.fatGrams ? { fat: left(targets.fatGrams, eaten.fat) } : {}) } };
 }
 
 function logMeal(state, args, now) {
@@ -287,6 +296,8 @@ function logMeal(state, args, now) {
     ...danger,
     calories !== null && fromMacros !== null && Math.abs(fromMacros - calories) > Math.max(60, calories * 0.25)
       && 'The protein, carbs, and fat add up to about ' + Math.round(fromMacros) + ' kcal, not ' + calories + '. Check them unless it has alcohol or a lot of fibre.',
+    (calories > 3000 || entry.items?.some(item => item.calories > 2000)) && 'That’s a lot for one meal. Check the numbers and the amounts, in case of a typo or a whole pack.',
+    protein > 200 && 'More than 200 g of protein in one meal is unusual. Check it.',
     calories === null && countsFood(state) && 'No calories are saved for this meal, so the day’s total is incomplete.',
     entry.partial && 'Some foods have no calories, so the total is too low.',
   ].filter(Boolean);

@@ -134,7 +134,7 @@ test('barcodes are looked up by number only, confirmed, and saved when first log
   await assert.rejects(searchProduct(state, { barcode: '5449000000996' }), /isn’t working right now/);
   await assert.rejects(searchProduct(state, {}), /Give a barcode or/);
   changeCoaching(state, 'report_limit', { kind: 'health', text: 'I have an eating disorder' });
-  assert.doesNotMatch(JSON.stringify(await searchProduct(state, { barcode: '3017620422003' })), /539|"calories"/);
+  assert.doesNotMatch(JSON.stringify(await searchProduct(state, { barcode: '3017620422003' })), /(?<![\w-])539(?![\w-])|"calories"/);
 });
 
 test('label mistakes are caught before they are saved', () => {

@@ -47,8 +47,8 @@ export function getMealIdeas(state, args, now = new Date()) {
   const sum = key => eaten.reduce((all, meal) => all + (meal[key] ?? 0), 0);
   const unknown = eaten.filter(meal => meal.calories === null || meal.partial).length;
   const left = {
-    calories: limits.foodHold || targets.calories === null ? null : targets.calories - round(sum('calories')),
-    protein: limits.foodHold || targets.proteinGrams === null ? null : targets.proteinGrams - round(sum('protein')),
+    calories: (limits.foodHold && !targets.from) || targets.calories === null ? null : targets.calories - round(sum('calories')),
+    protein: (limits.foodHold && !targets.from) || targets.proteinGrams === null ? null : targets.proteinGrams - round(sum('protein')),
   };
   const fast = fastingOn(state, today);
   const waiting = fast && !canEat(fast, now);

@@ -105,14 +105,18 @@ export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, 
       + (target ? ', with a target of ' + target : '') + '.' : '',
     usual && protein ? 'Protein averaged ' + Math.round(usual) + ' g against a target of ' + protein + ' g.' : '',
   ].filter(Boolean);
+  // Losing fast while eating far less than planned is a reason to eat what was planned, not to change the plan.
+  const farUnder = Boolean(target && eaten.days >= 4 && eaten.average < target * 0.82);
   const missing = [
+    farUnder ? 'You eat about ' + Math.round((target - eaten.average) / 50) * 50 + ' kcal a day less than your target of ' + target + ', if everything you ate is logged.'
+      + (rate < -1 ? ' That’s why your weight is dropping so fast.' : '') + ' Eat up to the target. Going far under costs muscle, energy, and sleep, and it doesn’t last.' : '',
     rate < -1 && (profile.foodHold || !target) ? 'You’re losing more than 1% of your weight a week, which is fast. Eat a little more, and talk to a doctor if you weren’t trying to lose weight.' : '',
     rate == null && profile.plan?.track === 'weight' ? 'Weigh in a few times a week so I can judge your weight trend.' : '',
     eaten.days < 8 && profile.plan?.calories ? 'Log meals on more days so I can tell whether the calorie target fits.' : '',
   ].filter(Boolean);
   const changed = (days) => checkIns.log.some(({ keys, day }) => day > ago(days) && keys.some((key) => ['sets', 'rest', 'workoutDays'].includes(key)));
   return {
-    today, thisWeek, lastWeek, hadLastWeek, lifts, up: up.length, rate, facts, missing, target,
+    today, thisWeek, lastWeek, hadLastWeek, lifts, up: up.length, rate, facts, missing, target, farUnder,
     eaten: eaten.days ? { average: eaten.average, days: eaten.days } : null,
     // Give a change time to show before making training harder, and never ease off twice in one week.
     changedLately: changed(13), changedThisWeek: changed(5),
@@ -164,7 +168,7 @@ function allow(profile, key, to, why) {
 
 export function suggestChanges(profile, review, feeling = 'right') {
   const { plan } = profile;
-  const { rate, eaten, target, thisWeek, lastWeek, hadLastWeek, lifts, up, changedLately, changedThisWeek } = review;
+  const { rate, eaten, target, farUnder, thisWeek, lastWeek, hadLastWeek, lifts, up, changedLately, changedThisWeek } = review;
   const changes = [];
   const add = (key, to, why) => {
     const allowed = allow(profile, key, to, why);
@@ -180,7 +184,8 @@ export function suggestChanges(profile, review, feeling = 'right') {
     };
     // Changing the target only makes sense when the person is roughly eating to it.
     const followed = profile.notCounting || eaten?.days >= 8 && target && Math.abs(eaten.average - target) <= target * 0.1;
-    if (rate < -1) food(1, 'You’re losing weight faster than about 1% a week, which makes it harder to keep muscle.');
+    if (rate < -1 && farUnder) { /* The target is fine. They need to eat it. */ }
+    else if (rate < -1) food(1, 'You’re losing weight faster than about 1% a week, which makes it harder to keep muscle.');
     else if (plan.calories < 0 && rate > -0.1 && followed) food(-1, 'You’ve stayed close to your target, but your weight has held steady for two weeks or more.');
     else if (plan.calories > 0 && rate > 0.5) food(-1, 'You’re gaining quickly, so more of it is likely to be fat.');
     else if (plan.calories > 0 && rate < 0.05 && followed) food(1, 'You’ve stayed close to your target, but your weight isn’t going up yet.');

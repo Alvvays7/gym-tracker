@@ -40,6 +40,10 @@ export function saveEquipment(state, args, now = coachNow()) {
     const left = other.weekdays.filter(name => !kit.weekdays.includes(name));
     return left.length ? [{ ...other, weekdays: left }] : [];
   });
+  // Until now there was one place, so that's where they trained. Machines are compared per place from here on.
+  if (state.log.equipment.length === 1 && kept.length === 1 && !kept[0].until) {
+    for (const workout of state.log.workouts) workout.place ??= kept[0].place;
+  }
   state.log.equipment = [...kept, kit];
   return { saved: true, equipment: kit, ...(replaced.length ? { replaced, hint: 'This took the place of ' + replaced.join(', ') + '. If they use both, save each one with its weekdays.' } : {}) };
 }

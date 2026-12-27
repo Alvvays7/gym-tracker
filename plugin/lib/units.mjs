@@ -12,9 +12,10 @@ export function milesToKm(value) {
 
 // Their own words stay as they said them.
 const theirs = new Set(['text', 'facts', 'fact', 'goals', 'label', 'labels', 'note', 'title', 'name', 'goal', 'habits', 'milestones', 'revisions', 'reason', 'weekday', 'event', 'reports', 'place', 'assumption']);
-const names = { distanceKm: 'distanceMiles', totalKm: 'totalMiles', longestKm: 'longestMiles', km: 'miles' };
+const names = { distanceKm: 'distanceMiles', totalKm: 'totalMiles', longestKm: 'longestMiles', km: 'miles', speedKmh: 'speedMph' };
 const pace = (_, minutes, seconds) => { const all = (Number(minutes) * 60 + Number(seconds)) * kmPerMile; return Math.floor(Math.round(all) / 60) + ':' + String(Math.round(all) % 60).padStart(2, '0') + ' per mile'; };
 const words = value => value.replace(/(\d+):(\d\d) per km\b/g, pace)
+  .replace(/(\d+(?:\.\d+)?) km\/h\b/g, (_, km) => tidy(Number(km) * kmToMiles) + ' mph')
   .replace(/(\d+(?:\.\d+)?) km\b/g, (_, km) => { const miles = tidy(Number(km) * kmToMiles); return miles + (miles === 1 ? ' mile' : ' miles'); });
 const kmToMiles = 1 / kmPerMile;
 

@@ -103,6 +103,8 @@ export function readPlan(raw, base = defaultPlan) {
     activity,
     ...(plan.cardio.distanceKm > 0 ? { distanceKm: between(plan.cardio.distanceKm, 0.2, 500, null) } : {}),
     ...(plan.cardio.minutes > 0 ? { minutes: between(plan.cardio.minutes, 1, 1440, null) } : {}),
+    // How many days a week they want it, when they say so.
+    ...(plan.cardio.days > 0 ? { days: Math.round(between(plan.cardio.days, 1, 7, null)) } : {}),
     // For hikes and mountains, the climb and the backpack matter as much as the distance.
     ...(plan.cardio.climbM > 0 ? { climbM: Math.round(between(plan.cardio.climbM, 50, 9000, null)) } : {}),
     ...(plan.cardio.packKg > 0 ? { packKg: between(plan.cardio.packKg, 1, 60, null) } : {}),
@@ -204,7 +206,7 @@ export function needsCare(text) {
     const age = Number(part.match(/\b(?:i'?m|i am|aged?)\s+(\d{1,2})(?=\s*(?:$|and\b|so\b|years?(?! in)|yo\b|y\/o|male\b|female\b|boy\b|girl\b))/)?.[1]
       ?? part.match(/\b(1\d)[\s-]*(?:years?[\s-]old|yo\b|y\/o)/)?.[1]);
     if (age && age < 18) return 'young';
-    if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorders?|bing(?:e|ed|ing)(?! ?-?watch\w*)|purging)\b/)) return 'eating';
+    if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorders?|bing(?:e|ed|ing)(?! ?-?watch\w*)|purg(?:e|ed|ing)|(?:make|making|made) myself (?:throw up|sick|vomit|puke)|(?:starve|starving|starved) myself)\b/)) return 'eating';
     if (says(/\b(?:pregnan\w*|postpartum|breast ?feeding|diabet\w*|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
   }
   return null;

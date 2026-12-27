@@ -20,7 +20,7 @@ export const isGymDay = (state, day) => gymDays(state.details).includes(weekdayO
 
 const practiceKeys = state => new Set(liveGoals(state).flatMap(({ plan }) => plan.practice?.moves ?? []).map(({ name }) => exerciseKey(name)));
 
-export const generatedTitles = ['Full-body session', 'Modified session'];
+export const generatedTitles = ['Full-body session', 'Modified session', 'Push session', 'Pull session', 'Leg session', 'Upper-body session', 'Lower-body session', 'Chest session', 'Back session', 'Shoulder session', 'Arm session'];
 
 // The log without matches, classes, and practice, so ten minutes of stretching doesn't use up a gym day.
 export function gymOnly(state) {

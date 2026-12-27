@@ -104,11 +104,12 @@ function dayCheck(state, day, meals) {
   const { targets, limits } = coachingContext(state);
   const { calories, protein, incomplete } = dayTotals(meals);
   if (incomplete || calories === null) return [];
-  const wanted = limits.foodHold ? null : targets.calories;
+  const held = limits.foodHold && !targets.from;
+  const wanted = held ? null : targets.calories;
   return [
-    calories < 1200 && day + ' has only ' + calories + ' kcal, which is too little for anyone. Add food.',
-    calories >= 1200 && wanted && Math.abs(calories - wanted) > wanted * 0.12 && day + ' has ' + calories + ' kcal and the target is ' + wanted + '. Change the portions.',
-    !limits.foodHold && targets.proteinGrams && protein !== null && protein < targets.proteinGrams * 0.85 && day + ' has ' + protein + ' g protein and the target is ' + targets.proteinGrams + ' g.',
+    calories < 1200 && !(targets.from && wanted <= 1300) && day + ' has only ' + calories + ' kcal, which is too little for anyone. Add food.',
+    (calories >= 1200 || wanted <= 1300) && wanted && Math.abs(calories - wanted) > wanted * 0.12 && day + ' has ' + calories + ' kcal and the target is ' + wanted + '. Change the portions.',
+    !held && targets.proteinGrams && protein !== null && protein < targets.proteinGrams * 0.85 && day + ' has ' + protein + ' g protein and the target is ' + targets.proteinGrams + ' g.',
   ].filter(Boolean);
 }
 
@@ -197,7 +198,7 @@ export function getMealPlan(state, args, now = coachNow()) {
         ...(isEaten(state, meal) ? { eaten: true } : {}), ...(args.items && meal.items ? { items: meal.items.map(({ name, amount, unit }) => name + ' ' + amount + ' ' + unit) } : {}),
       })),
     })),
-    ...(quiet || limits.foodHold ? {} : { targets }), check: days.flatMap(([day, meals]) => (day < today ? [] : [...nowRisky(state, meals), ...dayCheck(state, day, meals)])),
+    ...(quiet || (limits.foodHold && !targets.from) ? {} : { targets }), check: days.flatMap(([day, meals]) => (day < today ? [] : [...nowRisky(state, meals), ...dayCheck(state, day, meals)])),
     ...(args.shopping ? { shopping: shoppingList(state, [from, today].sort().at(-1), to) } : {}), notices: [...notices, ...foodNotes(state), ...(quiet ? [hiddenNumbers] : [])],
   };
 }

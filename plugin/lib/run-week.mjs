@@ -1,0 +1,91 @@
+// A runner's week: one longer run, one or two faster ones, and easy runs between them.
+import { dayFromNumber, dayNumber } from './progress.js';
+
+export const runKinds = ['easy', 'long', 'intervals', 'tempo', 'goal pace'];
+const fastKinds = runKinds.slice(2);
+const clock = seconds => Math.floor(Math.round(seconds) / 60) + ':' + String(Math.round(seconds) % 60).padStart(2, '0');
+const between = (value, low, high) => Math.max(low, Math.min(high, value));
+const half = value => Math.round(value * 2) / 2;
+
+// Riegel's formula turns one distance into another. The best recent run says the most.
+const over = (seconds, km, wanted) => seconds * (wanted / km) ** 1.06;
+export function fiveKmPace(sessions) {
+  const times = sessions.flatMap(({ sets, distanceKm, seconds }) => [...sets, { distanceKm, seconds }]).filter(set => set.distanceKm >= 3 && set.seconds).map(set => over(set.seconds, set.distanceKm, 5) / 5);
+  return times.length ? Math.min(...times) : null;
+}
+
+// The longest run that training for a race needs.
+export const longEnough = km => (km >= 15 ? km * 0.8 : km > 5 ? 15 : 10);
+
+// What their best recent run says about the whole distance, in seconds.
+export const raceEstimate = (sessions, km) => { const pace = fiveKmPace(sessions); return pace && over(pace * 5, 5, km); };
+
+// Ready for faster running: about two runs a week for three weeks, and not new to it.
+export function runsOften(sessions, today, goal, experience) {
+  const from = dayFromNumber(dayNumber(today) - 21);
+  const recent = sessions.filter(({ day, off }) => day >= from && !off);
+  const steady = recent.length >= 6 && Math.max(...recent.map(({ distanceKm }) => distanceKm)) >= 4;
+  return steady && experience !== 'new' && Boolean(goal.distanceKm && (goal.minutes || goal.distanceKm >= 15 || experience === 'experienced'));
+}
+
+// What the next run is for. sessions are the normal ones since the last break, oldest first.
+export function nextRun({ sessions, today, goal, runsAWeek, best, startedOn }) {
+  const ago = day => dayNumber(today) - dayNumber(day);
+  const recent = sessions.filter(({ day }) => ago(day) <= 28);
+  // What the run was saved as says it best. Without that, the distance and the order do.
+  const isLong = ({ run, distanceKm }) => (run ? run === 'long' : distanceKm >= best * 0.78);
+  const long = Math.max(0, recent.findLastIndex(isLong));
+  const cap = Math.max(longEnough(goal.distanceKm), 0);
+  const last = sessions.at(-1);
+  const fast = fiveKmPace(sessions.filter(({ day }) => ago(day) <= 56));
+  // Fewer kilometres on the easy days when there are more of them.
+  const share = runsAWeek >= 5 ? 0.45 : runsAWeek === 4 ? 0.5 : 0.6;
+  const easyKm = half(between(best * share, Math.min(best, 3), 12));
+  const weeks = Math.max(0, Math.floor(ago(startedOn ?? sessions[0].day) / 7));
+  const easyPace = fast ? { pacePerKm: clock(fast * 1.25) + '–' + clock(fast * 1.42) } : {};
+  const easy = why => ({ run: 'easy', distanceKm: easyKm, change: 'same', ...easyPace, why: (why ?? '') + 'An easy run. They should be able to talk in full sentences the whole way. Easy days make the fast ones work.' });
+  if (last.felt === 'hard') return easy('The last one felt hard. ');
+  if (ago(recent[long].day) >= 6 && ago(last.day) >= 1) {
+    // Every fourth week is a step back, so the legs catch up.
+    if (weeks % 4 === 3 && best >= 8) return { run: 'long', distanceKm: half(best * 0.8), change: 'same', ...easyPace, why: 'The long run, shorter this week on purpose. Every fourth week is a lighter one, and then it goes further again.' };
+    const further = Math.min(Math.max(best * 1.1, best + 0.5), cap);
+    return further > best * 1.01
+      ? { run: 'long', distanceKm: half(further), change: 'up', ...easyPace, why: 'The long run of the week, a little further than ' + half(best) + ' km. Slow enough to talk.' + (further >= 16 ? ' Past about 90 minutes, practise eating and drinking, 30 to 60 g of carbs an hour.' : '') }
+      : { run: 'long', distanceKm: half(Math.min(best, cap)), change: 'same', ...easyPace, why: 'The long run of the week. ' + half(cap) + ' km is as far as training for ' + goal.distanceKm + ' km needs to go. Slow enough to talk.' };
+  }
+  // The day after the long run is easy or off, and hard days never follow each other.
+  const first = runsAWeek >= 4 ? 1 : 0;
+  let easyRuns = 0;
+  let fastRuns = 0;
+  let previous = recent[long].day;
+  const isFast = day => fastRuns < (runsAWeek >= 6 ? 2 : 1) && easyRuns >= first && dayNumber(day) - dayNumber(fastRuns ? previous : recent[long].day) >= 2;
+  for (const { day, run } of recent.slice(long + 1)) {
+    if (run ? fastKinds.includes(run) : isFast(day)) [fastRuns, easyRuns, previous] = [fastRuns + 1, 0, day];
+    else easyRuns += 1;
+  }
+  if (!fast || !isFast(today)) return easy();
+
+  // Never much longer than what they already run.
+  const most = Math.max(best * 0.75, 5.5);
+  const warm = best < 9 ? 2.5 : 4;
+  const wanted = goal.minutes ? goal.minutes * 60 / goal.distanceKm : null;
+  // A goal far ahead of today's shape comes closer step by step.
+  const now = over(fast * 5, 5, goal.distanceKm) / goal.distanceKm;
+  const target = wanted ? Math.max(wanted, now * 0.96) : now;
+  const goalNote = wanted ? (wanted < now * 0.96 ? ' The goal needs ' + clock(wanted) + ' per km, which is still a good way off, so this is a step towards it.' : ' That’s the pace their goal needs.') : '';
+  const turn = weeks % 2;
+  const built = (run, distance, pace, why, parts) => ({ run, distanceKm: half(Math.min(distance, Math.max(most, warm + 1))), change: 'same', pacePerKm: clock(pace), parts: { warmUp: '10 to 15 minutes easy, then 4 relaxed 20-second faster bits', ...parts, coolDown: '10 minutes easy' }, why: why + goalNote + ' If it falls apart, slow down or stop early. One missed fast day costs nothing.' });
+  if (goal.distanceKm >= 15 && turn === 0) {
+    const km = Math.round(between((goal.distanceKm > 30 ? 6 : 4) + weeks * 0.75, 4, Math.min(most - warm, goal.distanceKm > 30 ? 18 : 12)));
+    return built('goal pace', km + warm, target, 'Goal-pace day: ' + km + ' km at ' + clock(target) + ' per km in the middle of the run.', { work: km + ' km at ' + clock(target) + ' per km' });
+  }
+  if (goal.distanceKm < 15 && turn === 0) {
+    // Three to five minutes each builds the most speed for a 5 or 10 km.
+    const metres = goal.distanceKm <= 6 ? 800 : 1000;
+    const times = Math.round(between(4 + weeks * 0.5, 3, Math.min(goal.distanceKm <= 6 ? 6 : 7, Math.max(3, Math.floor((most - warm) / (metres / 1000 + 0.35))))));
+    return built('intervals', times * metres / 1000 + times * 0.35 + warm, target, 'Interval day: ' + times + ' times ' + metres + ' m at ' + clock(target) + ' per km (' + clock(target * metres / 1000) + ' each), with 2 minutes of slow jogging between.', { work: times + ' x ' + metres + ' m at ' + clock(target) + ' per km', betweenThem: '2 minutes slow jog' });
+  }
+  const pace = fast * 1.08;
+  const minutes = Math.round(between(15 + weeks * 1.5, 10, Math.min(35, Math.max(10, (most - warm) * pace / 60))) / 5) * 5;
+  return { ...built('tempo', minutes * 60 / pace + warm, pace, 'Tempo day: ' + minutes + ' minutes at ' + clock(pace) + ' per km, hard enough that they can only say a few words.', { work: minutes + ' minutes at ' + clock(pace) + ' per km' }), why: 'Tempo day: ' + minutes + ' minutes at ' + clock(pace) + ' per km, hard enough that they can only say a few words. It raises the pace they can hold for long. If it falls apart, slow down or stop early.' };
+}

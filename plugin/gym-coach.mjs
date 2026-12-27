@@ -11,6 +11,8 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, soreFrom, validState,
 } from './lib/coaching.mjs';
+import { getPhotos, photoTools, savePhoto, undonePhoto } from './lib/photos.mjs';
+import { deleteEverything, renameExercise, tidyTools } from './lib/tidy-up.mjs';
 import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBackup, otherBackups, restored, setBackup } from './lib/backup.mjs';
 import { breakTools, planBreak } from './lib/breaks.mjs';
 import { getMealIdeas, mealIdeaTools } from './lib/meal-ideas.mjs';
@@ -35,8 +37,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 12;
-const pluginVersion = '0.12.0';
+const dataVersion = 13;
+const pluginVersion = '0.13.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -79,11 +81,13 @@ const tools = [
   ...mealPlanTools,
   ...reminderTools,
   ...backupTools,
+  ...photoTools,
+  ...tidyTools,
   productTools.find(tool => tool.name === 'find_product'),
 ];
 const listedTools = [...tools.map(tool => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, person: personField } } })), ...peopleTools];
 const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, get_week: getWeek, review_week: getReview, get_progress: getProgress, find_product: searchProduct, get_meal_ideas: getMealIdeas, get_meal_plan: getMealPlan, check_reminder: checkReminder };
-const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, plan_break: planBreak, save_exercise_note: (state, args, now) => saveExerciseNote(state, args, dayKey(now)), import_workouts: importWorkouts, save_meal_plan: saveMealPlan, update_shopping: updateShopping, save_reminder: saveReminder };
+const savers = { save_photo: savePhoto, rename_exercise: renameExercise, finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, plan_break: planBreak, save_exercise_note: (state, args, now) => saveExerciseNote(state, args, dayKey(now)), import_workouts: importWorkouts, save_meal_plan: saveMealPlan, update_shopping: updateShopping, save_reminder: saveReminder };
 // Whether the person being helped thinks in miles. Requests are handled one at a time.
 let miles = false;
 const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
@@ -127,7 +131,7 @@ function parseData(bytes, what) {
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, version 8 no daily numbers, meal plan, or reminders, version 9 no conditions or places by weekday, and version 10 no diets, disabilities, listed weights, or settings.
+    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, version 8 no daily numbers, meal plan, or reminders, version 9 no conditions or places by weekday, and version 10 no diets, disabilities, listed weights, or settings, and version 12 no photos or places.
     if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) Object.assign(entry, { alsoActive: entry.alsoActive ?? [], log: { ...emptyLog(), ...entry.log } });
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
@@ -266,7 +270,7 @@ async function changeData(dataDir, name, args, person = null) {
       if (!undo) return { undone: false, ...coachingContext(state) };
       next = undo;
       previous = null;
-      result = { undone: true, change: undoOf };
+      result = { undone: true, change: undoOf, ...(undoOf === 'save_photo' ? undonePhoto(state, next, dataDir) : {}) };
     } else if (isLogging(name)) {
       result = changeLog(next, name, args);
       if (['log_workout', 'log_weight', 'log_result'].includes(name)) {
@@ -275,7 +279,7 @@ async function changeData(dataDir, name, args, person = null) {
         if (reached.length) result.goalReached = reached;
       }
     } else if (Object.hasOwn(savers, name)) {
-      result = savers[name](next, args, name === 'save_reminder' ? new Date() : coachNow(), { person });
+      result = savers[name](next, args, name === 'save_reminder' ? new Date() : coachNow(), { person, dataDir });
     } else if (name === 'restore_backup') {
       const { file, bytes } = openBackup(dataDir, state, args);
       const backup = parseData(bytes, 'this backup').state;
@@ -330,6 +334,9 @@ async function callTool(home, { name, arguments: given = {} }) {
     if (name === 'set_backup') {
       return toolResult(await withDataLock(dataDir, () => setBackup(dataDir, readData(dataDir).state, args, dataVersion)));
     }
+    if (name === 'get_photos') return toolResult(getPhotos(readData(dataDir).state, args, dataDir));
+    // A damaged file can be deleted too.
+    if (name === 'delete_everything') return toolResult(await withDataLock(dataDir, () => deleteEverything(dataDir, readOrStartOver(dataDir).state, args, person)));
     if (Object.hasOwn(readers, name)) return toolResult(await readers[name](readData(dataDir).state, args));
     if ((name === 'remember_fact' || name === 'forget_fact') && Object.keys(args).length === 1 &&
         typeof args.fact === 'string' && args.fact.trim()) {

@@ -1,5 +1,5 @@
 // Someone whose goal is a squat number has to squat, so their goal lifts go into the sessions planned here.
-import { liveGoals } from './coaching.mjs';
+import { isChild, liveGoals } from './coaching.mjs';
 import { currentKit } from './equipment.mjs';
 import { exerciseKey } from './planner.js';
 import { dayNumber } from './progress.js';
@@ -50,7 +50,7 @@ function forGoal(state, { exercise, reps, weight }, workouts, day) {
   const { experience, sets } = liveGoals(state)[0].plan;
   if (weight || !bodyweightMoves.test(exercise)) {
     const range = reps <= 3 ? [3, 6] : reps <= 8 ? [reps, reps + 2] : [reps - 2, reps + 2];
-    return { name: exercise, keys: [key], range: experience === 'new' ? [Math.max(5, range[0]), Math.max(8, range[1])] : range, sets: Math.max(3, sets) };
+    return { name: exercise, keys: [key], range: isChild(state.details) ? [10, 15] : experience === 'new' ? [Math.max(5, range[0]), Math.max(8, range[1])] : range, sets: Math.max(3, sets) };
   }
   const best = Math.max(0, ...workouts.filter(entry => dayNumber(day) - dayNumber(entry.day) <= 60).flatMap(({ exercises }) => exercises).filter(({ name }) => exerciseKey(name) === key).flatMap(({ sets: done }) => done.map(set => set.reps ?? 0)));
   if (best) return { name: exercise, keys: [key], range: [Math.max(1, Math.round(best * 0.6)), Math.max(best + 1, 3)], sets: 4 };
@@ -63,8 +63,8 @@ function forGoal(state, { exercise, reps, weight }, workouts, day) {
 }
 
 // Twice a week for most lifts and once for deadlifts, taking the place of the closest exercise in the session.
-export function withGoalLifts(state, exercises, workouts, day) {
-  const wanted = goalLifts(state).map(goal => forGoal(state, goal, workouts, day));
+export function withGoalLifts(state, exercises, workouts, day, belongs = () => true) {
+  const wanted = goalLifts(state).filter(({ exercise }) => belongs(exercise)).map(goal => forGoal(state, goal, workouts, day));
   if (!wanted.length) return exercises;
   const few = (state.details.workoutDays ?? 3) < 3;
   let moves = [...exercises];

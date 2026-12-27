@@ -25,7 +25,7 @@ function guess(name, { sex, age, height, weight }, experience) {
   // Extra body weight doesn't come with the same extra strength.
   const body = Math.min(weight ?? (sex === 'female' ? 60 : sex === 'male' ? 70 : 62), height ? 27 * (height / 100) ** 2 : 100, 110);
   const strength = sex === 'male' ? 1 : half === 'legs' ? 0.75 : 0.6;
-  return body * share * strength * (age >= 60 ? 0.75 : age < 18 ? 0.7 : 1) * ({ new: 1, some: 1.15, experienced: 1.35 }[experience] ?? 1);
+  return body * share * strength * (age >= 60 ? 0.75 : age < 16 ? 0.5 : age < 18 ? 0.7 : 1) * ({ new: 1, some: 1.15, experienced: 1.35 }[experience] ?? 1);
 }
 
 // A cautious first try for a lift they've never logged. What they already lift elsewhere says more than their body weight.

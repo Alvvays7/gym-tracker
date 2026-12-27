@@ -15,15 +15,15 @@ import { measurementChanges } from './measurements.mjs';
 import { calorieTarget, dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { choice, list, number, object, problem, text, tool } from './schema.mjs';
-import { stuckLifts } from './training.mjs';
+import { daysInARow, stuckLifts } from './training.mjs';
 
-const changeable = ['workoutDays', 'sets', 'rest', 'calories'];
+const changeable = ['workoutDays', 'sets', 'rest', 'calories', 'calorieOverride'];
 const answers = { feeling: choice(Object.keys(feelings)), note: text(600) };
 
 export const weeklyTools = [
   tool('review_week', 'Review the past week: what they did, trends, stuck lifts, and small changes worth making. Ask how training felt first and pass feeling. Nothing is saved.', object(answers)),
   tool('finish_check_in', 'Save the weekly check-in after the user says which changes they want. Leave changes out for none. The limits are applied again here.',
-    object({ ...answers, changes: list(object({ key: choice(changeable), to: number(-20, 300) }, ['key', 'to']), 0, 4) }, ['feeling'])),
+    object({ ...answers, changes: list(object({ key: choice(changeable), to: number(-20, 7000) }, ['key', 'to']), 0, 4) }, ['feeling'])),
 ];
 weeklyTools[0].annotations.readOnlyHint = true;
 
@@ -59,7 +59,7 @@ function reviewed(state, feeling, now) {
   const review = reviewWeek({
     profile, checkIns,
     // Every session counts as training, but only normal ones say whether a lift is moving.
-    sets: repSets(log.workouts.filter(workout => !isOffDay(workout))),
+    sets: repSets(log.workouts.filter(workout => !isOffDay(workout)), state.details.weight),
     sessions: log.workouts.map(({ day }) => ({ kind: 'workout', day })),
     meals: quiet ? [] : log.meals.map(meal => (meal.partial ? { ...meal, calories: null } : meal)),
     weights: { unit: log.weights.at(-1)?.unit ?? 'kg', entries: quiet ? [] : log.weights },
@@ -68,6 +68,8 @@ function reviewed(state, feeling, now) {
   const today = dayNumber(dayKey(now));
   const rested = log.breaks.filter(({ kind, from, until }) => kind !== 'diet' && dayNumber(until) > today - 14 && dayNumber(from) <= today);
   if (rested.length) review.facts.push('Time off or easy days in the last two weeks: ' + rested.map(({ kind, from, until }) => kind + ' ' + from + ' to ' + until).join(', ') + '.');
+  const inARow = Math.max(daysInARow(state, dayFromNumber(today + 1)), daysInARow(state, dayFromNumber(today)));
+  if (inARow >= 7) review.facts.push('They’ve trained ' + inARow + ' days in a row. At least one day off a week builds more muscle than another session.');
   const waist = measurementChanges(state, dayFromNumber(today - 42)).find(({ part }) => part === 'waist');
   const shrinking = waist?.trend === 'down' && dayNumber(waist.day) - dayNumber(waist.since) >= 13;
   if (shrinking) review.facts.push('Their waist went from ' + waist.from + ' to ' + waist.now + ' ' + waist.unit + ' since ' + waist.since + '.');
@@ -78,11 +80,14 @@ function reviewed(state, feeling, now) {
   }
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !((practiceOnly(state) || foodOnly(state)) && ['workoutDays', 'sets', 'rest'].includes(key))
-    && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && key === 'calories' && to < from)
-    && !(key === 'calories' && nearDietBreak(state, dayKey(now)))
+    && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && ['calories', 'calorieOverride'].includes(key) && to < from)
+    && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
+    // Numbers from a dietitian or doctor are theirs to change.
+    && !(key === 'calorieOverride' && profile.prescribed)
     // With a health condition, more training is their doctor's call.
     && !(coachingContext(state).limits.careful && ['workoutDays', 'sets'].includes(key) && to > from));
   if (foodOnly(state)) review.facts = review.facts.filter(fact => !/^You trained/.test(fact));
+  if (profile.prescribed && Math.abs(review.rate ?? 0) > 1) review.facts.push('Their weight is changing by more than 1% a week. Their food numbers come from a professional, so ask them to say so there soon.');
   const least = calorieTarget(profile)?.lowest;
   if (least && profile.plan?.calories < 0 && Math.abs(review.rate ?? 1) < 0.1) review.facts.push('Their calorie target is already as low as it should go, so more steps and training are what’s left to change, not less food.');
   if (profile.notCounting) {
@@ -139,8 +144,12 @@ export function saveCheckIn(state, args, now = coachNow()) {
   const { profile, review, suggested } = reviewed(state, feeling, now);
   // The shared rules can add a protective food change. Here the person has already decided, so only what they chose counts.
   const allowed = readChanges(asked, profile, { review, suggested, feeling }).filter(({ key }) => asked.some(change => change.key === key));
-  const { workoutDays, ...plan } = Object.fromEntries(allowed.map(({ key, to }) => [key, to]));
+  const { workoutDays, calorieOverride, ...plan } = Object.fromEntries(allowed.map(({ key, to }) => [key, to]));
   if (workoutDays) state.details.workoutDays = workoutDays;
+  if (calorieOverride) {
+    state.details.foodTargets = { ...state.details.foodTargets, calories: calorieOverride };
+    goal.foodSince = dayKey(now);
+  }
   if (Object.keys(plan).length) {
     goal.revisions.push({ text: goal.text, plan: goal.plan });
     setPlan(goal, { ...goal.plan, ...plan });

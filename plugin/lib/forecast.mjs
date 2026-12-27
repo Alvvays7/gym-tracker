@@ -4,8 +4,9 @@ import { hidesNumbers, liveGoals } from './coaching.mjs';
 import { liftsOf } from './lift-goals.mjs';
 import { resultsOf } from './results.mjs';
 import { repSets } from './logging.mjs';
-import { dayKey, exerciseKey } from './planner.js';
-import { convert, dayFromNumber, dayNumber, estimatedMax, strengthHistory, weightTrend } from './progress.js';
+import { cardioKind, dayKey, exerciseKey } from './planner.js';
+import { raceEstimate } from './run-week.mjs';
+import { bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, strengthHistory, weightTrend } from './progress.js';
 
 const one = value => Math.round(value * 10) / 10;
 
@@ -47,8 +48,9 @@ function cardioForecast(state, goal, today) {
   const enough = distanceKm >= 15 ? distanceKm * 0.8 : wanted;
   if (longest >= enough) {
     const paced = sessions.filter(session => session.distanceKm && session.seconds && session.longestKm >= enough).map(session => session.seconds / session.distanceKm * distanceKm);
+    const guess = distanceKm && minutes && cardioKind(activity) === 'running' ? raceEstimate(sessions, distanceKm) : null;
     if (distanceKm && minutes && !(Math.min(...paced) <= minutes * 60)) {
-      return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' km' + (paced.length ? ', at a pace of about ' + clock(Math.min(...paced)) + ' for the full distance' : ''), verdict: 'distance reached', why: 'The distance is there. The time is what’s left, and there’s no reliable way to predict it yet.' };
+      return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' km' + (paced.length ? ', at a pace of about ' + clock(Math.min(...paced)) + ' for the full distance' : ''), ...(guess ? { estimate: 'about ' + clock(guess) + ' in a race today, from their best recent run' } : {}), verdict: 'distance reached', why: 'The distance is there. The time is what’s left.' + (guess ? ' The estimate is rough, and it comes down as they get faster.' : ' Ask for the time of their next run to judge it.') };
     }
     if (longest < wanted) return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' ' + unit, verdict: 'ready', why: 'That’s enough training to do the full distance on the day.' };
     return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' ' + unit, verdict: 'reached' };
@@ -83,9 +85,10 @@ function liftForecast(state, goal, today, lift) {
   if (!lift.weight) return repsForecast(state, goal, today, lift);
   const { exercise, weight, unit, reps } = lift;
   const target = exercise + ' ' + weight + ' ' + unit + (reps > 1 ? ' x ' + reps : '');
-  const history = strengthHistory(repSets(state.log.workouts.filter(workout => !isOffDay(workout)))).find(({ key }) => key === exerciseKey(exercise));
+  const history = strengthHistory(repSets(state.log.workouts.filter(workout => !isOffDay(workout)), state.details.weight)).find(({ key }) => key === exerciseKey(exercise));
   const points = (history && history.unit !== 'reps' ? history.points : []).filter(({ day }) => today - dayNumber(day) <= 84).map(point => ({ ...point, value: convert(point.value, history.unit, unit) }));
-  const wanted = estimatedMax({ weight, reps });
+  const carried = convert((state.details.weight ?? 0) * bodyShare(exercise), 'kg', unit);
+  const wanted = estimatedMax({ weight, reps, carried });
   if (!points.length) return { goal: goal.text, by: goal.plan.by, target, verdict: 'unknown', why: 'This lift isn’t logged lately, so there’s nothing to judge yet.' };
   const best = Math.max(...points.filter(({ day }) => today - dayNumber(day) <= 42).map(({ value }) => value), points.at(-1).value);
   const now = 'about ' + one(best / wanted * 100) + '% of the way there';

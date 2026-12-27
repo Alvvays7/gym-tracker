@@ -1,9 +1,11 @@
 import { coachNow } from './clock.mjs';
-import { coachingContext, coachProfile } from './coaching.mjs';
+import { coachingContext, coachProfile, liveGoals } from './coaching.mjs';
+import { trainingCare } from './conditions.mjs';
 import { painPatterns, patternFor } from './pain.mjs';
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
 import { dayNumber } from './progress.js';
-import { sportNamed } from './schedule.mjs';
+import { nextRun, runsOften } from './run-week.mjs';
+import { eventPhase, sportNamed } from './schedule.mjs';
 
 // A short or exhausted session still counts as training, but it says nothing about strength or fitness.
 export const isOffDay = workout => Boolean(workout.shortened) || workout.energy === 'low' || workout.sleepHours < 5;
@@ -41,13 +43,13 @@ export function cardioHistory(workouts, name, until = '9999') {
   const days = new Map();
   for (const workout of workouts) {
     if (workout.day > until) continue;
-    const sets = workout.exercises.filter(exercise => exerciseKey(exercise.name) === key).flatMap(exercise => exercise.sets)
+    const sets = workout.exercises.filter(exercise => exerciseKey(exercise.name) === key).flatMap(exercise => exercise.sets.map(set => (exercise.run ? { ...set, run: exercise.run } : set)))
       .filter(set => set.distanceKm || set.seconds);
     if (!sets.length) continue;
     const before = days.get(workout.day);
     const all = [...(before?.sets ?? []), ...sets];
     days.set(workout.day, {
-      day: workout.day, sets: all, off: isOffDay(workout) && (before?.off ?? true), felt: workout.felt ?? before?.felt,
+      day: workout.day, sets: all, ...(all.some(({ run }) => run) ? { run: all.find(({ run }) => run).run } : {}), off: isOffDay(workout) && (before?.off ?? true), felt: workout.felt ?? before?.felt,
       distanceKm: hundredths(sum(all.map(set => set.distanceKm ?? 0))), seconds: sum(all.map(set => set.seconds ?? 0)),
       longestKm: Math.max(...all.map(set => set.distanceKm ?? 0)), longestSeconds: Math.max(...all.map(set => set.seconds ?? 0)),
     });
@@ -55,9 +57,19 @@ export function cardioHistory(workouts, name, until = '9999') {
   return [...days.values()].sort((first, second) => first.day.localeCompare(second.day));
 }
 
-export const describeCardio = ({ day, distanceKm, seconds }) => ({
-  day, ...(distanceKm ? { distanceKm } : {}), ...(seconds ? { time: clock(seconds) } : {}),
-  ...(distanceKm && seconds ? { pacePerKm: clock(seconds / distanceKm) } : {}),
+// Swimmers think per 100 metres, rowers per 500, and cyclists in kilometres an hour.
+function paceOf(name, distanceKm, seconds) {
+  const kind = cardioKind(name ?? '');
+  if (kind === 'swimming') return { metres: Math.round(distanceKm * 1000), pacePer100m: clock(seconds / distanceKm / 10) };
+  if (kind === 'rowing machine') return { metres: Math.round(distanceKm * 1000), pacePer500m: clock(seconds / distanceKm / 2) };
+  if (kind === 'cycling') return { speedKmh: Math.round(distanceKm / (seconds / 3600) * 10) / 10 };
+  return { pacePerKm: clock(seconds / distanceKm) };
+}
+const paceWords = (name, distanceKm, seconds) => { const { pacePer100m, pacePer500m, speedKmh, pacePerKm } = paceOf(name, distanceKm, seconds); return pacePer100m ? pacePer100m + ' per 100 m' : pacePer500m ? pacePer500m + ' per 500 m' : speedKmh ? speedKmh + ' km/h' : pacePerKm + ' per km'; };
+
+export const describeCardio = ({ day, run, distanceKm, seconds }, name) => ({
+  day, ...(run ? { run } : {}), ...(distanceKm ? { distanceKm } : {}), ...(seconds ? { time: clock(seconds) } : {}),
+  ...(distanceKm && seconds ? paceOf(name, distanceKm, seconds) : {}),
 });
 
 export function cardioMinutes({ exercise, distanceKm, minutes }, history) {
@@ -86,7 +98,7 @@ function nextRunWalk(state, name, sessions, how, today) {
   const level = Math.max(...(normal.length ? normal : sessions).slice(-6).map(levelOf));
   const there = normal.filter(session => levelOf(session) === level);
   const result = (change, index, most, why) => ({
-    exercise: name, ...runParts(Math.max(0, Math.min(runWalk.length - 1, index)), most), change, why: why + ' Start and finish with five minutes of walking. In the running parts they should still be able to talk.', lastTime: describeCardio(last),
+    exercise: name, ...runParts(Math.max(0, Math.min(runWalk.length - 1, index)), most), change, why: why + ' Start and finish with five minutes of walking. In the running parts they should still be able to talk.', lastTime: describeCardio(last, name),
   });
   const longest = 'They run ' + clock(runWalk[level][0] * 60) + ' at a time now. ';
   const hurt = state.log.pain.some(({ day, exercise }) => exercise && exerciseKey(exercise) === exerciseKey(name) && day >= last.day && ago(day) <= 42);
@@ -95,6 +107,7 @@ function nextRunWalk(state, name, sessions, how, today) {
   if (easeReason(how)) return result('down', level - 1, 4, easeReason(how) + ', so keep it short.');
   const pattern = patternFor(painPatterns(state, how.now), name);
   if (pattern) return { ...result('same', level - 1, 5, pattern.summary + ' It doesn’t go up for now.'), painPattern: pattern.area };
+  if (trainingCare(state.limits).pacing) return result('same', level - 1, 3, 'Well within what they can do. Stop before they feel tired, and ask how the next two days were.');
   if (coachingContext(state).limits.careful) return result('same', level, last.sets.length, 'It doesn’t go up while a health condition is saved. Follow the care team’s advice.');
   if (last.felt === 'hard') return result('same', level, Infinity, longest + 'The last one felt hard, so do this once more.');
   const rounds = runWalk[level][2];
@@ -104,6 +117,8 @@ function nextRunWalk(state, name, sessions, how, today) {
   if (there.length >= 3 || (there.length >= 2 && ago(there[0].day) >= 6)) return result('up', level + 1, Infinity, longest + (runWalk[level + 1]?.[1] === 0 ? 'Time to try it in one go, slowly. Walking for a minute is fine if they need it.' : 'Time for the next step: longer runs, fewer breaks.'));
   return result('same', level, Infinity, longest + 'Do this ' + (there.length > 1 ? 'once' : 'twice') + ' more before the next step.');
 }
+
+const goalMet = ({ distanceKm, minutes }, sessions) => sessions.some(({ longestKm, seconds, distanceKm: done }) => longestKm >= distanceKm && (!minutes || (seconds && seconds / done * distanceKm <= minutes * 60)));
 
 // What to do next: longer about once a week, shorter and easy in between. asked is what their own program says.
 function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) {
@@ -142,7 +157,7 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   const unit = byDistance ? 'km' : 'minutes';
   const size = value => (!byDistance ? Math.max(5, Math.round(value)) : step < 0.1 ? Math.max(0.05, hundredths(Math.round(value * 20) / 20)) : Math.max(0.2, Math.round(value * 10) / 10));
   const result = (change, value, why, extra = {}) => ({
-    exercise: name, ...(byDistance ? { distanceKm: size(value) } : { minutes: size(value) }), change, why, lastTime: describeCardio(last), ...extra,
+    exercise: name, ...(byDistance ? { distanceKm: size(value) } : { minutes: size(value) }), change, why, lastTime: describeCardio(last, name), ...extra,
   });
   if (!wants && cardioKind(name) === 'running' && onBreaks(last) && usable.every(session => longestRun(session) < 15 * 60)) return nextRunWalk(state, name, history.slice(-12), { ...how, now }, today);
   const longest = 'Their longest lately is ' + size(best) + ' ' + unit + '. ';
@@ -152,13 +167,20 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   if (pain) return result('down', best * 0.5, 'It hurt on ' + pain.day + ', so do about half, easy, and stop if it comes back.');
   const away = ago(last.day);
   if (away >= 14) return result('down', best * (away >= 56 ? 0.4 : away >= 28 ? 0.6 : 0.8), 'It’s been ' + Math.floor(away / 7) + ' weeks. Start shorter and easy; it comes back quickly.');
-  if (easeReason(how)) return result('down', best * 0.6, easeReason(how) + ', so keep it short and easy.');
+  if (easeReason(how)) return result('down', best * (how.ease === 'taper' && best > 15 && eventPhase(state, today)?.left <= 7 ? 0.35 : 0.6), easeReason(how) + ', so keep it short and easy.');
   const pattern = patternFor(painPatterns(state, now), name);
   if (pattern) return result('same', best * 0.8, pattern.summary + ' Keep it easy or swap it. It doesn’t go up for now.', { painPattern: pattern.area });
+  if (trainingCare(state.limits).pacing) return result('same', best * 0.6, 'Well within what they can do. Stop before they feel tired, and ask how the next two days were. It only goes up when their good days stay good.');
   if (coachingContext(state).limits.careful) {
     return result('same', best * 0.8, 'It doesn’t go up while a health condition is saved. Follow the care team’s advice.');
   }
 
+  // Regular runners with a race or a time get a real running week. Once the goal time is run, it's time to celebrate instead.
+  if (!wants && byDistance && cardioKind(name) === 'running' && !goalMet(goal, recent) && runsOften(usable, today, goal, coachProfile(state).plan?.experience)) {
+    const from = dayNumber(today) - 21;
+    const runsAWeek = Math.max(goal.days ?? 0, Math.round(usable.filter(({ day }) => dayNumber(day) > from).length / 3));
+    return { exercise: name, ...nextRun({ sessions: usable, today, goal, runsAWeek, best, startedOn: liveGoals(state).find(({ plan }) => plan.cardio)?.startedOn }), lastTime: describeCardio(last, name) };
+  }
   const planned = wants && (byDistance ? wants.distanceKm : wants.minutes);
   if (planned && best >= planned * 0.95) return result('same', planned, longest + 'This is what their program says.');
   const wanted = byDistance ? goal.distanceKm : goal.minutes;
@@ -220,7 +242,8 @@ export function nextCardio(state, name, options = {}) {
   if (first) return { ...planCardio(state, 'Walking', options), insteadOf: name, walkFirst: first.why };
   const running = cardioKind(name) === 'walking' && !cardioGoal(state, name) && goalCardios(state).find(({ activity }) => walkFirst(state, activity, today));
   const load = withHill(state, name, planCardio(state, name, options), today);
-  return running ? { ...load, walkFirst: walkFirst(state, running.activity, today).why } : load;
+  if (running) return { ...load, walkFirst: walkFirst(state, running.activity, today).why };
+  return ['swimming', 'rowing machine'].includes(cardioKind(name)) && load.distanceKm ? { ...load, metres: Math.round(load.distanceKm * 1000) } : load;
 }
 
 const names = workouts => [...new Map(workouts.flatMap(({ exercises }) => exercises.map(({ name }) => [exerciseKey(name), name]))).values()];
@@ -234,11 +257,11 @@ export function cardioProgress(state, workouts, exercise) {
       const quickest = paced.length && paced.reduce((best, session) => (session.seconds / session.distanceKm < best.seconds / best.distanceKm ? session : best));
       const far = sessions.some(({ distanceKm }) => distanceKm) ? 'distanceKm' : 'seconds';
       return {
-        activity: name, sessions: sessions.length, from: describeCardio(sessions[0]), now: describeCardio(sessions.at(-1)),
-        longest: describeCardio(sessions.reduce((best, session) => (session[far] > best[far] ? session : best))),
-        ...(paced.length > 1 ? { fastest: describeCardio(quickest) } : {}),
+        activity: name, sessions: sessions.length, from: describeCardio(sessions[0], name), now: describeCardio(sessions.at(-1), name),
+        longest: describeCardio(sessions.reduce((best, session) => (session[far] > best[far] ? session : best)), name),
+        ...(paced.length > 1 ? { fastest: describeCardio(quickest, name) } : {}),
         ...(sessions.some(({ distanceKm }) => distanceKm) ? { totalKm: hundredths(sum(sessions.map(({ distanceKm }) => distanceKm))) } : {}),
-        ...(exercise ? { history: sessions.slice(-30).map(describeCardio) } : {}),
+        ...(exercise ? { history: sessions.slice(-30).map(session => describeCardio(session, name)) } : {}),
       };
     });
 }
@@ -260,7 +283,7 @@ export function cardioImprovements(state, workout, earlier) {
     if (now.longestKm > best('longestKm') && best('longestKm')) return [name + ': ' + now.longestKm + ' km, the furthest yet (was ' + best('longestKm') + ' km)'];
     const same = past.filter(({ distanceKm, seconds }) => seconds && distanceKm && Math.abs(distanceKm - now.distanceKm) <= now.distanceKm * 0.05);
     const quickest = Math.min(...same.map(({ distanceKm, seconds }) => seconds / distanceKm));
-    if (now.distanceKm && now.seconds && now.seconds / now.distanceKm < quickest * 0.99 && same.length) return [name + ': ' + clock(now.seconds / now.distanceKm) + ' per km, the fastest over this distance'];
+    if (now.distanceKm && now.seconds && now.seconds / now.distanceKm < quickest * 0.99 && same.length) return [name + ': ' + paceWords(name, now.distanceKm, now.seconds) + ', the fastest over this distance'];
     if (!now.distanceKm && now.longestSeconds > best('longestSeconds')) return [name + ': ' + clock(now.longestSeconds) + ', the longest yet'];
     return [];
   });

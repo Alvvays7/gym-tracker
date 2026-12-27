@@ -278,7 +278,7 @@ test('backups follow every change, and restoring keeps newer safety limits', t =
   const [home, other, folder] = ['home', 'other', 'cloud'].map(name => join(root, name));
   for (const path of [home, other, folder]) mkdirSync(path);
   const state = person();
-  const data = () => ({ version: 12, ...state });
+  const data = () => ({ version: 13, ...state });
   assert.equal(backupStatus(home), null);
   backUp(home, data(), at(1));
   assert.deepEqual(readdirSync(folder), []);

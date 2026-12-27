@@ -10,6 +10,10 @@ const conditions = {
   'heart attack or stroke': { stop: true, words: /\bheart attacks?\b|\bcardiac arrest\b|\b(?:had|have had|survived|after|since) (?:a|my|two) (?:mini[- ]?|small |minor )?strokes?\b|\bstroke survivor\b/, tip: 'heart' },
   'chest pain or fainting': { stop: true, words: /\b(?:pain|tightness|pressure) in my chest\b|\bchest (?:pains?|tightness)\b|\bfaint(?:ed|ing)?\b(?! (?:line|smell|pulse))|\b(?:black(?:ed|ing)? ?out|pass(?:ed|ing)? out)\b[^.]*\b(?:train\w*|exercis\w*|work\w*|squat\w*|gym|lift\w*|run\w*)\b/, tip: 'heart' },
   'recent surgery': { stop: true, words: new RegExp('\\b' + operation + '\\b[^.]{0,25}\\b' + recent + '\\b|\\b(?:just had|recovering from|' + recent + ')\\b[^.]{0,25}\\b' + operation + '\\b'), tip: 'surgery' },
+  concussion: { stop: true, words: /\bconcuss\w*\b|\b(?:hit|banged|bumped|knocked) my head\b[^.]*\b(?:dizz\w*|headaches?|nause\w*|sick|vomit\w*|threw up|blurr\w*|foggy|confused|memory|light hurts)\b/, tip: 'concussion' },
+  'blood clot': { stop: true, words: /\bblood clots?\b|\bdvt\b|\bthrombosis\b|\bpulmonary embolism\b|\bclot in my (?:leg|lung|arm)s?\b/, tip: 'clot' },
+  'cancer treatment': { stop: true, words: /\bchemo(?:therapy)?\b|\bradiotherapy\b|\bradiation (?:therapy|treatment)\b|\b(?:cancer treatment|treatment for \w* ?cancer|immunotherapy)\b|\b(?:have|got|with|fighting) (?:\w+ ){0,2}(?:cancer|leuk(?:a)?emia|lymphoma)\b/, tip: 'cancer' },
+  'long covid or ME': { pace: true, words: /\b(?:long|post)[- ]?(?:covid|haul\w*)\b|\bchronic fatigue\b|\bme ?\/ ?cfs\b|\bcfs\b|\bmyalgic\b|\bpost-?exertional\b|\bpostviral fatigue\b|\bpost-viral fatigue\b/, tip: 'pace' },
   pregnancy: { words: /\bpregnan\w*\b/, tip: 'pregnancy' },
   'after birth': { gentle: true, words: /\bpost-?partum\b|\bgave birth\b|\bgiven birth\b|\bhad (?:a|my|our) (?:\w+ )?baby\b/, tip: 'birth' },
   'heart condition': { words: /\bheart (?:disease|condition|problems?|failure|surgery|murmur)\b|\b(?:angina|arrhythmia|a-?fib|atrial fibrillation|cardiomyopathy|aneurysm|pacemaker|heart stents?|beta[- ]?blockers?)\b/, tip: 'heart' },
@@ -19,6 +23,7 @@ const conditions = {
   asthma: { light: true, words: /\basthma(?:tic)?\b/, tip: 'asthma' },
   diabetes: { light: true, words: /\bdiabet\w*\b/, tip: 'sugar' },
   'weight-loss medicine': { light: true, words: /\b(?:ozempic|wegovy|mounjaro|zepbound|semaglutide|tirzepatide|liraglutide|saxenda|glp-?1)\b/, tip: 'medicine' },
+  'performance drugs': { light: true, words: /\b(?:anabolic|steroid cycle|on steroids|take steroids|taking steroids|trenbolone|tren|dianabol|dbol|winstrol|anavar|deca|sarms?|clenbuterol|clen|dnp|growth hormone|hgh)\b/, tip: 'drugs' },
   other: { tip: 'other' },
 };
 export const conditionTypes = Object.keys(conditions);
@@ -27,6 +32,10 @@ const breathe = 'Breathe out on the hard part and never hold the breath. Warm up
 const tips = {
   heart: 'Ask what their doctor said about exercise. With beta blockers the pulse stays low, so go by how hard it feels. ' + breathe,
   surgery: 'Follow the surgeon’s limits on lifting. Stop if the wound hurts, pulls, or bleeds.',
+  concussion: 'Rest for a day or two, then easy walking and daily life as long as it doesn’t bring symptoms back. No lifting, running, or sport until they feel normal and a doctor has said yes. A headache that gets worse, vomiting, confusion, fits, or being hard to wake is an emergency.',
+  clot: 'Exercise can move a clot, so nothing until their doctor says what’s safe. Sudden breathlessness, chest pain, or coughing blood is an emergency. On blood thinners, avoid anything with a risk of falls or knocks.',
+  cancer: 'Moving gently often helps during treatment, but their cancer team decides what and when. On bad days, a short walk or nothing is right. With low blood counts they should stay out of crowded gyms, and with a line in the arm or chest, ask before any lifting with that side. Never suggest eating less.',
+  pace: 'Doing too much can make them worse a day or two later, so this isn’t about pushing through or adding a little each week. Stop while there’s still energy left, keep days off between, and ask how the next two days were. After a crash, do clearly less or nothing. On a bad day, rest is the plan. Their doctor should know if it’s getting worse.',
   pregnancy: 'Nothing flat on the back for long, especially after 16 weeks, and nothing with a risk of falling or a knock to the bump. They should always be able to talk. Stop for bleeding, dizziness, strong pain, or feeling unwell, and call the midwife or doctor.',
   birth: 'Start with walking, breathing, and pelvic floor work. Heavier training usually waits for the postnatal check. Stop for bleeding, pain, or a heavy feeling in the pelvis.',
   pressure: 'If it isn’t under control, ask them to see a doctor before lifting. ' + breathe,
@@ -35,6 +44,7 @@ const tips = {
   asthma: 'Warm up slowly and for longer, and keep the reliever inhaler within reach. Stop if they wheeze or can’t speak in sentences.',
   sugar: 'Training can lower blood sugar for hours. If they use insulin or tablets that lower it, ask what their care team said about checking it and about eating around training, and keep something sweet nearby.',
   medicine: 'They may eat very little, so protein and lifting matter more to keep muscle. Never add a bigger deficit on top. If they feel weak, dizzy, or can’t keep food down, ask them to call their doctor.',
+  drugs: 'Never help with doses, cycles, sources, or how to combine them. Don’t judge. Say once that they can harm the heart, liver, hormones, and mood, and that DNP and insulin for muscle have killed people. Suggest blood tests and an honest talk with a doctor, who is there to help and not to judge, and never stopping suddenly alone. Chest pain, fainting, or a pounding heart is an emergency.',
   other: 'Ask what their doctor said about exercise and follow that.',
 };
 
@@ -65,7 +75,9 @@ export function trainingCare(limits) {
   const careful = limits.some(limit => { const name = conditionOf(limit); return name && !conditions[name].light && (conditions[name].stop || !limit.cleared); });
   // Until the check after birth, there's only gentle movement.
   const gentle = limits.some(limit => conditions[conditionOf(limit)]?.gentle && !limit.cleared);
-  return { conditions: found, careful, gentle, stopped: limits.filter(stopsTraining).map(conditionOf), tips: [...new Set(found.map(name => tips[conditions[name].tip]))] };
+  // With long Covid or ME, doing too much shows a day or two later, so sessions stay small.
+  const pacing = limits.some(limit => conditions[conditionOf(limit)]?.pace && !limit.cleared);
+  return { conditions: found, careful, gentle, pacing, stopped: limits.filter(stopsTraining).map(conditionOf), tips: [...new Set(found.map(name => tips[conditions[name].tip]))] };
 }
 
 const onBack = /\b(?:bench press|floor press|glute bridges?|hip thrusts?|dead bugs?|sit[- ]?ups?|crunch(?:es)?|skull ?crushers?|pull[- ]?overs?|leg raises?|lying|(?:chest|dumbbell|db) fl(?:y|ye|yes|ies))\b/i;
