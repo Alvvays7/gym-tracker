@@ -20,10 +20,11 @@ const kinds = {
 const kindOf = name => kinds[cardioKind(name)] ?? { step: 0.2, pace: 7 };
 export const cardioStep = name => kindOf(name).step;
 
+const cardioGoal = (state, name) => { const { plan } = coachProfile(state); return (plan?.cardios ?? [plan?.cardio ?? []].flat()).find(({ activity }) => exerciseKey(activity) === exerciseKey(name)); };
+
 // The goal can be any activity, such as skipping rope or football.
 export const isCardio = (state, name) => {
-  const target = coachProfile(state).plan?.cardio;
-  return Boolean(cardioKind(name)) || Boolean(target && exerciseKey(target.activity) === exerciseKey(name)) || Boolean(sportNamed(state, name));
+  return Boolean(cardioKind(name)) || Boolean(cardioGoal(state, name)) || Boolean(sportNamed(state, name));
 };
 
 export function clock(seconds) {
@@ -68,8 +69,7 @@ export function nextCardio(state, name, { now = new Date(), asked = {}, ...how }
   const today = dayKey(now);
   const ago = day => dayNumber(today) - dayNumber(day);
   const history = cardioHistory(state.log.workouts, name, today);
-  const target = coachProfile(state).plan?.cardio;
-  const goal = target && exerciseKey(target.activity) === exerciseKey(name) ? target : {};
+  const goal = cardioGoal(state, name) ?? {};
   const wants = asked.distanceKm || asked.minutes ? asked : null;
   if (!history.length) {
     const easy = easeReason(how) ? 0.6 : 1;
@@ -113,8 +113,8 @@ export function nextCardio(state, name, { now = new Date(), asked = {}, ...how }
   if (easeReason(how)) return result('down', best * 0.6, easeReason(how) + ', so keep it short and easy.');
   const pattern = patternFor(painPatterns(state, now), name);
   if (pattern) return result('same', best * 0.8, pattern.summary + ' Keep it easy or swap it. It doesn’t go up for now.', { painPattern: pattern.area });
-  if (coachingContext(state).limits.reports.some(({ kind, text }) => kind === 'health' && /\b(?:pregnan\w*|post-?partum|heart)\b/i.test(text))) {
-    return result('same', best * 0.8, 'It doesn’t go up while a pregnancy or heart condition is saved. Follow the care team’s advice.');
+  if (coachingContext(state).limits.careful) {
+    return result('same', best * 0.8, 'It doesn’t go up while a health condition is saved. Follow the care team’s advice.');
   }
 
   const planned = wants && (byDistance ? wants.distanceKm : wants.minutes);

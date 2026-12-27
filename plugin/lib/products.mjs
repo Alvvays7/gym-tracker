@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readCode } from './barcode-number.js';
+import { allergensIn } from './allergies.mjs';
 import { hiddenNumbers, hidesNumbers } from './coaching.mjs';
 import { nutrients } from './meal-foods.js';
 import { dayKey } from './planner.js';
@@ -45,8 +46,10 @@ function productChecks({ barcode, amount, unit, calories, protein, carbs, fat })
 }
 
 function show(state, { id, ...product }, saved) {
-  if (hidesNumbers(state)) return { found: true, product: { ...(saved ? { productId: id } : {}), name: product.name, barcode: product.barcode }, check: [], notices: [hiddenNumbers] };
-  return { found: true, product: { ...(saved ? { productId: id } : {}), ...product }, check: productChecks(product) };
+  const risky = allergensIn(state, [product.name]);
+  const danger = risky.length ? ['This may contain ' + risky.join(' and ') + ', and they’re allergic to that. Ask them to read the ingredients.'] : [];
+  if (hidesNumbers(state)) return { found: true, product: { ...(saved ? { productId: id } : {}), name: product.name, barcode: product.barcode }, check: danger, notices: [hiddenNumbers] };
+  return { found: true, product: { ...(saved ? { productId: id } : {}), ...product }, check: [...danger, ...productChecks(product)] };
 }
 
 const plain = value => value.trim().toLowerCase().replace(/\s+/g, ' ');

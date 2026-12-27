@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { canBeCleared, conditionTypes, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
-import { allowedMoves, calorieTarget, dayKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
+import { allowedMoves, calorieTarget, dayKey, exerciseKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
 import { bodyAreas, choice, flag, integer, list, isRecord as record, number, object, problem, string, text, tool } from './schema.mjs';
 import { weekdays } from './progress.js';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
 const groups = Object.keys(movementGroups);
-const limitTypes = ['injury', 'movement', 'health', 'underweight'];
+const limitTypes = ['injury', 'movement', 'health', 'condition', 'underweight'];
 const careTypes = [null, 'young', 'medical', 'eating'];
 
 const detailFields = {
@@ -19,12 +20,13 @@ const sport = object({ name: text(60), weekdays: list(choice(weekdays), 1, 7), m
 const listFields = {
   trainingDays: { ...list(choice(weekdays), 0, 7), description: 'The weekdays they can train, only if they named days.' },
   avoid: { ...list(text(80), 0, 30), description: 'Exercises they never want, such as leg press. For pain or injuries use report_limit instead.' },
+  allergies: { ...list(text(60), 0, 20), description: 'Foods they’re allergic to or can’t tolerate, one each in plain English, such as peanuts, milk, or gluten. Not dislikes.' },
   sports: { ...list(sport, 0, 8), description: 'Regular matches, team training, or classes next to the gym. hard means it tires them out, and legs means it works the legs. Log them under the same name.' },
 };
 const targetFields = { steps: integer(1000, 40_000), waterMl: integer(500, 5000), sleepHours: number(5, 12) };
 const dailyTargets = { ...object(targetFields), description: 'Daily targets for steps, water in ml, or sleep, only if they want them. An empty object removes them.' };
 const planFields = {
-  reason: { type: 'string' }, calories: { type: 'number' }, protein: { type: 'number' }, sets: { type: 'number' },
+  reason: { type: 'string' }, calories: { type: 'number', description: 'Percent above or below maintenance, from -20 to 15, such as -15 to lose fat. Never kcal.' }, protein: { type: 'number' }, sets: { type: 'number' },
   reps: { type: 'array', items: { type: 'number' } }, rest: { type: 'number' },
   focus: { type: 'array', items: string }, equipment: string, experience: string, track: string,
   habits: { type: 'array', items: string }, by: { type: ['string', 'null'], description: 'Target date, like 2027-06-01. Milestones are only kept when there is one.' },
@@ -52,9 +54,9 @@ export const coachingTools = [
     object({ goalIds: list(string, 1, 3) }, ['goalIds'])),
   tool('finish_goal', 'Close a goal once the user agrees: reached, or stopped if they no longer want it. It stays in their history. goalId is the main goal unless given. Then ask what’s next.',
     object({ goalId: string, result: choice(['reached', 'stopped']), note: text(300) }, ['result'])),
-  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
+  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. health also holds food, for pregnancy, eating disorders, diabetes, or kidney or heart disease. condition is for anything else that affects training only, such as high blood pressure, a past heart attack, fainting, recent surgery, weak bones, a hernia, asthma, or weight-loss medicine. For both, name the condition. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
     object({
-      text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: choice(bodyAreas), exercise: string,
+      text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: choice(bodyAreas), exercise: string, condition: choice(conditionTypes),
     }, ['text', 'kind'])),
   tool('clear_limit', 'Clear one limit by ID. Quote the user’s own explicit request to clear it or resume the affected activity.',
     object({ limitId: string, text: string }, ['limitId', 'text']), true),
@@ -90,12 +92,15 @@ export function validState(state) {
     Array.isArray(state.alsoActive) && new Set([state.activeGoalId, ...state.alsoActive]).size === state.alsoActive.length + 1 &&
     state.alsoActive.every(id => state.goals.some(goal => goal.id === id)) &&
     Array.isArray(state.limits) && state.limits.every(limit => record(limit) && nonempty(limit.id) &&
-      nonempty(limit.text) && day(limit.reportedOn) && limitTypes.includes(limit.kind) && careTypes.includes(limit.care) && validGroups(limit.blockedGroups));
+      nonempty(limit.text) && day(limit.reportedOn) && limitTypes.includes(limit.kind) && careTypes.includes(limit.care) && validGroups(limit.blockedGroups) &&
+      (limit.condition === undefined || conditionTypes.includes(limit.condition)));
 }
 
 function restrictions({ details, limits }) {
   return {
-    trainingPaused: limits.some(limit => limit.kind === 'injury'),
+    trainingPaused: limits.some(limit => limit.kind === 'injury' || stopsTraining(limit)),
+    // Trains, but carefully: weights stay where they are and every set stops early.
+    careful: trainingCare(limits).careful,
     blockedGroups: [...new Set(limits.flatMap(limit => limit.blockedGroups))],
     foodHold: details.age < 18 || limits.some(limit => limit.kind === 'health'),
     underweight: isUnderweight(details) || limits.some(limit => limit.kind === 'underweight'),
@@ -138,9 +143,11 @@ function mergedPlan(state, limits) {
   if (!plan) return null;
   const add = key => [...new Set([plan, ...others].flatMap(each => each[key]))];
   const first = key => { const found = [plan, ...others].find(each => each[key]); return found ? { [key]: found[key] } : {}; };
+  // Someone training for two sports needs days for both.
+  const cardios = [plan, ...others].flatMap(({ cardio }) => cardio ?? []).filter(({ activity }, index, all) => all.findIndex(other => exerciseKey(other.activity) === exerciseKey(activity)) === index);
   return others.length ? {
     ...plan, protein: Math.max(plan.protein, ...others.map(({ protein }) => protein)), focus: add('focus').slice(0, 4), habits: add('habits'),
-    ...first('cardio'), ...first('targetLift'), ...first('targetWeight'),
+    ...first('cardio'), ...(cardios.length > 1 ? { cardios } : {}), ...first('targetLift'), ...first('targetWeight'),
   } : plan;
 }
 
@@ -168,6 +175,9 @@ export function coachProfile(state) {
   };
 }
 
+const waitForDoctor = ({ stopped }) => 'Training waits until a doctor has cleared them, because of: ' + stopped.join(', ') + '. Ask if that has happened.';
+export const whyPaused = state => { const care = trainingCare(state.limits); return care.stopped.length ? waitForDoctor(care) : 'Training is paused because of a reported injury.'; };
+
 export function coachingContext(state) {
   const goal = activeGoal(state);
   const limits = restrictions(state);
@@ -182,14 +192,17 @@ export function coachingContext(state) {
   const notices = [];
   if (limits.foodHold) notices.push('Food is held at maintenance. Follow any nutrition advice from your care team.');
   if (limits.underweight) notices.push('The calorie plan excludes a deficit because your weight is below the screening range or you reported being underweight.');
-  if (limits.trainingPaused) notices.push('Training is paused until you clearly ask to resume.');
+  const care = trainingCare(state.limits);
+  if (care.stopped.length) notices.push(waitForDoctor(care));
+  if (state.limits.some(({ kind }) => kind === 'injury')) notices.push('Training is paused until you clearly ask to resume.');
+  if (care.tips.length) notices.push('Because of ' + care.conditions.join(' and ') + ': ' + care.tips.join(' '));
   if (limits.blockedGroups.length) notices.push('Avoid these movement groups: ' + limits.blockedGroups.map(group => movementGroups[group]).join(', ') + '.');
 
   // Free-text plan fields can contain exercise or diet instructions that the server cannot filter reliably.
   // A pause is temporary, so everything hides. Lasting limits keep habits and milestones, which are the goal itself.
   if (plan && limits.trainingPaused) {
     milestones = [];
-    plan = { ...plan, reason: '', habits: [], sets: null, reps: null, rest: null, focus: [], ...(plan.cardio ? { cardio: null } : {}), ...(plan.targetLift ? { targetLift: null } : {}), ...(plan.practice ? { practice: null } : {}) };
+    plan = { ...plan, reason: '', habits: [], sets: null, reps: null, rest: null, focus: [], ...(plan.cardio ? { cardio: null } : {}), ...(plan.cardios ? { cardios: null } : {}), ...(plan.targetLift ? { targetLift: null } : {}), ...(plan.practice ? { practice: null } : {}) };
     notices.push('Plan notes, habits, and milestones are hidden while training is paused.');
   } else if (plan && notices.length) {
     if (limits.foodHold || limits.underweight) {
@@ -217,14 +230,15 @@ export function coachingContext(state) {
   };
 }
 
-function addLimit(state, kind, text, blockedGroups = [], care = null) {
+function addLimit(state, kind, text, blockedGroups = [], care = null, condition = null, area) {
   const existing = state.limits.find(limit => limit.kind === kind && limit.text === text);
   if (existing) {
     existing.blockedGroups = [...new Set([...existing.blockedGroups, ...blockedGroups])];
+    if (condition) existing.condition = condition;
     return existing.id;
   }
   const id = randomUUID();
-  state.limits.push({ id, kind, text, blockedGroups: [...new Set(blockedGroups)], care, reportedOn: dayKey() });
+  state.limits.push({ id, kind, text, blockedGroups: [...new Set(blockedGroups)], care, reportedOn: dayKey(), ...(condition ? { condition } : {}), ...(area ? { area } : {}) });
   return id;
 }
 
@@ -232,14 +246,17 @@ const injuryWords = /\bi (?:just |recently )?(?:hurt|injured|sprained|strained|t
 const underweightWords = /\bi(?:['’]m| am) (?:currently |still |clinically )?underweight\b/i;
 
 // "I tore my ACL in 2015" is history. The AI can still report it if it matters now.
-const pastWords = /\b(?:years? ago|in (?:19|20)\d\d|(?:fully|completely) (?:healed|recovered)|used to)\b/i;
+const pastWords = /\b(?:years? ago|in (?:19|20)\d\d|(?:fully|completely) (?:healed|recovered)|used to|as a (?:child|kid|teenager)|when i was (?:young|little|a (?:child|kid|teenager)))\b/i;
 
-export function recordLimits(state, text, kind, blockedGroups = []) {
+export function recordLimits(state, text, kind, blockedGroups = [], named = null, area) {
   const care = needsCare(text);
+  const condition = named ?? readCondition(text) ?? (kind === 'condition' ? 'other' : null);
+  const food = kind === 'health' || care || ['pregnancy', 'after birth'].includes(condition);
   const ids = [];
-  if (kind === 'injury' || (injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups));
+  if (kind === 'injury' || (injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups, null, null, area));
   else if (blockedGroups.length) ids.push(addLimit(state, 'movement', text, blockedGroups));
-  if (kind === 'health' || care) ids.push(addLimit(state, 'health', text, [], care));
+  if (food) ids.push(addLimit(state, 'health', text, [], care ?? (condition === 'pregnancy' || condition === 'after birth' ? 'medical' : null), condition));
+  else if (condition) ids.push(addLimit(state, 'condition', text, [], null, condition));
   if (kind === 'underweight' || underweightWords.test(text)) ids.push(addLimit(state, 'underweight', text));
   return ids;
 }
@@ -251,6 +268,8 @@ function adjustments(asked, saved) {
 }
 
 function saveGoal(state, { text, goalId, plan, alongside = false }) {
+  // Someone losing fat would end up eating more if 1900 were read as a percentage.
+  if (typeof plan.calories === 'number' && plan.calories && (Math.abs(plan.calories) < 1 || plan.calories > 25 || plan.calories < -40)) throw new Error('plan.calories is a percentage of maintenance, from -20 to 15, not kcal or a fraction. For slow fat loss use -10 to -15, and 0 to stay the same.');
   const goal = goalId ? state.goals.find(goal => goal.id === goalId) : null;
   if (goalId && !goal) throw new Error('That goal ID was never saved.');
   const words = text.trim();
@@ -315,9 +334,51 @@ function confirmsClear(text) {
   return words.split(/\s+/).length >= 3 || /[^\p{Script=Latin}\s\p{P}]{6,}/u.test(words);
 }
 
+const part = '(?:ankle|foot|feet|toe|knee|hip|groin|back|shoulder|neck|elbow|wrist|hand|finger|thumb|arm|leg|calf|hamstring|quad|chest|rib|shin|achilles)s?';
+const which = '(?:my |the )?(?:left |right |lower |upper |sore |bad |injured |hurt |sprained )*' + part;
+const elsewhere = /\b(?:upper body|lower body|the rest|everything else|(?:my )?other (?:arm|leg|side|muscles?|parts?|exercises?)|around (?:it|my|the))\b/;
+const aroundIt = [
+  /\bstill (?=(?:want|would|like|love|hope|plan|train|work|lift|exercise|do|go|be able)\b)/g,
+  new RegExp('\\b(?:just |but |only )*(?:not|without|except|avoiding|excluding|skipping|nothing (?:with|for|on)|no) (?:(?:with|using|use|on|for|loading|training|working) )?' + which + '\\b', 'g'),
+  new RegExp("\\b(?:don't|do not|won't|will not) (?:want to )?(?:use|load|train|work|touch) " + which + '\\b', 'g'),
+];
+const soreSpot = new RegExp('\\b' + which + ' (?:still |really |just )*(?:hurts?|aches?|is (?:still )?(?:sore|hurting|painful|injured|sprained))\\b', 'g');
+
+// “I want to keep training, just not my ankle” is a clear wish, even though it says not.
+function trainsAround(text) {
+  if (typeof text !== 'string') return false;
+  const plain = text.toLowerCase().replace(/’/g, "'");
+  const words = aroundIt.reduce((rest, pattern) => rest.replace(pattern, ' '), elsewhere.test(plain) ? plain.replace(soreSpot, ' ') : plain);
+  return (words !== plain || elsewhere.test(plain)) && confirmsClear(words);
+}
+
+// What to keep off an injured spot when nobody named the movements.
+const spots = [
+  [/\b(?:ankle|foot|feet|toe|knee|calf|shin|achilles|quad)s?\b/i, ['knees', 'impact']], [/\b(?:hip|groin|leg|hamstring)s?\b/i, ['knees', 'back', 'impact']],
+  [/\bback\b/i, ['back', 'impact']], [/\b(?:shoulder|chest|rib)s?\b/i, ['shoulders']], [/\b(?:neck|elbow|wrist|hand|finger|thumb|arm)s?\b/i, ['shoulders', 'back']],
+];
+const groupsAround = ({ area = '', text }) => (spots.find(([pattern]) => pattern.test(area)) ?? spots.find(([pattern]) => pattern.test(text)))?.[1] ?? [];
+
+const doctor = /\b(?:doctors?|dr|gp|physician|cardiologist|surgeon|midwife|consultant|specialist|physio\w*|physical therapist|nurse|rehab\w*|hospital)\b/;
+// A doctor's no, in the languages people are most likely to use besides English.
+const refusal = /\b(?:nicht|kein\w*|nein|pas|non|nunca|jamais|niet|geen|nahi|nahin|nahee)\b|नहीं|मत|मना/;
+const doctorElsewhere = /arzt|ärztin|m[eé]dic[oa]|doctora|médecin|docteur|dottor|hebamme|डॉक्टर/;
+const goAhead = /\b(?:clear(?:ed|s)|all[- ]?clear|green light|go[- ]?ahead|approv\w+|allow\w*|signed (?:me )?off|(?:said|says) (?:it's|it is|that's|i'm|i am|i can|yes|ok|okay|fine)|happy (?:for|with))\b/;
+
+// After a heart attack or an operation, wanting to train isn't enough. A doctor has to have said yes.
+function clearedByDoctor(text) {
+  const words = recovered.reduce((rest, pattern) => rest.replace(pattern, ' '), text.trim().toLowerCase().replace(/’/g, "'"));
+  if (doubt.test(words) || refusal.test(words)) return false;
+  return english.test(words) || intent.test(words) || /\b(?:said|says|told|wait|cleared)\b/.test(words) ? (doctor.test(words) || doctorElsewhere.test(words)) && (goAhead.test(words) || intent.test(words)) : confirmsClear(text);
+}
+
 function requireClear(state, limit, text) {
-  if (!confirmsClear(text)) throw new Error(limit.kind === 'injury'
-    ? 'Ask the user to explicitly say they want to resume training.'
+  if (stopsTraining(limit)) {
+    if (typeof text === 'string' && clearedByDoctor(text)) return;
+    throw new Error('Ask whether a doctor has cleared them to train, and quote their answer. Until then, training waits.');
+  }
+  if (!confirmsClear(text) && !(limit.kind === 'injury' && trainsAround(text))) throw new Error(limit.kind === 'injury'
+    ? 'Ask the user to explicitly say they want to resume training, or to train the rest of the body meanwhile.'
     : 'Ask the user to explicitly say they want to clear this limit.');
   if (limit.care === 'young' && !(state.details.age >= 18)) {
     throw new Error('Food stays at maintenance while the saved information says the user is under 18.');
@@ -382,21 +443,32 @@ export function changeCoaching(state, name, args) {
     }
     case 'report_limit': {
       const { kind, text, blockedGroups = [], exercise } = args;
-      if (!only(args, ['kind', 'text', 'blockedGroups', 'area', 'exercise']) ||
+      if (!only(args, ['kind', 'text', 'blockedGroups', 'area', 'exercise', 'condition']) || (args.condition !== undefined && (!conditionTypes.includes(args.condition) || !['health', 'condition'].includes(kind))) ||
           ['area', 'exercise'].some(key => Object.hasOwn(args, key) && !nonempty(args[key])) || !limitTypes.includes(kind) ||
           !nonempty(text) || !validGroups(blockedGroups) || (kind === 'movement' && !blockedGroups.length)) throw invalidArguments();
-      return { limitIds: recordLimits(state, text.trim(), kind, [...blockedGroups, ...(exercise && kind === 'injury' ? groupsFor(exercise) : [])]) };
+      return { limitIds: recordLimits(state, text.trim(), kind, [...blockedGroups, ...(exercise && kind === 'injury' ? groupsFor(exercise) : [])], args.condition, args.area) };
     }
     case 'clear_limit': {
       if (!only(args, ['limitId', 'text']) || !nonempty(args.limitId) || !nonempty(args.text)) throw invalidArguments();
       const index = state.limits.findIndex(limit => limit.id === args.limitId);
       if (index === -1) return { cleared: false };
       requireClear(state, state.limits[index], args.text);
+      if (stopsTraining(state.limits[index])) {
+        // Cleared to train isn't the same as nothing to look out for.
+        state.limits[index].cleared = dayKey();
+        return { cleared: true, stillCareful: args.limitId, next: 'They can train again, carefully. Weights stay where they are until they ask to clear this too.' };
+      }
+      if (canBeCleared(state.limits[index]) && [doctor, doctorElsewhere].some(pattern => pattern.test(args.text.toLowerCase()))) {
+        state.limits[index].cleared = dayKey();
+        return { cleared: true, stillRemember: args.limitId, next: 'Weights can go up again. The advice for this condition stays.' };
+      }
       const [limit] = state.limits.splice(index, 1);
+      const around = limit.kind === 'injury' && trainsAround(args.text);
+      if (around && !limit.blockedGroups.length) limit.blockedGroups = groupsAround(limit);
       if (limit.kind !== 'injury' || !limit.blockedGroups.length) return { cleared: true };
       // Training again isn't the same as the movement being safe again.
       const stillAvoid = addLimit(state, 'movement', limit.text, limit.blockedGroups);
-      return { cleared: true, stillAvoid };
+      return { cleared: true, stillAvoid, ...(around ? { next: 'They can train the rest of the body. Ask which exercises bother the injured spot, leave those out, and suggest seeing a doctor or physio if it isn’t getting better. If they only want upper body, skip any leg exercise that is still listed.' } : {}) };
     }
     default:
       throw invalidArguments();

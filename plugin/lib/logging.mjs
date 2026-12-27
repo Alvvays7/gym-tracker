@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { allergensIn, mealNames } from './allergies.mjs';
 import { breakOn, storedBreaks } from './breaks.mjs';
 import { cardioImprovements } from './cardio.mjs';
 import { coachingContext, groupsFor, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits } from './coaching.mjs';
@@ -259,12 +260,15 @@ function logMeal(state, args, now) {
   else meals.push(entry);
   meals.sort(byDay);
 
+  const risky = allergensIn(state, mealNames(entry));
+  const danger = risky.length ? ['This may contain ' + risky.join(' and ') + ', and they’re allergic to that. Ask if it did and how they feel. Swelling, trouble breathing, or feeling faint needs emergency help now.'] : [];
   if (hidesNumbers(state)) {
-    return { saved: true, mealId: entry.id, meal: { id: entry.id, day: entry.day, label: entry.label }, check: [], notices: [...coachingContext(state).notices, hidden] };
+    return { saved: true, mealId: entry.id, meal: { id: entry.id, day: entry.day, label: entry.label }, check: danger, notices: [...coachingContext(state).notices, hidden] };
   }
   const { calories, protein, carbs, fat } = entry;
   const fromMacros = [protein, carbs, fat].includes(null) ? null : 4 * protein + 4 * carbs + 9 * fat;
   const check = [
+    ...danger,
     calories !== null && fromMacros !== null && Math.abs(fromMacros - calories) > Math.max(60, calories * 0.25)
       && 'The protein, carbs, and fat add up to about ' + Math.round(fromMacros) + ' kcal, not ' + calories + '. Check them unless it has alcohol or a lot of fibre.',
     calories === null && 'No calories are saved for this meal, so the day’s total is incomplete.',

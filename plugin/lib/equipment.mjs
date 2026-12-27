@@ -1,15 +1,16 @@
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
+import { weekdayOf, weekdays } from './progress.js';
 import { choice, date, list, number, object, problem, text, tool } from './schema.mjs';
 
 export const kinds = ['barbell', 'dumbbells', 'kettlebells', 'cables', 'machines', 'bench', 'pull-up bar', 'dip bars', 'bands'];
 const units = ['kg', 'lb'];
-const fields = { place: text(60), have: list(choice(kinds), 0, kinds.length), heaviestDumbbell: number(1, 200), barWeight: number(2, 40), plates: list(number(0.25, 50), 1, 12), unit: choice(units), until: date };
+const fields = { place: text(60), have: list(choice(kinds), 0, kinds.length), heaviestDumbbell: number(1, 200), barWeight: number(2, 40), plates: list(number(0.25, 50), 1, 12), unit: choice(units), weekdays: list(choice(weekdays), 1, 7), until: date };
 
 export const equipmentTools = [
-  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel, and leave it out for where they usually train. An empty list means bodyweight only. For a home barbell, plates lists the sizes they have, one of each, and barWeight is the empty bar. '
+  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel. When they train in different places on different days, save each place with its weekdays. Otherwise leave both out. An empty list means bodyweight only. For a home barbell, plates lists the sizes they have, one of each, and barWeight is the empty bar. '
     + 'From a photo of a gym, list only what you can clearly see and ask about the rest.', object(fields, ['place', 'have'])),
 ];
-export const storedEquipment = list(object(fields, ['place', 'have']), 0, 2);
+export const storedEquipment = list(object(fields, ['place', 'have']), 0, 9);
 
 export function saveEquipment(state, args, now = new Date()) {
   const found = problem(equipmentTools[0].inputSchema, args);
@@ -17,14 +18,44 @@ export function saveEquipment(state, args, now = new Date()) {
   const { unit = 'kg', ...entry } = args;
   if (entry.until && entry.until < dayKey(now)) throw new Error('That end date has already passed.');
   const kit = { ...entry, have: [...new Set(entry.have)], ...(entry.heaviestDumbbell || entry.barWeight || entry.plates ? { unit } : {}) };
-  // One usual place, and at most one temporary one.
-  state.log.equipment = [...state.log.equipment.filter(({ until }) => Boolean(until) !== Boolean(entry.until)), kit];
-  return { saved: true, equipment: kit };
+  if (entry.until && entry.weekdays) throw new Error('Use until for a temporary place or weekdays for a regular one, not both.');
+  if (kit.weekdays) kit.weekdays = weekdays.filter(name => entry.weekdays.includes(name));
+  // One temporary place, one for any day, and others for their own weekdays. A day has only one place.
+  const kindOf = ({ until, weekdays: on }) => (until ? 'until' : on ? 'days' : 'usual');
+  const replaced = [];
+  const kept = state.log.equipment.flatMap(other => {
+    if (kindOf(kit) === 'until' || kindOf(other) === 'until') return kindOf(kit) === kindOf(other) ? [] : [other];
+    if (samePlace(other, kit.place)) return [];
+    if (kindOf(kit) === 'usual' && kindOf(other) === 'usual') { replaced.push(other.place); return []; }
+    if (kindOf(kit) === 'usual' || kindOf(other) === 'usual') return [other];
+    const left = other.weekdays.filter(name => !kit.weekdays.includes(name));
+    return left.length ? [{ ...other, weekdays: left }] : [];
+  });
+  state.log.equipment = [...kept, kit];
+  return { saved: true, equipment: kit, ...(replaced.length ? { replaced, hint: 'This took the place of ' + replaced.join(', ') + '. If they use both, save each one with its weekdays.' } : {}) };
 }
 
+const samePlace = ({ place }, name) => place.trim().toLowerCase() === name.trim().toLowerCase();
+
 export function currentKit(state, day) {
-  return state.log.equipment.find(({ until }) => until && until >= day) ?? state.log.equipment.find(({ until }) => !until) ?? null;
+  const { equipment } = state.log;
+  const regular = equipment.filter(({ until }) => !until);
+  return equipment.find(({ until }) => until && until >= day) ?? regular.find(({ weekdays: on }) => on?.includes(weekdayOf(day))) ?? regular.find(({ weekdays: on }) => !on)
+    // On a day without a place, a session for the simpler one works anywhere.
+    ?? regular.sort((first, second) => first.have.length - second.have.length)[0] ?? null;
 }
+
+// Today they're somewhere else than usual, so plan as if they always were.
+export function atPlace(state, place, day) {
+  if (!place) return state;
+  const kit = state.log.equipment.find(entry => samePlace(entry, place));
+  if (!kit) throw new Error('No saved place is called ' + place.trim() + '. Saved: ' + (state.log.equipment.map(entry => entry.place).join(', ') || 'none') + '.');
+  const { weekdays: _, ...rest } = kit;
+  return { ...state, log: { ...state.log, equipment: [{ ...rest, until: day }] } };
+}
+
+// With several places, only the best equipped one is trusted to have what its list leaves out.
+export const isLimited = (state, kit) => Boolean(kit?.until) || Boolean(kit && state.log.equipment.some(other => !other.until && other.have.length > kit.have.length));
 
 // What an exercise needs. Null means the name doesn't say, so it's left alone.
 export function needs(name) {
@@ -66,19 +97,21 @@ const fits = (name, have) => (needs(name) ?? []).every(item => have.includes(ite
 
 // Swaps what the place doesn't have or the person never wants, never repeating an exercise and never using one that allow() rejects.
 export function fitEquipment(moves, kit, allow = () => true, unwanted = () => false) {
-  if (!kit && !moves.some(({ name }) => unwanted(name))) return { moves, swapped: [], missing: [] };
+  if (!kit && !moves.some(({ name }) => unwanted(name))) return { moves, swapped: [], missing: [], unsafe: [] };
   const suits = name => !unwanted(name) && (!kit || fits(name, kit.have));
   const used = new Set(moves.filter(({ name }) => suits(name)).map(({ name }) => exerciseKey(name)));
   const swapped = [];
   const missing = [];
+  const unsafe = [];
   const kept = moves.flatMap(move => {
     if (suits(move.name)) return [move];
     const options = movements.find(([pattern]) => pattern.test(move.name))?.[1] ?? [];
     const name = options.find(option => suits(option) && !used.has(exerciseKey(option)) && allow(option));
-    if (!name) { if (!unwanted(move.name)) missing.push(move.name); return []; }
+    const reason = unwanted(move.name);
+    if (!name) { if (!reason) missing.push(move.name); else if (typeof reason === 'string') unsafe.push(move.name); return []; }
     used.add(exerciseKey(name));
-    swapped.push({ from: move.name, to: name, ...(unwanted(move.name) ? { because: 'they never want it' } : {}) });
+    swapped.push({ from: move.name, to: name, ...(reason ? { because: typeof reason === 'string' ? reason : 'they never want it' } : {}) });
     return [{ ...move, name }];
   });
-  return { moves: kept, swapped, missing };
+  return { moves: kept, swapped, missing, unsafe };
 }

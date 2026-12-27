@@ -52,7 +52,9 @@ function reviewed(state, feeling, now) {
   if (shrinking) review.facts.push('Their waist went from ' + waist.from + ' to ' + waist.now + ' ' + waist.unit + ' since ' + waist.since + '.');
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !(practiceOnly(state) && ['workoutDays', 'sets', 'rest'].includes(key))
-    && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !(shrinking && key === 'calories' && to < from));
+    && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !(shrinking && key === 'calories' && to < from)
+    // With a health condition, more training is their doctor's call.
+    && !(coachingContext(state).limits.careful && ['workoutDays', 'sets'].includes(key) && to > from));
   return { profile, checkIns, review, suggested };
 }
 

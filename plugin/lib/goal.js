@@ -177,8 +177,8 @@ const hasSignal = (found) => Object.values(found).some(Boolean);
 export const saysWhat = (text) => hasSignal(readSignals(text));
 
 // Food changes are not something an app should suggest in these cases.
-const aboutOthers = /\b(?:my|a|his|her|their)\s+(?:mom|mum|mother|dad|father|parents?|wife|husband|partner|girlfriend|boyfriend|sister|brother|son|daughter|kids?|child|friend|uncle|aunt|cousin|grand\w+|dog|cat)\b/;
-const denied = /\b(?:no|not|never|without|don't have|do not have|haven't|isn't)\b[^.,;]{0,20}$/;
+export const aboutOthers = /\b(?:my|a|his|her|their)\s+(?:mom|mum|mother|dad|father|parents?|wife|husband|partner|girlfriend|boyfriend|sister|brother|son|daughter|kids?|child|friend|uncle|aunt|cousin|grand\w+|dog|cat)\b/;
+export const denied = /\b(?:no|not|never|without|don't have|do not have|haven't|isn't)\b[^.,;]{0,20}$/;
 
 export function needsCare(text) {
   // Every message is checked, so skip what is about someone else or being ruled out.

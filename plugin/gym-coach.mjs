@@ -30,8 +30,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 9;
-const pluginVersion = '0.9.0';
+const dataVersion = 10;
+const pluginVersion = '0.10.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -111,7 +111,7 @@ function parseData(bytes, what) {
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, and version 8 no daily numbers, meal plan, or reminders.
+    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, version 8 no daily numbers, meal plan, or reminders, and version 9 no conditions or places by weekday.
     if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) Object.assign(entry, { alsoActive: entry.alsoActive ?? [], log: { ...emptyLog(), ...entry.log } });
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {

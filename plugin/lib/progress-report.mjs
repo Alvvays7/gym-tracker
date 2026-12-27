@@ -33,7 +33,7 @@ function thenAndNow({ name, unit, points }) {
   return {
     exercise: name, sessions: points.length, from: setOn(first), now: setOn(now), ...(best !== now && best !== first ? { best: setOn(best) } : {}),
     trend: Math.abs(change) < first.value * 0.01 ? 'steady' : change > 0 ? 'up' : 'down',
-    change: unit === 'reps' ? change + ' reps' : one(change / first.value * 100) + '% stronger by estimate',
+    change: unit === 'reps' ? change + ' reps' : Math.abs(one(change / first.value * 100)) + '% ' + (change < 0 ? 'weaker' : 'stronger') + ' by estimate',
   };
 }
 

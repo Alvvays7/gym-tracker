@@ -128,7 +128,8 @@ test('today follows the plan, the week, and the saved limits', () => {
   assert.deepEqual(getWeight(state, { exercises: [{ name: 'Lunges' }] }, now).leftOut, ['Lunges']);
 
   workout(state, 0, { 'Bench press': [60, 8] });
-  assert.equal(getToday(state, {}, now).type, 'completed');
+  // One lift is only the start of the session.
+  assert.deepEqual(getToday(state, {}, now).soFar.done, ['Bench press']);
   assert.equal(getToday(state, { anyway: true }, now).type, 'train');
   workout(state, 1, { 'Bench press': [60, 8] });
   workout(state, 2, { 'Bench press': [60, 8] });

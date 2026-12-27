@@ -60,7 +60,7 @@ function matchSession(workout, all, due) {
 }
 
 // The session for a day, or null on a day off with a fixed schedule. Something unrelated, such as a swim, doesn't use up a turn.
-export function programSession(state, workouts, day, anyway = false) {
+export function programSession(state, workouts, day, anyway = false, again = false) {
   const program = state.log.program[0];
   if (!program) return null;
   const all = program.sessions;
@@ -68,7 +68,7 @@ export function programSession(state, workouts, day, anyway = false) {
   let due = 0;
   const done = [];
   for (const workout of workouts) {
-    if (workout.day < from || workout.day >= day) continue;
+    if (workout.day < from || workout.day > day || (workout.day === day && !again)) continue;
     const index = matchSession(workout, all, due);
     if (index === null) continue;
     due = (index + 1) % all.length;

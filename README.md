@@ -16,7 +16,14 @@ when you start a new one. You can also report an injury or condition, share
 details for personalized targets, and ask to undo the last save. An injury
 pauses training suggestions until you ask to resume, in your own words and
 language. Movements that were off because of it stay off until you clear them
-too. Food holds keep the plan at maintenance.
+too. For something small, say “I want to keep training, just not my ankle”. Food holds
+keep the plan at maintenance.
+
+Tell it about health conditions and allergies. After a heart attack, fainting, or recent
+surgery, training waits until you say a doctor has cleared you. With high blood pressure,
+pregnancy, or a hernia, weights stay where they are and it tells you what to watch for.
+Food you're allergic to is left out of meal ideas and plans. It only knows common names, so
+always check the ingredients yourself. It isn't medical advice.
 
 Tell it what you did or ate, such as “bench 60 kg, 8, 8, 7” or “two rotis and a
 katori of dal”. It reads the entry back, saves it after your yes, and says what
@@ -25,13 +32,15 @@ undo the last change, or correct or delete any entry.
 
 Ask what to do today and it plans the session with an exact weight for each lift
 you've logged, and why. Say “I slept four hours and have 25 minutes” for a shorter,
-lighter session that still counts. Once a week it reviews your training, food, and
+lighter session that still counts. Log as you go, and it gives you the next set and what's
+left. Once a week it reviews your training, food, and
 weight trend, and asks before changing your plan.
 
 Tell it your own program, such as push, pull, legs, and it gives you the right session
 each day and shows the week ahead. Goals like running 5 km plan the running too, in
 small steps. Say what equipment you have, or “I'm at a hotel with dumbbells up to
-20 kg until Friday”, and it swaps what's missing.
+20 kg until Friday”, and it swaps what's missing. You can train at home on some days and in
+a gym on others, and for two sports in the same week.
 
 Programs can have supersets, percentages, and different reps per set, like 5/3/1. Heavy
 lifts come with warm-up sets and the plates for each side of the bar.
