@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { allergensIn, allergiesOf, allergyNote, mealNames } from './allergies.mjs';
+import { foodNotes, mealNames, notForThem } from './allergies.mjs';
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { dayKey, nameWords } from './planner.js';
@@ -15,7 +15,7 @@ const names = list(text(120), 1, 60);
 
 export const mealPlanTools = [
   tool('save_meal_plan', 'Save planned meals, after the user agrees to them. List a meal once with all the days it’s eaten. Give items with one person’s raw, shop-bought amounts, so the shopping list adds up, and use the same name and unit for the same ingredient everywhere. '
-    + 'cooksFor is how many people eat it. copyOf reuses a logged meal by its mealId. Set allergyChecked only when the user said a meal it refused is safe, such as with gluten-free bread. It replaces everything planned on those days unless add is set. Use remove with plannedIds to take meals out.',
+    + 'cooksFor is how many people eat it. copyOf reuses a logged meal by its mealId. Set allergyChecked only when the user said a meal it refused is fine for them, such as with gluten-free bread or veggie mince. It replaces everything planned on those days unless add is set. Use remove with plannedIds to take meals out.',
   object({
     meals: list(object({ days: list(date, 1, ahead), ...mealFields, items: list(object({ ...itemFields, product: text(60) }), 1), copyOf: string, portion: number(0.1, 10), allergyChecked: flag }, ['days']), 1, 60),
     add: flag, remove: list(string, 1, 200),
@@ -83,8 +83,8 @@ function planned(state, { days, copyOf, portion = 1, items, allergyChecked, ...f
     if (meal.calories !== null && meal.items.some(({ calories }) => calories === null)) meal.partial = true;
   }
   if (source?.partial) meal.partial = true;
-  const risky = allergyChecked ? [] : allergensIn(state, mealNames(meal));
-  if (risky.length) throw new Error('Nothing was saved. “' + meal.label + '” may contain ' + risky.join(' and ') + ', and they’re allergic to that. Choose something else. Only if they say it’s safe, set allergyChecked on that meal.');
+  const risky = allergyChecked ? [] : notForThem(state, mealNames(meal));
+  if (risky.length) throw new Error('Nothing was saved. “' + meal.label + '” ' + risky.join(', and it ') + '. Choose something else. Only if they say it’s fine for them, set allergyChecked on that meal.');
   if (allergyChecked) meal.allergyChecked = true;
   return [...new Set(days)].map(day => ({ id: randomUUID(), day, ...structuredClone(meal) }));
 }
@@ -113,9 +113,8 @@ function dayCheck(state, day, meals) {
 
 const grouped = meals => [...new Set(meals.map(({ day }) => day))].sort().map(day => [day, meals.filter(meal => meal.day === day)]);
 
-const allergyNotices = state => (allergiesOf(state).length ? [allergyNote(allergiesOf(state))] : []);
-// An allergy they mention later still counts for meals that were already planned.
-const nowRisky = (state, meals) => meals.filter(meal => !meal.allergyChecked && !isEaten(state, meal)).flatMap(meal => { const risky = allergensIn(state, mealNames(meal)); return risky.length ? [meal.day + ': “' + meal.label + '” may contain ' + risky.join(' and ') + ', and they’re allergic to that. Replace it.'] : []; });
+// An allergy or diet they mention later still counts for meals that were already planned.
+const nowRisky = (state, meals) => meals.filter(meal => !meal.allergyChecked && !isEaten(state, meal)).flatMap(meal => { const risky = notForThem(state, mealNames(meal)); return risky.length ? [meal.day + ': “' + meal.label + '” ' + risky.join(', and it ') + '. Replace it.'] : []; });
 
 export function saveMealPlan(state, args, now = new Date()) {
   const found = problem(mealPlanTools[0].inputSchema, args);
@@ -141,7 +140,7 @@ export function saveMealPlan(state, args, now = new Date()) {
   return {
     saved: true, plannedMeals: added.length, ...(removed.length ? { replaced: removed.length } : {}),
     days: planDays.map(([day, entries]) => ({ day, meals: entries.map(({ id, label }) => ({ plannedId: id, label })), ...(quiet ? {} : dayTotals(entries)) })),
-    check: planDays.flatMap(([day, entries]) => dayCheck(state, day, entries)), notices: [...coachingContext(state).notices, ...allergyNotices(state), ...(quiet ? [hiddenNumbers] : [])],
+    check: planDays.flatMap(([day, entries]) => dayCheck(state, day, entries)), notices: [...coachingContext(state).notices, ...foodNotes(state), ...(quiet ? [hiddenNumbers] : [])],
   };
 }
 
@@ -198,7 +197,7 @@ export function getMealPlan(state, args, now = new Date()) {
       })),
     })),
     ...(quiet || limits.foodHold ? {} : { targets }), check: days.flatMap(([day, meals]) => (day < today ? [] : [...nowRisky(state, meals), ...dayCheck(state, day, meals)])),
-    ...(args.shopping ? { shopping: shoppingList(state, [from, today].sort().at(-1), to) } : {}), notices: [...notices, ...allergyNotices(state), ...(quiet ? [hiddenNumbers] : [])],
+    ...(args.shopping ? { shopping: shoppingList(state, [from, today].sort().at(-1), to) } : {}), notices: [...notices, ...foodNotes(state), ...(quiet ? [hiddenNumbers] : [])],
   };
 }
 

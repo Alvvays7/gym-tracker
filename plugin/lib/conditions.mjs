@@ -11,7 +11,7 @@ const conditions = {
   'chest pain or fainting': { stop: true, words: /\b(?:pain|tightness|pressure) in my chest\b|\bchest (?:pains?|tightness)\b|\bfaint(?:ed|ing)?\b(?! (?:line|smell|pulse))|\b(?:black(?:ed|ing)? ?out|pass(?:ed|ing)? out)\b[^.]*\b(?:train\w*|exercis\w*|work\w*|squat\w*|gym|lift\w*|run\w*)\b/, tip: 'heart' },
   'recent surgery': { stop: true, words: new RegExp('\\b' + operation + '\\b[^.]{0,25}\\b' + recent + '\\b|\\b(?:just had|recovering from|' + recent + ')\\b[^.]{0,25}\\b' + operation + '\\b'), tip: 'surgery' },
   pregnancy: { words: /\bpregnan\w*\b/, tip: 'pregnancy' },
-  'after birth': { words: /\bpost-?partum\b|\bgave birth\b/, tip: 'birth' },
+  'after birth': { gentle: true, words: /\bpost-?partum\b|\bgave birth\b|\bgiven birth\b|\bhad (?:a|my|our) (?:\w+ )?baby\b/, tip: 'birth' },
   'heart condition': { words: /\bheart (?:disease|condition|problems?|failure|surgery|murmur)\b|\b(?:angina|arrhythmia|a-?fib|atrial fibrillation|cardiomyopathy|aneurysm|pacemaker|heart stents?|beta[- ]?blockers?)\b/, tip: 'heart' },
   'high blood pressure': { words: /\bhigh blood pressure\b|\bblood pressure is (?:too |very |really )?high\b|\bhypertensi(?:on|ve)\b/, tip: 'pressure' },
   'weak bones': { words: /\bosteo(?:porosis|penia)\b/, tip: 'bones' },
@@ -38,7 +38,7 @@ const tips = {
   other: 'Ask what their doctor said about exercise and follow that.',
 };
 
-const longAgo = /\b(?:years? ago|in (?:19|20)\d\d|(?:fully|completely) (?:healed|recovered)|used to|as a (?:child|kid))\b/;
+const longAgo = /\b(?:years? ago|(?:[4-9]|1\d|2\d|four|five|six|seven|eight|nine|ten|eleven) months? ago|in (?:19|20)\d\d|(?:fully|completely) (?:healed|recovered)|used to|as a (?:child|kid))\b/;
 
 // Reads a condition from plain English. The AI names it for every other language.
 export function readCondition(text) {
@@ -54,7 +54,7 @@ export function readCondition(text) {
   return null;
 }
 
-const conditionOf = ({ kind, condition, text }) => (['health', 'condition'].includes(kind) ? condition ?? readCondition(text) ?? (kind === 'condition' ? 'other' : null) : null);
+export const conditionOf = ({ kind, condition, text }) => (['health', 'condition'].includes(kind) ? condition ?? readCondition(text) ?? (kind === 'condition' ? 'other' : null) : null);
 // A doctor's OK to train normally ends the held weights, but not the advice.
 export const canBeCleared = limit => { const name = conditionOf(limit); return Boolean(name) && !conditions[name].stop && !conditions[name].light && !limit.cleared && (limit.kind === 'condition' || ['pregnancy', 'after birth'].includes(name)); };
 export const stopsTraining = limit => Boolean(conditions[conditionOf(limit)]?.stop) && !limit.cleared;
@@ -63,10 +63,50 @@ export const stopsTraining = limit => Boolean(conditions[conditionOf(limit)]?.st
 export function trainingCare(limits) {
   const found = [...new Set(limits.map(conditionOf).filter(Boolean))];
   const careful = limits.some(limit => { const name = conditionOf(limit); return name && !conditions[name].light && (conditions[name].stop || !limit.cleared); });
-  return { conditions: found, careful, stopped: limits.filter(stopsTraining).map(conditionOf), tips: [...new Set(found.map(name => tips[conditions[name].tip]))] };
+  // Until the check after birth, there's only gentle movement.
+  const gentle = limits.some(limit => conditions[conditionOf(limit)]?.gentle && !limit.cleared);
+  return { conditions: found, careful, gentle, stopped: limits.filter(stopsTraining).map(conditionOf), tips: [...new Set(found.map(name => tips[conditions[name].tip]))] };
 }
 
 const onBack = /\b(?:bench press|floor press|glute bridges?|hip thrusts?|dead bugs?|sit[- ]?ups?|crunch(?:es)?|skull ?crushers?|pull[- ]?overs?|leg raises?|lying|(?:chest|dumbbell|db) fl(?:y|ye|yes|ies))\b/i;
 const upright = /\b(?:incline|seated|standing|machine|cable|side-lying|hanging)\b/i;
 // Why an exercise doesn't suit a condition, or null when it's fine.
-export const unsuited = ({ conditions: found }, name) => (found.includes('pregnancy') && onBack.test(name) && !upright.test(name) ? 'not flat on the back during pregnancy' : null);
+const unsuited = ({ conditions: found }, name) => (found.includes('pregnancy') && onBack.test(name) && !upright.test(name) ? 'not flat on the back during pregnancy' : null);
+
+// What a body can't do for good, which is different from an injury that heals.
+const bodies = {
+  legs: { not: /\b(?:squats?|lunges?|leg|legs|hamstrings?|quads?|calf|calves|glutes?|hip|step[- ]?ups?|dead ?lifts?|rdls?|romanian|good mornings?|swings?|cleans?|snatch(?:es)?|thrusters?|burpees?|jump\w*|running|run|jog\w*|walk\w*|cycling|bik\w*|elliptical|rower|rowing machine|planks?|push[- ]?ups?|mountain climbers?|bird dogs?|dead bugs?|side-lying|standing|bent[- ]over|barbell rows?|wall sits?|step\w*|stairs?)\b/i, unless: /\b(?:hand|arm|wheelchair|chair)\b/i, why: 'needs their legs' },
+  'one leg': { not: /\b(?:squats?|dead ?lifts?|rdls?|romanian|lunges?|step[- ]?ups?|burpees?|jump\w*|running|run|jog\w*|swings?|cleans?|snatch(?:es)?|thrusters?|bird dogs?)\b/i, unless: /\b(?:one|single)[- ]leg(?:ged)?\b/i, why: 'needs both legs' },
+  'one arm': { not: /\b(?:barbell|bench|press|rows?|pull[- ]?ups?|chin[- ]?ups?|pull[- ]?downs?|push[- ]?ups?|push[- ]?downs?|dips?|planks?|fly|flyes?|flies|pull[- ]?overs?|cleans?|snatch(?:es)?|burpees?)\b/i, unless: /\b(?:one|single)[- ]arm(?:ed)?\b|\bleg press\b|\bcalf\b/i, why: 'needs both arms' },
+  standing: { not: /\b(?:squats?|lunges?|step[- ]?ups?|dead ?lifts?|rdls?|romanian|good mornings?|swings?|cleans?|snatch(?:es)?|thrusters?|burpees?|jump\w*|running|run|jog\w*|walk\w*|standing|bent[- ]over|barbell rows?)\b/i, why: 'needs standing up' },
+};
+export const bodyTypes = Object.keys(bodies);
+const inWheelchair = /\b(?:i'm|i am|i've been|i use|i'm using) (?:always |permanently )?(?:in )?a (?:manual |power |electric )?wheelchair\b|\b(?:i'm|i am) (?:a )?(?:paraplegic|wheelchair user)\b|\bmy legs (?:do not|don't|no longer) work\b|\bparaly[sz]ed (?:from the waist|legs)\b/;
+export const bodyOf = ({ details, facts }) => [...new Set([...(details.cannotUse ?? []), ...(details.cannotUse ? [] : facts.some(fact => inWheelchair.test(fact.toLowerCase().replace(/’/g, "'")) && !/\buntil\b/i.test(fact)) ? ['legs'] : [])])];
+
+// Why an exercise isn't for this person, or null when it's fine.
+export function unfit(state, name) {
+  const body = bodyOf(state).map(part => bodies[part]).find(({ not, unless }) => not.test(name) && !unless?.test(name));
+  return unsuited(trainingCare(state.limits), name) ?? body?.why ?? null;
+}
+
+// Upper-body and single-side work to fill the places that opened up.
+export const fillers = {
+  legs: ['Machine chest press', 'Seated cable row', 'Seated dumbbell shoulder press', 'Lat pulldown', 'Dumbbell lateral raise', 'Dumbbell curl', 'Cable triceps pushdown', 'Band row', 'Band chest press', 'Band shoulder press', 'Band pull-apart', 'Band curl', 'Seated chair press-ups', 'Seated side bends', 'Seated arm circles'],
+  'one arm': ['One-arm dumbbell row', 'One-arm dumbbell floor press', 'One-arm dumbbell shoulder press', 'One-arm lat pulldown', 'Leg press', 'Goblet squat', 'Bodyweight squat', 'Glute bridge', 'Reverse lunge', 'Dead bug'],
+  'one leg': ['Leg press', 'Leg extension', 'Machine chest press', 'Seated cable row', 'Seated dumbbell shoulder press', 'Single-leg glute bridge', 'Dumbbell curl', 'Push-ups', 'Band row'],
+  standing: ['Leg press', 'Leg extension', 'Seated leg curl', 'Machine chest press', 'Seated cable row', 'Seated dumbbell shoulder press', 'Glute bridge', 'Seated calf raise', 'Dumbbell curl', 'Push-ups', 'Band row'],
+};
+
+// Gentle movement for the first weeks after birth, from NHS advice.
+export const gentleMoves = /\b(?:walk\w*|stroll\w*|pelvic|kegels?|breath\w*|stretch\w*|heel slides?|cat[- ]cow)\b/i;
+export const gentleStart = {
+  title: 'Gentle start', minutes: 20,
+  exercises: [
+    { exercise: 'Walking', minutes: 10, why: 'An easy pace. Add a few minutes when it feels good.' },
+    { exercise: 'Pelvic floor squeezes', sets: 3, reps: '8–10', why: 'Squeeze and lift for a few seconds, then let go fully. Lying, sitting, or standing.' },
+    { exercise: 'Pelvic tilts', sets: 2, reps: '8–10', why: 'Lying with bent knees, or standing against a wall. Slow and comfortable.' },
+    { exercise: 'Deep belly breathing', sets: 2, reps: '5–8', why: 'Breathe out slowly and gently draw the lower belly in.' },
+  ],
+  why: 'Until a midwife or doctor has checked them, usually about six weeks after birth, only gentle movement. After a C-section or a hard birth it can take longer. Ask how they feel first.',
+};

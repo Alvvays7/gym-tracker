@@ -15,6 +15,7 @@ import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBacku
 import { breakTools, planBreak } from './lib/breaks.mjs';
 import { getMealIdeas, mealIdeaTools } from './lib/meal-ideas.mjs';
 import { getMealPlan, mealPlanTools, saveMealPlan, updateShopping } from './lib/meal-plan.mjs';
+import { namesInEnglish } from './lib/names.mjs';
 import { managePeople, peopleTools, personField, whoFor } from './lib/people.mjs';
 import { checkReminder } from './lib/reminder-check.mjs';
 import { reminderSummary, reminderTools, saveReminder } from './lib/reminders.mjs';
@@ -30,8 +31,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 10;
-const pluginVersion = '0.10.0';
+const dataVersion = 11;
+const pluginVersion = '0.11.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -111,7 +112,7 @@ function parseData(bytes, what) {
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, version 8 no daily numbers, meal plan, or reminders, and version 9 no conditions or places by weekday.
+    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, version 7 no goal results, version 8 no daily numbers, meal plan, or reminders, version 9 no conditions or places by weekday, and version 10 no diets, disabilities, listed weights, or settings.
     if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) Object.assign(entry, { alsoActive: entry.alsoActive ?? [], log: { ...emptyLog(), ...entry.log } });
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
@@ -299,7 +300,8 @@ async function callTool(home, { name, arguments: given = {} }) {
       throw new Error('Tool arguments must be an object.');
     }
     if (name === 'manage_people') return toolResult(await managePeople(home, given, withDataLock));
-    const { person: wanted, ...args } = given;
+    const { person: wanted, ...said } = given;
+    const args = namesInEnglish(said);
     const { dataDir, person, names } = whoFor(home, wanted);
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
       const { state } = readData(dataDir);

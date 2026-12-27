@@ -113,7 +113,7 @@ test('food with an allergen is left out, refused in plans, and flagged when logg
   changeCoaching(state, 'save_details', { allergies: ['peanuts'] });
   const ideas = getMealIdeas(state, { mealsLeft: 3 }, at(0));
   assert.deepEqual(ideas.meals.map(({ label }) => label), ['Chicken and rice']);
-  assert.match(ideas.notices.join(' '), /Left out: Peanut satay/);
+  assert.match(ideas.notices.join(' '), /Left out .*Peanut satay/);
   assert.match(JSON.stringify(getMealPlan(state, {}, at(0))), /Peanut noodles” may contain peanuts/);
   const toast = { days: [key(2)], label: 'Toast', items: [{ name: 'Peanut butter', amount: 30, unit: 'g', calories: 180 }] };
   assert.throws(() => saveMealPlan(state, { meals: [toast] }, at(0)), /Nothing was saved.*peanuts/);

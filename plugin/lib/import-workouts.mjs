@@ -1,3 +1,4 @@
+import { inEnglish } from './names.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
@@ -151,7 +152,7 @@ function readRows(source, args, today) {
     const { dayFirst, monthFirst } = days[index];
     if (dayFirst && monthFirst && dayFirst !== monthFirst && !order) needs.add('dateOrder');
     const on = days[index].day ?? (order === 'month first' ? monthFirst : dayFirst ?? monthFirst);
-    const name = cell(row, 'exercise').slice(0, 80);
+    const name = inEnglish(cell(row, 'exercise')).slice(0, 80);
     const kind = cell(row, 'type').toLowerCase().replace(/[^a-z]/g, '');
     const place = cell(row, 'order').toLowerCase();
     // Strong writes rest timers and notes as rows of their own.

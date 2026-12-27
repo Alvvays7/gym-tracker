@@ -20,14 +20,21 @@ export const isGymDay = (state, day) => gymDays(state.details).includes(weekdayO
 
 const practiceKeys = state => new Set(liveGoals(state).flatMap(({ plan }) => plan.practice?.moves ?? []).map(({ name }) => exerciseKey(name)));
 
+export const generatedTitles = ['Full-body session', 'Modified session'];
+
 // The log without matches, classes, and practice, so ten minutes of stretching doesn't use up a gym day.
 export function gymOnly(state) {
   const practice = practiceKeys(state);
   if (!practice.size && !sports(state).length) return state;
   const goals = liveGoals(state).flatMap(({ plan }) => (plan.cardio ? [exerciseKey(plan.cardio.activity)] : []));
   const extra = ({ name }) => practice.has(exerciseKey(name)) || (!goals.includes(exerciseKey(name)) && Boolean(sportNamed(state, name)));
+  // A run in their own program is part of that session, even when running is also their sport.
+  const sessions = state.log.program[0]?.sessions ?? [];
+  const inProgram = ({ title }, { name }) => Boolean(title) && sessions.some(session => session.name === title && session.exercises.some(entry => exerciseKey(entry.name) === exerciseKey(name)));
   const workouts = state.log.workouts.flatMap(workout => {
-    const exercises = workout.exercises.filter(exercise => !extra(exercise));
+    const exercises = workout.exercises.filter(exercise => !extra(exercise) || inProgram(workout, exercise));
+    // Saved as a session, it was one, even if pull-ups are also something they practise.
+    if (!exercises.length && generatedTitles.includes(workout.title)) return [workout];
     return exercises.length === workout.exercises.length ? [workout] : exercises.length ? [{ ...workout, exercises }] : [];
   });
   return { ...state, log: { ...state.log, workouts } };

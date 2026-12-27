@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { canBeCleared, conditionTypes, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
+import { dietTypes } from './allergies.mjs';
+import { bodyTypes, canBeCleared, conditionOf, conditionTypes, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, dayKey, exerciseKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
 import { bodyAreas, choice, flag, integer, list, isRecord as record, number, object, problem, string, text, tool } from './schema.mjs';
@@ -21,6 +22,8 @@ const listFields = {
   trainingDays: { ...list(choice(weekdays), 0, 7), description: 'The weekdays they can train, only if they named days.' },
   avoid: { ...list(text(80), 0, 30), description: 'Exercises they never want, such as leg press. For pain or injuries use report_limit instead.' },
   allergies: { ...list(text(60), 0, 20), description: 'Foods they’re allergic to or can’t tolerate, one each in plain English, such as peanuts, milk, or gluten. Not dislikes.' },
+  diet: { ...list(choice(dietTypes), 0, 5), description: 'How they eat by choice or faith. Many vegetarians in India skip eggs too, so add no eggs when they do.' },
+  cannotUse: { ...list(choice(bodyTypes), 0, 4), description: 'What they can’t use for training because of a lasting disability, in their own words first: legs (such as a wheelchair user), one leg, one arm, or standing (can use the legs, but not standing up). Not for injuries.' },
   sports: { ...list(sport, 0, 8), description: 'Regular matches, team training, or classes next to the gym. hard means it tires them out, and legs means it works the legs. Log them under the same name.' },
 };
 const targetFields = { steps: integer(1000, 40_000), waterMl: integer(500, 5000), sleepHours: number(5, 12) };
@@ -253,6 +256,8 @@ export function recordLimits(state, text, kind, blockedGroups = [], named = null
   const condition = named ?? readCondition(text) ?? (kind === 'condition' ? 'other' : null);
   const food = kind === 'health' || care || ['pregnancy', 'after birth'].includes(condition);
   const ids = [];
+  // The pregnancy is over once the baby is there.
+  if (condition === 'after birth') state.limits = state.limits.filter(limit => conditionOf(limit) !== 'pregnancy');
   if (kind === 'injury' || (injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups, null, null, area));
   else if (blockedGroups.length) ids.push(addLimit(state, 'movement', text, blockedGroups));
   if (food) ids.push(addLimit(state, 'health', text, [], care ?? (condition === 'pregnancy' || condition === 'after birth' ? 'medical' : null), condition));
@@ -433,12 +438,15 @@ export function changeCoaching(state, name, args) {
       const goal = liveGoals(state).find(({ id }) => id === goalId);
       if (!goal) throw new Error('That goal isn’t one of the current ones.');
       goal.finished = { day: dayKey(), result, ...(note ? { note } : {}) };
+      // Eating less, and what the goal was measured by, end with it.
+      const { targetWeight, targetLift, by, milestones, event, calories, ...kept } = goal.plan;
+      const lastPlan = { ...kept, calories: 0 };
       const [main = null, ...others] = liveGoals(state).filter(other => other !== goal).map(({ id }) => id);
       state.activeGoalId = main;
       state.alsoActive = others;
       return {
-        finished: { text: goal.text, startedOn: goal.startedOn, ...goal.finished }, lastPlan: goal.plan,
-        ...(main ? {} : { next: 'No goal is active now. Ask what they want next. To simply keep going, save a goal such as “Stay in shape” with the same plan.' }),
+        finished: { text: goal.text, startedOn: goal.startedOn, ...goal.finished }, lastPlan,
+        ...(main ? {} : { next: 'No goal is active now. Ask what they want next. To simply keep going, save a goal such as “Stay in shape” with lastPlan.' + (goal.plan.calories ? ' It eats at maintenance, because the ' + (goal.plan.calories < 0 ? 'cut' : 'extra food') + ' ended with the goal. Tell them that, and that a kilo or so of change in the first weeks is normal.' : '') }),
       };
     }
     case 'report_limit': {

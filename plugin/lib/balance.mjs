@@ -1,3 +1,4 @@
+import { unfit } from './conditions.mjs';
 import { cardioKind, dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
 import { gymOnly, sportNamed } from './schedule.mjs';
@@ -43,6 +44,6 @@ export function neglectedAreas(state, blockedGroups, now = new Date()) {
   // With many names in another language, a missing area may just be one it can't read.
   if (all < 24 || known < all * 0.8) return [];
   const most = Math.max(...Object.values(sets), all / 4);
-  return Object.keys(areas).filter(area => sets[area] <= Math.min(4, most * 0.15) && !blockedGroups.includes(areas[area].blockedBy))
+  return Object.keys(areas).filter(area => sets[area] <= Math.min(4, most * 0.15) && !blockedGroups.includes(areas[area].blockedBy) && areas[area].ideas.some(name => !unfit(state, name)))
     .map(area => ({ area, setsIn4Weeks: sets[area] }));
 }

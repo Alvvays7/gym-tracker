@@ -25,6 +25,12 @@ pregnancy, or a hernia, weights stay where they are and it tells you what to wat
 Food you're allergic to is left out of meal ideas and plans. It only knows common names, so
 always check the ingredients yourself. It isn't medical advice.
 
+Say how you eat, such as vegetarian, halal, or no beef, and meal ideas and plans keep to it.
+Tell it if you use a wheelchair or can't use an arm or a leg, and it plans what you can do.
+After giving birth it sticks to walking and pelvic floor work until you've had your check.
+Talk in your own language: it knows common exercise and food names in German, French, Spanish,
+Italian, Portuguese, Dutch, Polish, and Hindi.
+
 Tell it what you did or ate, such as “bench 60 kg, 8, 8, 7” or “two rotis and a
 katori of dal”. It reads the entry back, saves it after your yes, and says what
 improved. It also logs body weight, habits, pain, and how a session felt. You can
@@ -41,6 +47,11 @@ each day and shows the week ahead. Goals like running 5 km plan the running too,
 small steps. Say what equipment you have, or “I'm at a hotel with dumbbells up to
 20 kg until Friday”, and it swaps what's missing. You can train at home on some days and in
 a gym on others, and for two sports in the same week.
+
+List the dumbbells or kettlebells you own and it only uses those. In a gym with kilos it
+turns your pounds into kilos. Once push-ups get easy it offers a harder kind, and bands or
+machines without kilos are saved as “red band” or “pin 7”. New runners start with walking
+breaks that get shorter. With ten minutes, you get a quick circuit for the whole body.
 
 Programs can have supersets, percentages, and different reps per set, like 5/3/1. Heavy
 lifts come with warm-up sets and the plates for each side of the bar.

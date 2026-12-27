@@ -1,5 +1,5 @@
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
-import { allergensIn, allergiesOf, allergyNote, mealNames } from './allergies.mjs';
+import { foodNotes, mealNames, notForThem } from './allergies.mjs';
 import { planSummary } from './meal-plan.mjs';
 import { dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
@@ -28,16 +28,15 @@ export function getMealIdeas(state, args, now = new Date()) {
   const today = dayKey(now);
   const planned = planSummary(state, today)?.today ?? [];
   const recent = state.log.meals.filter(({ day }) => day <= today && dayNumber(today) - dayNumber(day) <= 120);
-  const allergies = allergiesOf(state);
   const unsafe = new Set();
   const known = new Map();
   for (const meal of recent) {
-    if (allergensIn(state, mealNames(meal)).length) { unsafe.add(meal.label); continue; }
+    if (notForThem(state, mealNames(meal)).length) { unsafe.add(meal.label); continue; }
     const key = plain(meal.label);
     known.set(key, { meal, times: (known.get(key)?.times ?? 0) + 1, today: meal.day === today });
   }
   const usual = [...known.values()].sort((first, second) => second.times - first.times);
-  if (allergies.length) notices.push(allergyNote(allergies) + (unsafe.size ? ' Left out: ' + [...unsafe].slice(0, 5).join(', ') + '.' : ''));
+  notices.push(...foodNotes(state), ...(unsafe.size ? ['Left out because of what they can’t or don’t eat: ' + [...unsafe].slice(0, 5).join(', ') + '.'] : []));
   if (hidesNumbers(state)) return { ...(planned.length ? { planned } : {}), meals: usual.slice(0, 5).map(({ meal }) => ({ mealId: meal.id, label: meal.label })), notices: [...notices, hiddenNumbers], hint: 'Suggest regular, enjoyable meals without any numbers.' };
 
   const eaten = recent.filter(({ day }) => day === today);
@@ -59,7 +58,7 @@ export function getMealIdeas(state, args, now = new Date()) {
       .reduce((top, option) => (distance(option.calories, option.protein, want) + Math.abs(option.portion - 1) * 0.1 < distance(top.calories, top.protein, want) + Math.abs(top.portion - 1) * 0.1 ? option : top));
     return { mealId: meal.id, label: meal.label, ...best, score: distance(best.calories, best.protein, want) - Math.min(count, 5) * 0.02 + (had ? 0.15 : 0) };
   }).filter(({ calories, score }) => score < 0.9 && calories <= want.calories * 1.25).sort((first, second) => first.score - second.score).slice(0, 4).map(({ score, ...idea }) => idea);
-  const products = state.log.products.filter(({ name }) => !allergensIn(state, [name]).length).filter(({ calories, protein, unit, serving }) => calories > 0 && protein !== null && (unit === 'serving' || serving)).map(product => {
+  const products = state.log.products.filter(({ name }) => !notForThem(state, [name]).length).filter(({ calories, protein, unit, serving }) => calories > 0 && protein !== null && (unit === 'serving' || serving)).map(product => {
     const share = product.unit === 'serving' ? 1 : product.serving / product.amount;
     return { productId: product.id, name: product.name, ...(product.unit === 'serving' ? { servings: 1 } : { amount: product.serving, unit: product.unit }), calories: round(product.calories * share), protein: round(product.protein * share) };
   }).filter(({ calories, protein }) => calories <= want.calories * 1.1 && protein * 4 >= calories * 0.2).sort((first, second) => second.protein / second.calories - first.protein / first.calories).slice(0, 3);

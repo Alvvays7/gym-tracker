@@ -4,10 +4,11 @@ import { choice, date, list, number, object, problem, text, tool } from './schem
 
 export const kinds = ['barbell', 'dumbbells', 'kettlebells', 'cables', 'machines', 'bench', 'pull-up bar', 'dip bars', 'bands'];
 const units = ['kg', 'lb'];
-const fields = { place: text(60), have: list(choice(kinds), 0, kinds.length), heaviestDumbbell: number(1, 200), barWeight: number(2, 40), plates: list(number(0.25, 50), 1, 12), unit: choice(units), weekdays: list(choice(weekdays), 1, 7), until: date };
+const sizes = list(number(0.5, 200), 1, 40);
+const fields = { place: text(60), have: list(choice(kinds), 0, kinds.length), heaviestDumbbell: number(1, 200), dumbbells: sizes, kettlebells: sizes, barWeight: number(2, 40), plates: list(number(0.25, 50), 1, 12), unit: choice(units), weekdays: list(choice(weekdays), 1, 7), until: date };
 
 export const equipmentTools = [
-  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel. When they train in different places on different days, save each place with its weekdays. Otherwise leave both out. An empty list means bodyweight only. For a home barbell, plates lists the sizes they have, one of each, and barWeight is the empty bar. '
+  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel. When they train in different places on different days, save each place with its weekdays. Otherwise leave both out. An empty list means bodyweight only. For a home barbell, plates lists the sizes they have, one of each, and barWeight is the empty bar. When they own only a few dumbbells or kettlebells, list every size they have, so the plan uses only those. unit is what’s written on the weights there; plans use it. '
     + 'From a photo of a gym, list only what you can clearly see and ask about the rest.', object(fields, ['place', 'have'])),
 ];
 export const storedEquipment = list(object(fields, ['place', 'have']), 0, 9);
@@ -15,9 +16,16 @@ export const storedEquipment = list(object(fields, ['place', 'have']), 0, 9);
 export function saveEquipment(state, args, now = new Date()) {
   const found = problem(equipmentTools[0].inputSchema, args);
   if (found) throw new Error(found);
-  const { unit = 'kg', ...entry } = args;
+  // Someone who logs in pounds has pounds on the dumbbells too, unless they say otherwise.
+  const { unit = state.log.workouts.at(-1)?.exercises.at(-1)?.unit ?? 'kg', ...entry } = args;
+  for (const kind of ['dumbbells', 'kettlebells']) {
+    if (!entry[kind]) continue;
+    entry[kind] = [...new Set(entry[kind])].sort((first, second) => first - second);
+    entry.have = [...entry.have, kind];
+  }
+  if (entry.dumbbells) entry.heaviestDumbbell = entry.dumbbells.at(-1);
   if (entry.until && entry.until < dayKey(now)) throw new Error('That end date has already passed.');
-  const kit = { ...entry, have: [...new Set(entry.have)], ...(entry.heaviestDumbbell || entry.barWeight || entry.plates ? { unit } : {}) };
+  const kit = { ...entry, have: [...new Set(entry.have)], ...(args.unit || entry.heaviestDumbbell || entry.kettlebells || entry.barWeight || entry.plates ? { unit } : {}) };
   if (entry.until && entry.weekdays) throw new Error('Use until for a temporary place or weekdays for a regular one, not both.');
   if (kit.weekdays) kit.weekdays = weekdays.filter(name => entry.weekdays.includes(name));
   // One temporary place, one for any day, and others for their own weekdays. A day has only one place.
@@ -56,6 +64,20 @@ export function atPlace(state, place, day) {
 
 // With several places, only the best equipped one is trusted to have what its list leaves out.
 export const isLimited = (state, kit) => Boolean(kit?.until) || Boolean(kit && state.log.equipment.some(other => !other.until && other.have.length > kit.have.length));
+
+// Kettlebells come in fixed sizes everywhere, so these are used when nobody listed theirs.
+const usualKettlebells = { kg: [4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48], lb: [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100] };
+
+// The weights that exist for an exercise, lightest first. Null means small steps are fine. theirs says they listed them.
+export function sizesFor(kit, name, unit) {
+  const goblet = /\bgoblet\b/i.test(name) && !/\b(?:dumbbells?|db)\b/i.test(name);
+  const kind = /\b(?:kettlebells?|kb)\b/i.test(name) || (goblet && kit?.have.includes('kettlebells') && !kit.have.includes('dumbbells')) ? 'kettlebells'
+    : /\b(?:dumbbells?|db)\b/i.test(name) || needs(name)?.includes('dumbbells') ? 'dumbbells' : null;
+  if (!kind) return null;
+  if (!kit?.[kind]) return kind === 'kettlebells' ? { theirs: false, list: usualKettlebells[unit] } : null;
+  const factor = kit.unit === unit ? 1 : unit === 'kg' ? 0.45359237 : 1 / 0.45359237;
+  return { theirs: true, list: kit[kind].map(size => (factor === 1 ? size : Math.round(size * factor * 10) / 10)) };
+}
 
 // What an exercise needs. Null means the name doesn't say, so it's left alone.
 export function needs(name) {

@@ -24,6 +24,23 @@ export const weeklyTools = [
 ];
 weeklyTools[0].annotations.readOnlyHint = true;
 
+// A sudden jump after steady loss is water, from salt, hard training, travel, or a period. Fat doesn't come back in a week.
+function waterJump(entries, today) {
+  const points = entries.map(({ day, kg }) => ({ ago: today - dayNumber(day), kg }));
+  const recent = points.filter(({ ago }) => ago >= 0 && ago < 8);
+  const before = points.filter(({ ago }) => ago >= 8 && ago <= 42);
+  if (!recent.length || before.length < 4) return null;
+  const mean = values => values.reduce((all, value) => all + value, 0) / values.length;
+  const [x, y] = [mean(before.map(({ ago }) => ago)), mean(before.map(({ kg }) => kg))];
+  const spread = before.reduce((all, { ago }) => all + (ago - x) ** 2, 0);
+  // How much they lost each day before the jump, from the straight line through those days.
+  const daily = spread && before.reduce((all, { ago, kg }) => all + (ago - x) * (kg - y), 0) / spread;
+  if (Math.max(...before.map(({ ago }) => ago)) - Math.min(...before.map(({ ago }) => ago)) < 12 || daily * 7 < y * 0.001) return null;
+  const latest = mean(recent.map(({ kg }) => kg));
+  const jump = latest - (y - daily * (x - mean(recent.map(({ ago }) => ago))));
+  return jump >= Math.max(0.7, y * 0.009) ? { jump, lost: daily * 7 } : null;
+}
+
 function reviewed(state, feeling, now) {
   // Matches and stretching are welcome, but they aren't the sessions the plan is about.
   const { log } = practiceOnly(state) ? state : gymOnly(state);
@@ -50,9 +67,14 @@ function reviewed(state, feeling, now) {
   const waist = measurementChanges(state, dayFromNumber(today - 42)).find(({ part }) => part === 'waist');
   const shrinking = waist?.trend === 'down' && dayNumber(waist.day) - dayNumber(waist.since) >= 13;
   if (shrinking) review.facts.push('Their waist went from ' + waist.from + ' to ' + waist.now + ' ' + waist.unit + ' since ' + waist.since + '.');
+  const water = quiet || !(profile.plan?.calories < 0) ? null : waterJump(log.weights, today);
+  if (water) {
+    const shown = kg => Math.round((log.weights.at(-1).unit === 'lb' ? kg / 0.45359237 : kg) * 10) / 10 + ' ' + log.weights.at(-1).unit;
+    review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days. That’s almost surely water, from salty food, hard training, travel, or a period, and not fat. Keep the plan and look again next week.');
+  }
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !(practiceOnly(state) && ['workoutDays', 'sets', 'rest'].includes(key))
-    && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !(shrinking && key === 'calories' && to < from)
+    && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && key === 'calories' && to < from)
     // With a health condition, more training is their doctor's call.
     && !(coachingContext(state).limits.careful && ['workoutDays', 'sets'].includes(key) && to > from));
   return { profile, checkIns, review, suggested };

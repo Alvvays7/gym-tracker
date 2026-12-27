@@ -29,7 +29,7 @@ function guess(name, { sex, age, height, weight }, experience) {
 }
 
 // A cautious first try for a lift they've never logged. What they already lift elsewhere says more than their body weight.
-export function firstTry(name, { details, experience, logged, unit, careful, step, floor, cap }) {
+export function firstTry(name, { details, experience, logged, unit, careful, step, floor, cap, sizes }) {
   const base = guess(name, details, experience);
   if (!base) return null;
   const words = nameWords(name).join(' ');
@@ -37,11 +37,13 @@ export function firstTry(name, { details, experience, logged, unit, careful, ste
   const known = ratios.length ? Math.min(3, Math.max(0.6, ratios[Math.floor((ratios.length - 1) / 2)] * 0.8)) : 1;
   const wanted = convert(base * known * (careful ? 0.7 : 1), 'kg', unit);
   const size = step(wanted);
-  const weight = Math.min(cap, Math.max(floor || size, Math.floor(wanted / size) * size));
+  const weight = sizes ? sizes.findLast(entry => entry <= wanted) ?? sizes[0] : Math.min(cap, Math.max(floor || size, Math.floor(wanted / size) * size));
   const tooHeavy = floor && wanted < floor * 0.9;
+  const bigger = sizes?.find(entry => entry > weight);
+  const more = sizes ? bigger ? 'take the ' + bigger + ' ' + unit + ' one' : 'do more reps with it, since it’s their heaviest,' : 'add ' + size + ' ' + unit;
   return {
-    weight: Math.round(weight * 100) / 100, unit, ...(rowFor(name)[3] ? { perHand: true } : {}), addEachSet: size,
-    how: (tooHeavy ? 'That’s the empty bar, and it may still be too heavy, so offer a lighter bar or dumbbells. ' : '')
-      + 'A rough first try, not a target. Do one set. If they had more than four reps left, add ' + size + ' ' + unit + ' and go again. When two or three are left, that’s their weight. Save it.',
+    weight: Math.round(weight * 100) / 100, unit, ...(rowFor(name)[3] ? { perHand: true } : {}), ...(sizes ? {} : { addEachSet: size }),
+    how: (tooHeavy ? 'That’s the empty bar, and it may still be too heavy, so offer a lighter bar or dumbbells. ' : sizes && wanted < sizes[0] * 0.8 ? 'That’s the lightest they have, and it may still be too heavy, so offer a bodyweight or band version. ' : '')
+      + 'A rough first try, not a target. Do one set. If they had more than four reps left, ' + more + ' and go again. When two or three are left, that’s their weight. Save it.',
   };
 }

@@ -6,7 +6,7 @@ import { cardioImprovements } from './cardio.mjs';
 import { coachingContext, groupsFor, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits } from './coaching.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
-import { convert, dayFromNumber, dayNumber, localDate, weightTrend } from './progress.js';
+import { convert, dayFromNumber, dayNumber, isAssisted, localDate, weightTrend } from './progress.js';
 import { currentKit, storedEquipment } from './equipment.mjs';
 import { programSummary, storedProgram } from './program.mjs';
 import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
@@ -23,7 +23,7 @@ import { bodyweightMoves, improvements, lastSets } from './workout-log.js';
 const units = ['kg', 'lb'];
 
 const setFields = {
-  weight: number(0, 2000), reps: integer(1, 999), seconds: integer(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
+  weight: number(0, 2000), setting: text(40), reps: integer(1, 999), seconds: integer(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
 };
 // How the day went. Exact weights and bad-day sessions depend on these.
 const workoutFields = {
@@ -40,7 +40,7 @@ export const loggedExercise = { name: text(80), unit: choice(units), sets: list(
 const painInput = { text: text(600), area: choice(bodyAreas), exercise: text(80) };
 
 export const loggingTools = [
-  tool('log_workout', 'Save training the user did, after they confirm it. One entry per set. Leave weight out only if they didn’t say it; bodyweight is 0. '
+  tool('log_workout', 'Save training the user did, after they confirm it. One entry per set. Leave weight out only if they didn’t say it; bodyweight is 0. For a band, or a machine that shows no kilos, put what it says in setting, such as “red band” or “pin 7”. For a run with walking breaks, each running part is its own set, and the walking isn’t logged. '
     + 'repsLeft is how many more reps they had in them. For more exercises in the same session use addTo. To correct a saved workout use workoutId; exercises then replaces the whole list.',
   object({
     exercises: list(object(loggedExercise, ['name', 'sets']), 1), ...workoutFields, day: date,
@@ -61,7 +61,7 @@ loggingTools.find(({ name }) => name === 'get_log').annotations.readOnlyHint = t
 loggingTools.push(productTools.find(({ name }) => name === 'save_product'), ...measurementTools, ...resultTools, ...dailyTools);
 
 const storedSet = object({
-  weight: orNull(setFields.weight), reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft,
+  weight: orNull(setFields.weight), setting: setFields.setting, reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft,
 }, ['weight']);
 const stored = {
   workouts: object({
@@ -103,7 +103,7 @@ export function repSets(workouts) {
 }
 
 export function describeSet(set, unit) {
-  const load = set.weight === null ? 'weight unknown' : set.weight ? set.weight + ' ' + unit : '';
+  const load = set.weight === null ? set.setting ?? 'weight unknown' : set.weight ? set.weight + ' ' + unit : '';
   const work = [set.reps && (load || 'bodyweight') + ' x ' + set.reps, set.seconds && (set.seconds % 60 ? set.seconds + ' s' : set.seconds / 60 + ' min'),
     set.distanceKm && set.distanceKm + ' km'].filter(Boolean).join(', ');
   return work + (!set.reps && load ? ' with ' + load : '') + (set.repsLeft === undefined ? '' : ' (' + set.repsLeft + ' left)');
@@ -122,7 +122,8 @@ export function readExercises(exercises, workouts) {
     if (bare) throw new Error(name + ' needs reps, seconds, or a distance for every set.');
     const entry = {
       name: known?.name ?? name.trim(), unit: unit ?? known?.unit ?? newest[0]?.unit ?? 'kg',
-      sets: sets.map(set => given({ ...set, weight: set.weight ?? (!set.reps || bodyweightMoves.test(name) ? 0 : null) })),
+      // A band has no kilos, so there’s nothing missing to ask for.
+      sets: sets.map(set => (set.reps && !set.weight && /\bbands?(?:ed)?\b/i.test(name) && !isAssisted(name) ? given({ ...set, weight: null, setting: set.setting ?? 'band' }) : given({ ...set, weight: set.weight ?? (!set.reps || bodyweightMoves.test(name) ? 0 : null) }))),
     };
     return addSets(all, entry);
   }, []);
@@ -144,7 +145,7 @@ function workoutChecks(workout, earlier) {
     const before = heaviest(lastSets(earlier, name));
     const now = heaviest(known);
     return [
-      sets.some(set => set.weight === null) && 'No weight was given for ' + name + '. Ask, then correct it.',
+      sets.some(set => set.weight === null && !set.setting) && 'No weight was given for ' + name + '. Ask, then correct it.',
       before && now && (now > before * 1.4 && now - before > 10 || now < before * 0.4)
         && name + ' is very different from last time (' + Math.round(convert(before, 'kg', unit)) + ' to ' + Math.round(convert(now, 'kg', unit)) + ' ' + unit + '). Make sure it’s right.',
     ].filter(Boolean);

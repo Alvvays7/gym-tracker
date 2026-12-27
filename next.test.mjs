@@ -184,10 +184,10 @@ test('a first weight is a careful try that fits the person', () => {
   assert.ok(strong.weight >= 14 && strong.weight <= 30, String(strong.weight));
   assert.deepEqual(['Push-ups', 'Zottman thing', 'Assisted pull-up'].map(name => first(name)), [undefined, undefined, undefined]);
   assert.equal(coachProfile(person()).workoutDays, 3);
-  // A rack saved in kilos never gives an odd number of pounds.
+  // In a gym with kilos, a program in pounds comes out in kilos.
   const rack = person();
   saveEquipment(rack, { place: 'Home', have: ['dumbbells'], heaviestDumbbell: 20, unit: 'kg' }, at(0));
   log(rack, -2, [{ name: 'Dumbbell curl', unit: 'lb', sets: [{ weight: 40, reps: 8 }] }]);
   const [curl] = (saveProgram(rack, { sessions: [{ name: 'A', exercises: [{ name: 'Dumbbell curl', max: 90, maxUnit: 'lb', setPlan: [{ reps: 3, percent: 90 }] }] }] }, at(0)), getToday(rack, {}, at(0)).exercises);
-  assert.equal(curl.setPlan[0].weight, 44);
+  assert.deepEqual([curl.setPlan[0].weight, curl.unit], [20, 'kg']);
 });
