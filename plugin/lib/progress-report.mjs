@@ -1,6 +1,9 @@
+import { neglectedAreas } from './balance.mjs';
 import { cardioProgress, isOffDay } from './cardio.mjs';
-import { coachProfile, coachingContext, hidesNumbers, hiddenNumbers } from './coaching.mjs';
+import { coachProfile, coachingContext, liveGoals, hidesNumbers, hiddenNumbers } from './coaching.mjs';
+import { getForecast } from './forecast.mjs';
 import { describeSet, repSets } from './logging.mjs';
+import { measurementChanges } from './measurements.mjs';
 import { calorieTarget, dayKey, exerciseKey, proteinTarget } from './planner.js';
 import { between, calorieAverage, calorieDays, dayFromNumber, dayNumber, strengthHistory, weightTrend } from './progress.js';
 import { integer, object, problem, text, tool } from './schema.mjs';
@@ -64,13 +67,14 @@ export function getProgress(state, args, now = new Date()) {
     proteinDays.set(day, protein === null || proteinDays.get(day) === null ? null : (proteinDays.get(day) ?? 0) + protein);
   }
   const protein = [...proteinDays.values()].filter(value => value !== null);
-  const goalTicks = ticks.filter(tick => tick.goalId === state.activeGoalId && inRange(tick));
+  const goalTicks = ticks.filter(tick => liveGoals(state).some(({ id }) => id === tick.goalId) && inRange(tick));
   const { plan, limits, notices } = coachingContext(state);
 
   return {
     weeks, from: start, goal: profile.goal || null, firstLogged: firstDay ?? null,
     training: { days: trained.length, perWeek: span ? one(trained.length / span) : 0, planned: profile.workoutDays },
     lifts: compared.sort((first, second) => second.sessions - first.sessions).slice(0, 10),
+    forecast: getForecast(state, now),
     cardio,
     bodyWeight: from && dayNumber(to.day) - dayNumber(from.day) >= 7
       ? { fromAverage: one(from.value), nowAverage: one(to.value), change: one(to.value - from.value), unit: weights.at(-1).unit, since: from.day } : null,
@@ -78,6 +82,7 @@ export function getProgress(state, args, now = new Date()) {
       daysWithFullCalories: eaten.days, averageCalories: eaten.days ? Math.round(eaten.average) : null, targetCalories: calorieTarget(profile)?.calories ?? null,
       averageProtein: protein.length ? Math.round(protein.reduce((sum, value) => sum + value, 0) / protein.length) : null, targetProtein: limits.foodHold ? null : proteinTarget(profile),
     } : null,
+    measurements: measurementChanges(state, start, today), neglected: neglectedAreas(state, limits.blockedGroups, now),
     habits: (plan?.habits ?? []).map(label => ({ label, days: goalTicks.filter(tick => tick.kind === 'habit' && tick.label === label).length })),
     milestonesDone: goalTicks.filter(({ kind }) => kind === 'milestone').map(({ label, day }) => ({ label, day })),
     missing: [

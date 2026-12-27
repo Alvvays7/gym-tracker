@@ -1,11 +1,15 @@
 import { daysUntilCheckIn, feelings, mentionsPain, readChanges, reviewWeek, suggestChanges } from './check-in.js';
+import { neglectedAreas } from './balance.mjs';
+import { easyWeekDue } from './breaks.mjs';
 import { cardioWeeks, isOffDay } from './cardio.mjs';
-import { coachingContext, coachProfile, hidesNumbers, setPlan } from './coaching.mjs';
+import { coachingContext, coachProfile, hidesNumbers, liveGoals, setPlan } from './coaching.mjs';
+import { getForecast } from './forecast.mjs';
 import { repSets } from './logging.mjs';
-import { dayKey, exerciseKey } from './planner.js';
+import { measurementChanges } from './measurements.mjs';
+import { dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { choice, list, number, object, problem, text, tool } from './schema.mjs';
-import { nextLoad } from './training.mjs';
+import { stuckLifts } from './training.mjs';
 
 const changeable = ['workoutDays', 'sets', 'rest', 'calories'];
 const answers = { feeling: choice(Object.keys(feelings)), note: text(600) };
@@ -23,7 +27,7 @@ function reviewed(state, feeling, now) {
   const quiet = hidesNumbers(state);
   // Without a weight or calorie focus, the review has no reason to ask for weigh-ins or meals.
   if (quiet && profile.plan) profile.plan = { ...profile.plan, track: 'strength', calories: 0 };
-  const ticks = log.ticks.filter(({ goalId }) => goalId === state.activeGoalId);
+  const ticks = log.ticks.filter(({ goalId }) => liveGoals(state).some(({ id }) => id === goalId));
   const habitsByDay = {};
   for (const { kind, label, day } of ticks) if (kind === 'habit') (habitsByDay[day] ??= []).push(label);
   const checkIns = { last: log.checkIns.at(-1)?.day ?? null, log: log.checkIns };
@@ -36,14 +40,15 @@ function reviewed(state, feeling, now) {
     weights: { unit: log.weights.at(-1)?.unit ?? 'kg', entries: quiet ? [] : log.weights },
     goalProgress: { goal: profile.goal, habitsByDay, milestones: ticks.filter(({ kind }) => kind === 'milestone').map(({ label }) => label) },
   }, now);
-  return { profile, checkIns, review, suggested: profile.plan ? suggestChanges(profile, review, feeling) : [] };
-}
-
-function stuckLifts(state, now) {
-  const from = dayFromNumber(dayNumber(dayKey(now)) - 14);
-  const names = new Map(state.log.workouts.filter(({ day }) => day >= from).flatMap(({ exercises }) => exercises.map(({ name }) => [exerciseKey(name), name])));
-  return [...names.values()].map(name => nextLoad(state, name, { range: coachProfile(state).plan?.reps, now }))
-    .filter(({ stuckSince }) => stuckSince).map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why }));
+  const today = dayNumber(dayKey(now));
+  const rested = log.breaks.filter(({ from, until }) => dayNumber(until) > today - 14 && dayNumber(from) <= today);
+  if (rested.length) review.facts.push('Time off or easy days in the last two weeks: ' + rested.map(({ kind, from, until }) => kind + ' ' + from + ' to ' + until).join(', ') + '.');
+  const waist = measurementChanges(state, dayFromNumber(today - 42)).find(({ part }) => part === 'waist');
+  const shrinking = waist?.trend === 'down' && dayNumber(waist.day) - dayNumber(waist.since) >= 13;
+  if (shrinking) review.facts.push('Their waist went from ' + waist.from + ' to ' + waist.now + ' ' + waist.unit + ' since ' + waist.since + '.');
+  // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
+  const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(rested.length && ['workoutDays', 'sets'].includes(key)) && !(shrinking && key === 'calories' && to < from));
+  return { profile, checkIns, review, suggested };
 }
 
 function checked(name, args) {
@@ -66,10 +71,14 @@ export function getReview(state, args, now = new Date()) {
   checked('review_week', args);
   const { limits, notices } = coachingContext(state);
   const { review, suggested } = reviewed(state, args.feeling, now);
+  const stuck = stuckLifts(state, now);
+  const due = limits.trainingPaused ? null : easyWeekDue(state, stuck.length + (args.feeling === 'hard' ? 2 : 0), now);
   return {
     checkIn: checkInStatus(state, now), trainedDays: review.thisWeek, facts: review.facts, missing: review.missing,
+    forecast: getForecast(state, now),
     cardio: cardioWeeks(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayFromNumber(dayNumber(dayKey(now)) - 13)),
-    stuck: limits.trainingPaused ? [] : stuckLifts(state, now),
+    stuck: limits.trainingPaused ? [] : stuck.map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why })),
+    ...(due ? { easyWeekDue: due } : {}), neglected: neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
     notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : ['Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
   };

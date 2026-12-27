@@ -12,9 +12,16 @@ export const ranges = { month: 28, quarter: 91, year: 365, all: null };
 export const convert = (value, from, to) => (from === to ? value : from === 'lb' ? value * kgPerLb : value / kgPerLb);
 
 // Whole-day numbers keep daylight-saving changes out of the charts.
-export function dayNumber(day) {
+function countDays(day) {
   const [year, month, date] = day.split('-').map(Number);
   return Math.round(Date.UTC(year, month - 1, date) / dayLength);
+}
+
+// A long log asks for the same days thousands of times.
+const counted = new Map();
+export function dayNumber(key) {
+  if (!counted.has(key)) counted.set(key, countDays(key));
+  return counted.get(key);
 }
 
 export const dayFromNumber = (number) => new Date(number * dayLength).toISOString().slice(0, 10);

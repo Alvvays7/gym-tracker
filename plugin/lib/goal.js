@@ -69,6 +69,13 @@ export function readPlan(raw, base = defaultPlan) {
     ...(plan.cardio.distanceKm > 0 ? { distanceKm: between(plan.cardio.distanceKm, 0.2, 500, null) } : {}),
     ...(plan.cardio.minutes > 0 ? { minutes: between(plan.cardio.minutes, 1, 1440, null) } : {}),
   } : null;
+  // Numbers the person wants to reach, so progress can be compared with the date.
+  const lift = words(plan.targetLift?.exercise, 80);
+  const targetLift = lift && plan.targetLift.weight > 0 ? {
+    exercise: lift, weight: between(plan.targetLift.weight, 1, 1000, null), unit: oneOf(plan.targetLift.unit, ['kg', 'lb'], 'kg'),
+    reps: Math.round(between(plan.targetLift.reps, 1, 30, 1)),
+  } : null;
+  const targetWeight = between(plan.targetWeight, 30, 300, null);
   return {
     reason: words(plan.reason, 300) || base.reason,
     calories: Math.round(between(plan.calories, -20, 15, base.calories) / 5) * 5,
@@ -84,6 +91,8 @@ export function readPlan(raw, base = defaultPlan) {
     by,
     milestones: by ? labels(plan.milestones ?? suggestedMilestones, 120) : [],
     ...(cardio ? { cardio } : {}),
+    ...(targetLift ? { targetLift } : {}),
+    ...(targetWeight ? { targetWeight } : {}),
   };
 }
 

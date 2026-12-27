@@ -3,10 +3,10 @@ import { choice, date, list, number, object, problem, text, tool } from './schem
 
 export const kinds = ['barbell', 'dumbbells', 'kettlebells', 'cables', 'machines', 'bench', 'pull-up bar', 'dip bars', 'bands'];
 const units = ['kg', 'lb'];
-const fields = { place: text(60), have: list(choice(kinds), 0, kinds.length), heaviestDumbbell: number(1, 200), unit: choice(units), until: date };
+const fields = { place: text(60), have: list(choice(kinds), 0, kinds.length), heaviestDumbbell: number(1, 200), barWeight: number(2, 40), plates: list(number(0.25, 50), 1, 12), unit: choice(units), until: date };
 
 export const equipmentTools = [
-  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel, and leave it out for where they usually train. An empty list means bodyweight only. '
+  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel, and leave it out for where they usually train. An empty list means bodyweight only. For a home barbell, plates lists the sizes they have, one of each, and barWeight is the empty bar. '
     + 'From a photo of a gym, list only what you can clearly see and ask about the rest.', object(fields, ['place', 'have'])),
 ];
 export const storedEquipment = list(object(fields, ['place', 'have']), 0, 2);
@@ -14,9 +14,9 @@ export const storedEquipment = list(object(fields, ['place', 'have']), 0, 2);
 export function saveEquipment(state, args, now = new Date()) {
   const found = problem(equipmentTools[0].inputSchema, args);
   if (found) throw new Error(found);
-  const { heaviestDumbbell, unit = 'kg', ...entry } = args;
+  const { unit = 'kg', ...entry } = args;
   if (entry.until && entry.until < dayKey(now)) throw new Error('That end date has already passed.');
-  const kit = { ...entry, have: [...new Set(entry.have)], ...(heaviestDumbbell ? { heaviestDumbbell, unit } : {}) };
+  const kit = { ...entry, have: [...new Set(entry.have)], ...(entry.heaviestDumbbell || entry.barWeight || entry.plates ? { unit } : {}) };
   // One usual place, and at most one temporary one.
   state.log.equipment = [...state.log.equipment.filter(({ until }) => Boolean(until) !== Boolean(entry.until)), kit];
   return { saved: true, equipment: kit };

@@ -6,6 +6,8 @@ import { dayNumber } from './progress.js';
 // A short or exhausted session still counts as training, but it says nothing about strength or fitness.
 export const isOffDay = workout => Boolean(workout.shortened) || workout.energy === 'low' || workout.sleepHours < 5;
 export const isTired = ({ sleepHours, energy }) => energy === 'low' || sleepHours < 5;
+// Why today should be lighter, in the words that start the sentence.
+export const easeReason = how => (how.ease === 'easy' ? 'An easy week' : how.ease === 'back' ? 'Coming back after being sick' : isTired(how) ? 'A tired day' : null);
 
 const sum = values => values.reduce((all, value) => all + value, 0);
 const hundredths = value => Math.round(value * 100) / 100;
@@ -15,6 +17,7 @@ const kinds = {
   swimming: { step: 0.05, pace: 30 }, 'rowing machine': { step: 0.3, pace: 5.5 }, elliptical: { step: 0.3, pace: 7 },
 };
 const kindOf = name => kinds[cardioKind(name)] ?? { step: 0.2, pace: 7 };
+export const cardioStep = name => kindOf(name).step;
 
 // The goal can be any activity, such as skipping rope or football.
 export const isCardio = (state, name) => {
@@ -68,7 +71,7 @@ export function nextCardio(state, name, { now = new Date(), asked = {}, ...how }
   const goal = target && exerciseKey(target.activity) === exerciseKey(name) ? target : {};
   const wants = asked.distanceKm || asked.minutes ? asked : null;
   if (!history.length) {
-    const easy = isTired(how) ? 0.6 : 1;
+    const easy = easeReason(how) ? 0.6 : 1;
     if (wants) {
       return {
         exercise: name, ...(wants.distanceKm ? { distanceKm: hundredths(wants.distanceKm * easy) } : { minutes: Math.round(wants.minutes * easy) }), change: 'first',
@@ -90,7 +93,7 @@ export function nextCardio(state, name, { now = new Date(), asked = {}, ...how }
   const usable = normal.length ? normal : current;
   const byDistance = Boolean(usable.at(-1).distanceKm);
   const amount = session => (byDistance ? session.distanceKm : session.seconds / 60);
-  const recent = usable.filter(session => amount(session) > 0 && dayNumber(last.day) - dayNumber(session.day) <= 28);
+  const recent = usable.filter(session => amount(session) > 0 && dayNumber(usable.at(-1).day) - dayNumber(session.day) <= 28);
   const best = Math.max(...recent.map(amount));
   const since = recent.find(session => amount(session) >= best * 0.97).day;
   const { step } = kindOf(name);
@@ -106,7 +109,7 @@ export function nextCardio(state, name, { now = new Date(), asked = {}, ...how }
   if (pain) return result('down', best * 0.5, 'It hurt on ' + pain.day + ', so do about half, easy, and stop if it comes back.');
   const away = ago(last.day);
   if (away >= 14) return result('down', best * (away >= 56 ? 0.4 : away >= 28 ? 0.6 : 0.8), 'It’s been ' + Math.floor(away / 7) + ' weeks. Start shorter and easy; it comes back quickly.');
-  if (isTired(how)) return result('down', best * 0.6, 'A tired day, so keep it short and easy.');
+  if (easeReason(how)) return result('down', best * 0.6, easeReason(how) + ', so keep it short and easy.');
   const pattern = patternFor(painPatterns(state, now), name);
   if (pattern) return result('same', best * 0.8, pattern.summary + ' Keep it easy or swap it. It doesn’t go up for now.', { painPattern: pattern.area });
   if (coachingContext(state).limits.reports.some(({ kind, text }) => kind === 'health' && /\b(?:pregnan\w*|post-?partum|heart)\b/i.test(text))) {

@@ -12,7 +12,10 @@ import {
   changeCoaching, checkUndo, coachingContext, coachingTools, emptyState, enforcePlan, recordLimits, validState,
 } from './lib/coaching.mjs';
 import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBackup, restored, setBackup } from './lib/backup.mjs';
+import { breakTools, planBreak } from './lib/breaks.mjs';
+import { getMealIdeas, mealIdeaTools } from './lib/meal-ideas.mjs';
 import { equipmentTools, saveEquipment } from './lib/equipment.mjs';
+import { getForecast } from './lib/forecast.mjs';
 import { importTools, importWorkouts } from './lib/import-workouts.mjs';
 import { changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
 import { bodyAreas, isRecord } from './lib/schema.mjs';
@@ -22,8 +25,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 6;
-const pluginVersion = '0.6.0';
+const dataVersion = 7;
+const pluginVersion = '0.7.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -60,11 +63,13 @@ const tools = [
   ...equipmentTools,
   ...programTools,
   ...importTools,
+  ...breakTools,
+  ...mealIdeaTools,
   ...backupTools,
   productTools.find(tool => tool.name === 'find_product'),
 ];
-const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, get_week: getWeek, review_week: getReview, get_progress: getProgress, find_product: searchProduct };
-const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, import_workouts: importWorkouts };
+const readers = { get_log: readLog, get_today: getToday, get_weight: getWeight, get_week: getWeek, review_week: getReview, get_progress: getProgress, find_product: searchProduct, get_meal_ideas: getMealIdeas };
+const savers = { finish_check_in: saveCheckIn, save_equipment: saveEquipment, save_program: saveProgram, plan_break: planBreak, import_workouts: importWorkouts };
 const newState = facts => ({ ...emptyState(facts), log: emptyLog() });
 
 function validData({ log, ...coaching } = {}) {
@@ -98,12 +103,13 @@ function parseData(bytes, what) {
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins, version 4 no products, and version 5 no equipment or program.
-    if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) entry.log = { ...emptyLog(), ...entry.log };
+    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, and version 6 only one live goal.
+    if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) Object.assign(entry, { alsoActive: entry.alsoActive ?? [], log: { ...emptyLog(), ...entry.log } });
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
     // Version 2 had goals and limits, but no log yet.
     const { version, undo, ...coaching } = data;
+    for (const entry of [coaching, undo]) if (isRecord(entry)) entry.alsoActive = [];
     if (validState(coaching) && (undo === null || validState(undo))) {
       return { state: { ...coaching, log: emptyLog() }, undo: undo && { ...undo, log: emptyLog() }, undoOf: undo && 'an earlier change' };
     }
@@ -248,7 +254,7 @@ async function changeData(dataDir, name, args) {
       writeData(dataDir, ownerPath, { version: dataVersion, ...next, undo: previous, undoOf: previous && name });
       backUp(dataDir, { version: dataVersion, ...next });
     }
-    return isFact(name) || isLogging(name) || Object.hasOwn(savers, name) ? result : { ...result, ...coachingContext(next) };
+    return isFact(name) || isLogging(name) || Object.hasOwn(savers, name) ? result : { ...result, ...(name === 'save_goal' ? { forecast: getForecast(next) } : {}), ...coachingContext(next) };
   });
 }
 

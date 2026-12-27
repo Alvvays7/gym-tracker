@@ -1,0 +1,114 @@
+import { cardioHistory, cardioStep, clock, isOffDay } from './cardio.mjs';
+import { hidesNumbers, liveGoals } from './coaching.mjs';
+import { repSets } from './logging.mjs';
+import { dayKey, exerciseKey } from './planner.js';
+import { convert, dayFromNumber, dayNumber, estimatedMax, strengthHistory, weightTrend } from './progress.js';
+
+const one = value => Math.round(value * 10) / 10;
+
+// The straight line that fits the points best, as change per week and where it is today.
+function trendOf(points, today) {
+  const at = points.map(({ day }) => dayNumber(day) - today);
+  const middle = at.reduce((sum, value) => sum + value, 0) / at.length;
+  const mean = points.reduce((sum, { value }) => sum + value, 0) / points.length;
+  const spread = at.reduce((sum, value) => sum + (value - middle) ** 2, 0);
+  const slope = spread ? points.reduce((sum, { value }, index) => sum + (at[index] - middle) * (value - mean), 0) / spread : 0;
+  return slope * 7;
+}
+
+function verdict(needed, left) {
+  if (left === null) return 'no date';
+  if (left <= 0) return 'date passed';
+  return needed <= left * 0.85 ? 'on track' : needed <= left * 1.1 ? 'tight' : 'too soon';
+}
+
+function answer(goal, today, needed, details) {
+  const left = goal.plan.by ? (dayNumber(goal.plan.by) - today) / 7 : null;
+  return {
+    goal: goal.text, by: goal.plan.by, ...details, verdict: verdict(needed, left),
+    ...(needed > 260 ? {} : { likelyBy: dayFromNumber(today + Math.ceil(needed * 7)) }),
+  };
+}
+
+function cardioForecast(state, goal, today) {
+  const { activity, distanceKm, minutes } = goal.plan.cardio;
+  const wanted = distanceKm ?? minutes;
+  if (!wanted) return null;
+  const sessions = cardioHistory(state.log.workouts, activity).filter(session => !session.off && today - dayNumber(session.day) <= 42);
+  const size = session => (distanceKm ? session.longestKm : session.longestSeconds / 60);
+  const longest = Math.max(0, ...sessions.map(size));
+  const unit = distanceKm ? 'km' : 'minutes';
+  const target = activity + ' ' + wanted + ' ' + unit + (distanceKm && minutes ? ' in ' + clock(minutes * 60) : '');
+  if (!longest) return { goal: goal.text, by: goal.plan.by, target, verdict: 'unknown', why: 'Nothing recent is logged. After the first one or two there’s something to judge.' };
+  // For long races, about 80% of the distance in training is enough.
+  const enough = distanceKm >= 15 ? distanceKm * 0.8 : wanted;
+  if (longest >= enough) {
+    const paced = sessions.filter(session => session.distanceKm && session.seconds && session.longestKm >= enough).map(session => session.seconds / session.distanceKm * distanceKm);
+    if (distanceKm && minutes && !(Math.min(...paced) <= minutes * 60)) {
+      return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' km' + (paced.length ? ', at a pace of about ' + clock(Math.min(...paced)) + ' for the full distance' : ''), verdict: 'distance reached', why: 'The distance is there. The time is what’s left, and there’s no reliable way to predict it yet.' };
+    }
+    return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' ' + unit, verdict: 'reached' };
+  }
+  let weeks = 0;
+  // After two weeks off, the old best isn't the starting point.
+  for (let reach = today - dayNumber(sessions.at(-1).day) >= 14 ? longest * 0.7 : longest; reach < enough; weeks += 1) reach = Math.max(reach * 1.1, reach + (distanceKm ? cardioStep(activity) : 2));
+  return answer(goal, today, weeks, { target, now: one(longest) + ' ' + unit, why: 'Safe growth is about 10% a week, which takes about ' + weeks + ' weeks' + (enough < wanted ? ' to reach ' + one(enough) + ' km in training, enough for the race' : '') + '.' });
+}
+
+function liftForecast(state, goal, today) {
+  const { exercise, weight, unit, reps } = goal.plan.targetLift;
+  const target = exercise + ' ' + weight + ' ' + unit + (reps > 1 ? ' x ' + reps : '');
+  const lift = strengthHistory(repSets(state.log.workouts.filter(workout => !isOffDay(workout)))).find(({ key }) => key === exerciseKey(exercise));
+  const points = (lift && lift.unit !== 'reps' ? lift.points : []).filter(({ day }) => today - dayNumber(day) <= 84).map(point => ({ ...point, value: convert(point.value, lift.unit, unit) }));
+  const wanted = estimatedMax({ weight, reps });
+  if (!points.length) return { goal: goal.text, by: goal.plan.by, target, verdict: 'unknown', why: 'This lift isn’t logged lately, so there’s nothing to judge yet.' };
+  const best = Math.max(...points.filter(({ day }) => today - dayNumber(day) <= 42).map(({ value }) => value), points.at(-1).value);
+  const now = 'about ' + one(best / wanted * 100) + '% of the way there';
+  if (best >= wanted) return { goal: goal.text, by: goal.plan.by, target, now: 'an estimated max of ' + one(best) + ' ' + unit, verdict: 'reached', why: 'By estimate. It counts once they’ve lifted it.' };
+  if (points.length < 4 || dayNumber(points.at(-1).day) - dayNumber(points[0].day) < 21) return { goal: goal.text, by: goal.plan.by, target, now, verdict: 'unknown', why: 'It takes at least four sessions over three weeks to see how fast this lift is going up.' };
+  const rate = trendOf(points, today);
+  if (rate <= wanted * 0.0005) return { goal: goal.text, by: goal.plan.by, target, now, verdict: 'not moving', why: 'This lift hasn’t gone up lately, so at this pace it won’t get there. Something in the training, food, or sleep has to change.' };
+  // Progress slows down, so allow a quarter more time than a straight line says.
+  const weeks = (wanted - best) / rate * 1.25;
+  return answer(goal, today, weeks, { target, now, why: 'Going up about ' + one(rate) + ' ' + unit + ' a week by estimate. Progress slows with time, and that’s allowed for.' });
+}
+
+function weightForecast(state, goal, today) {
+  const target = goal.plan.targetWeight;
+  const { weights } = state.log;
+  const unit = weights.at(-1)?.unit ?? 'kg';
+  const show = kg => one(convert(kg, 'kg', unit)) + ' ' + unit;
+  const trend = weightTrend(weights, 'kg').filter(({ day }) => today - dayNumber(day) <= 28);
+  const now = trend.at(-1)?.value ?? state.details.weight;
+  const base = { goal: goal.text, by: goal.plan.by, target: show(target) };
+  if (!now) return { ...base, verdict: 'unknown', why: 'There’s no current body weight. Ask for a weigh-in.' };
+  const started = weights.find(({ day }) => day >= goal.startedOn)?.kg ?? now;
+  const losing = target < started;
+  if (losing ? now <= target : now >= target) return { ...base, now: show(now), verdict: 'reached' };
+  const gap = Math.abs(now - target);
+  // Losing up to 1% a week keeps muscle, and gaining faster than 0.5% is mostly fat. Plan for a bit under that.
+  const steady = now * (losing ? 0.0075 : 0.0035);
+  const fastest = now * (losing ? 0.01 : 0.005);
+  const left = goal.plan.by ? (dayNumber(goal.plan.by) - today) / 7 : null;
+  const measured = trend.length >= 4 && dayNumber(trend.at(-1).day) - dayNumber(trend[0].day) >= 13 ? trendOf(trend, today) * (losing ? -1 : 1) : null;
+  const facts = { now: show(now), ...(left > 0 ? { neededPerWeek: show(gap / left) } : {}), ...(measured === null ? {} : { actualPerWeek: (measured < 0 ? '-' : '') + show(Math.abs(measured)) }) };
+  if (left > 0 && gap / left > fastest) {
+    return { ...base, ...facts, verdict: 'too soon', likelyBy: dayFromNumber(today + Math.ceil(gap / steady * 7)), why: 'That needs a faster change than is healthy. A steady pace gets there later. Never speed it up with a bigger deficit.' };
+  }
+  if (measured === null) return { ...base, ...facts, verdict: left === null ? 'no date' : left <= 0 ? 'date passed' : 'possible', likelyBy: dayFromNumber(today + Math.ceil(gap / steady * 7)), why: 'Possible at a healthy pace. A few weigh-ins over two weeks will show whether it’s happening.' };
+  if (measured <= 0) return { ...base, ...facts, verdict: left <= 0 && left !== null ? 'date passed' : 'not moving', why: 'The weekly average isn’t moving towards it yet.' };
+  const result = answer(goal, today, gap / Math.min(measured, fastest), { target: show(target), ...facts, why: 'From the weekly average of the last four weeks.' });
+  // The date itself is fine, only the current pace isn't.
+  return result.verdict === 'too soon' ? { ...result, verdict: 'behind', why: 'The date is possible at a healthy pace, but the last four weeks were slower than that.' } : result;
+}
+
+// Whether each number in the live goals is realistic by its date, from what's actually logged.
+export function getForecast(state, now = new Date()) {
+  const today = dayNumber(dayKey(now));
+  const quiet = hidesNumbers(state);
+  return liveGoals(state).flatMap(goal => [
+    goal.plan.cardio && cardioForecast(state, goal, today),
+    goal.plan.targetLift && liftForecast(state, goal, today),
+    goal.plan.targetWeight && !quiet && weightForecast(state, goal, today),
+  ]).filter(Boolean);
+}

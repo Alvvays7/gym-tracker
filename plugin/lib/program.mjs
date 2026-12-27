@@ -1,16 +1,19 @@
+import { breakOn, isOff } from './breaks.mjs';
 import { dayKey, exerciseKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
-import { choice, date, integer, list, number, object, problem, text, tool } from './schema.mjs';
+import { choice, date, flag, integer, list, number, object, problem, text, tool } from './schema.mjs';
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const oneSet = object({ reps: integer(1, 50), percent: number(20, 110), more: flag }, ['reps']);
 const exercise = object({
+  setPlan: list(oneSet, 1, 10), max: number(1, 1000), maxUnit: choice(['kg', 'lb']), superset: text(10),
   name: text(80), sets: integer(1, 10), reps: list(integer(1, 50), 2, 2), minutes: number(1, 1440), distanceKm: number(0.05, 500),
 }, ['name']);
-const sessions = minimum => list(object({ name: text(60), weekday: choice(weekdays), exercises: list(exercise, 1, 15) }, ['name', 'exercises']), minimum, 14);
+const sessions = minimum => list(object({ name: text(60), weekday: choice(weekdays), exercises: list(exercise, 1, 15) }, ['name', 'exercises']), minimum, 28);
 
 export const programTools = [
   tool('save_program', 'Save the training program they follow, or one you wrote together, after they confirm it. Sessions repeat in order. Give weekday only when they train on fixed days, then for every session. '
-    + 'List a session twice if it comes twice. This replaces the whole saved program; an empty list stops following it. Weights aren’t part of it, because they are worked out each day.',
+    + 'List a session twice if it comes twice. For sets that differ, such as 5/3/1, use setPlan: one entry per set, with percent of their max if the program uses it and more for “as many as possible”. Give max if they know it; otherwise it’s estimated from the log. Exercises with the same superset letter are done back to back. For a cycle of several weeks, list every session in order without weekdays. This replaces the whole saved program; an empty list stops following it. Weights aren’t part of it, because they are worked out each day.',
   object({ sessions: sessions(0) }, ['sessions'])),
 ];
 export const storedProgram = list(object({ savedOn: date, sessions: sessions(1) }, ['savedOn', 'sessions']), 0, 1);
@@ -22,6 +25,7 @@ const same = (first, second) => first.trim().toLowerCase() === second?.trim().to
 export function saveProgram(state, args, now = new Date()) {
   const found = problem(programTools[0].inputSchema, args);
   if (found) throw new Error(found);
+  if (args.sessions.some(({ exercises }) => exercises.some(({ max, maxUnit }) => Boolean(max) !== Boolean(maxUnit)))) throw new Error('Give max and maxUnit together.');
   const fixed = args.sessions.filter(({ weekday }) => weekday);
   if (fixed.length && fixed.length < args.sessions.length) throw new Error('Give a weekday for every session, or for none of them.');
   if (new Set(fixed.map(({ weekday }) => weekday)).size < fixed.length) throw new Error('Two sessions are on the same weekday. Put them together as one session.');
@@ -77,7 +81,8 @@ export function programSession(state, workouts, day, anyway = false) {
   const open = all.map((_, index) => index).filter(index => !doneNow.has(index));
   const scheduled = open.find(index => place(index) === today);
   // Only count a session as missed once the program was in use.
-  const missed = open.filter(index => place(index) < today && dayFromNumber(dayNumber(mondayOf(day)) + place(index)) >= program.savedOn);
+  const dateOf = index => dayFromNumber(dayNumber(mondayOf(day)) + place(index));
+  const missed = open.filter(index => place(index) < today && dateOf(index) >= program.savedOn && !isOff(breakOn(state, dateOf(index))));
   const next = open.find(index => place(index) > today) ?? 0;
   const about = { ...(missed.length ? { missed: missed.map(index => all[index].name) } : {}), next: { name: all[next].name, weekday: all[next].weekday } };
   if (scheduled !== undefined) return { session: all[scheduled], ...about };
@@ -92,8 +97,8 @@ export function programSummary(state, now = new Date()) {
     savedOn: program.savedOn, next: session?.name ?? next.name + ' on ' + next.weekday,
     sessions: program.sessions.map(({ name, weekday, exercises }) => ({
       name, ...(weekday ? { weekday } : {}),
-      exercises: exercises.map(({ name: move, sets, reps, minutes, distanceKm }) => [move, sets && reps ? sets + ' x ' + (reps[0] === reps[1] ? reps[0] : reps.join('–')) : sets ? sets + ' sets' : reps ? reps.join('–') + ' reps' : '',
-        distanceKm ? distanceKm + ' km' : '', minutes ? minutes + ' min' : ''].filter(Boolean).join(', ')),
+      exercises: exercises.map(({ name: move, sets, reps, minutes, distanceKm, setPlan, superset }) => [move, setPlan ? setPlan.map(set => set.reps + (set.more ? '+' : '') + (set.percent ? ' at ' + set.percent + '%' : '')).join(' / ') : sets && reps ? sets + ' x ' + (reps[0] === reps[1] ? reps[0] : reps.join('–')) : sets ? sets + ' sets' : reps ? reps.join('–') + ' reps' : '',
+        distanceKm ? distanceKm + ' km' : '', minutes ? minutes + ' min' : '', superset ? 'superset ' + superset : ''].filter(Boolean).join(', ')),
     })),
   };
 }

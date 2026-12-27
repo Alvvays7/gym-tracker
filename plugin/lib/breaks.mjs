@@ -1,0 +1,85 @@
+import { dayKey } from './planner.js';
+import { dayFromNumber, dayNumber } from './progress.js';
+import { choice, date, flag, list, object, problem, tool } from './schema.mjs';
+
+const kinds = ['easy', 'sick', 'away'];
+const fields = { kind: choice(kinds), from: date, until: date };
+
+export const breakTools = [
+  tool('plan_break', 'Save an easy week, being sick, or time away without training, after the user agrees. For a hotel where they will train, use save_equipment instead. from is today unless they say otherwise, and an easy week lasts seven days unless they give until. '
+    + 'For sickness without a known end, use a few days and extend it later. cancel ends the current or next one.',
+  object({ ...fields, cancel: flag })),
+];
+export const storedBreaks = list(object(fields, ['kind', 'from', 'until']), 0, Infinity);
+
+export const breakOn = (state, day) => state.log.breaks.find(({ from, until }) => from <= day && until >= day) ?? null;
+export const isOff = entry => entry?.kind === 'sick' || entry?.kind === 'away';
+
+export function planBreak(state, args, now = new Date()) {
+  const found = problem(breakTools[0].inputSchema, args);
+  if (found) throw new Error(found);
+  const today = dayKey(now);
+  const { breaks } = state.log;
+  if (args.cancel) {
+    if (args.kind || args.from || args.until) throw new Error('Use cancel by itself.');
+    const next = breakOn(state, today) ?? breaks.find(({ from }) => from > today);
+    if (!next) return { cancelled: false };
+    // The days already taken stay in the history.
+    state.log.breaks = breaks.flatMap(entry => (entry !== next ? [entry] : entry.from < today ? [{ ...entry, until: dayFromNumber(dayNumber(today) - 1) }] : []));
+    return { cancelled: true, kind: next.kind };
+  }
+  const { kind, from = today } = args;
+  if (!kind) throw new Error('Say which kind: easy, sick, or away.');
+  if (kind !== 'easy' && !args.until) throw new Error('Ask roughly until when.');
+  const until = args.until ?? dayFromNumber(dayNumber(from) + 6);
+  const length = dayNumber(until) - dayNumber(from) + 1;
+  if (length < 1) throw new Error('It has to end on or after the day it starts.');
+  if (length > (kind === 'easy' ? 10 : 180)) throw new Error(kind === 'easy' ? 'An easy week is up to 10 days.' : 'That’s longer than six months. Check the dates.');
+  if (dayNumber(today) - dayNumber(from) > 180) throw new Error('That started more than six months ago. Check the dates.');
+  const entry = { kind, from, until };
+  // A new one replaces whatever it overlaps, such as a longer sick note or a holiday that moved.
+  const kept = breaks.flatMap(old => {
+    if (old.until < from || old.from > until) return [old];
+    return [
+      ...(old.from < from ? [{ ...old, until: dayFromNumber(dayNumber(from) - 1) }] : []),
+      ...(old.until > until && old.kind !== kind ? [{ ...old, from: dayFromNumber(dayNumber(until) + 1) }] : []),
+    ];
+  });
+  state.log.breaks = [...kept, entry].sort((first, second) => first.from.localeCompare(second.from));
+  return { saved: true, break: entry, days: length };
+}
+
+// The first two sessions after three or more sick days are gentler ones.
+export function comingBack(state, day) {
+  const last = state.log.breaks.filter(({ kind, from, until }) => kind === 'sick' && until < day && dayNumber(until) - dayNumber(from) >= 2).at(-1);
+  if (!last || dayNumber(day) - dayNumber(last.until) > 14) return false;
+  return new Set(state.log.workouts.filter(workout => workout.day > last.until && workout.day < day).map(workout => workout.day)).size < 2;
+}
+
+const off = workout => workout.shortened || workout.energy === 'low' || workout.sleepHours < 5;
+
+// Counts the weeks of steady training since the last easy one. Eight is enough by itself, and four when the signs are there.
+export function easyWeekDue(state, stuckLifts, now = new Date()) {
+  const today = dayNumber(dayKey(now));
+  const upcoming = state.log.breaks.some(({ from, until }) => dayNumber(until) >= today - 7 && dayNumber(from) <= today + 14);
+  if (upcoming) return null;
+  const planned = state.details.workoutDays ?? 3;
+  const enough = Math.max(2, Math.ceil(planned * 0.6));
+  const days = new Set(state.log.workouts.filter(workout => !off(workout)).map(({ day }) => dayNumber(day)));
+  let weeks = 0;
+  for (let end = today; weeks < 52; end -= 7, weeks += 1) {
+    const trained = Array.from({ length: 7 }, (_, back) => end - back).filter(day => days.has(day)).length;
+    const rested = state.log.breaks.some(({ from, until }) => Math.min(dayNumber(until), end) - Math.max(dayNumber(from), end - 6) >= 3);
+    if (trained < enough || rested) break;
+  }
+  const recent = state.log.workouts.filter(({ day }) => today - dayNumber(day) < 14);
+  const hard = recent.filter(({ felt }) => felt === 'hard').length;
+  const checkIn = state.log.checkIns.at(-1);
+  const signs = [
+    hard >= 3 && hard * 2 >= recent.length && 'most sessions lately felt hard',
+    stuckLifts >= 2 && stuckLifts + ' lifts are stuck',
+    checkIn?.feeling === 'hard' && today - dayNumber(checkIn.day) <= 14 && 'the last check-in said training was too hard',
+  ].filter(Boolean);
+  if (weeks < 4 || (weeks < 8 && !signs.length)) return null;
+  return { weeks, why: weeks + ' weeks of steady training without an easy one' + (signs.length ? ', and ' + signs.join(' and ') : '') + '. An easy week now helps them come back stronger.' };
+}

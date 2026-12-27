@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, dayKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
-import { bodyAreas, choice, integer, isRecord as record, number, object, string, tool } from './schema.mjs';
+import { bodyAreas, choice, flag, integer, list, isRecord as record, number, object, string, tool } from './schema.mjs';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
 const groups = Object.keys(movementGroups);
@@ -21,12 +21,17 @@ const planFields = {
   milestones: { type: 'array', items: string },
   cardio: { type: ['object', 'null'], description: 'For goals like running 5 km. The activity, with the distance or time they want to reach.',
     properties: { activity: string, distanceKm: { type: 'number' }, minutes: { type: 'number' } }, required: ['activity'] },
+  targetLift: { type: ['object', 'null'], description: 'For goals like benching 100 kg. reps is 1 unless they say otherwise.',
+    properties: { exercise: string, weight: { type: 'number' }, unit: choice(['kg', 'lb']), reps: { type: 'number' } }, required: ['exercise', 'weight', 'unit'] },
+  targetWeight: { type: ['number', 'null'], description: 'The body weight they want to reach, in kg.' },
 };
 
 export const coachingTools = [
   tool('save_details', 'Save details the user gave. Height is in cm, weight is in kg, and workoutDays is weekly.', object(detailFields)),
-  tool('save_goal', 'After the user approves the goal and plan, save their own words in text. Supply goalId to revise an existing goal.',
-    object({ text: string, goalId: string, plan: object(planFields) }, ['text', 'plan'])),
+  tool('save_goal', 'After the user approves the goal and plan, save their own words in text. Supply goalId to revise an existing goal. Set alongside when they want this next to their current goal; otherwise a new goal replaces it.',
+    object({ text: string, goalId: string, plan: object(planFields), alongside: flag }, ['text', 'plan'])),
+  tool('set_active_goals', 'Choose which saved goals count now, up to three, after the user agrees. The first one leads: it sets food, sets, and reps. The others add their focus, cardio, habits, and milestones. Goals left out are kept, but paused.',
+    object({ goalIds: list(string, 1, 3) }, ['goalIds'])),
   tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
     object({
       text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: choice(bodyAreas), exercise: string,
@@ -48,7 +53,7 @@ const validDetails = details => only(details, Object.keys(detailFields)) &&
   Object.entries(details).every(([key, value]) => detailsMatch(value, detailFields[key]));
 
 export function emptyState(facts = []) {
-  return { facts, details: {}, goals: [], activeGoalId: null, limits: [] };
+  return { facts, details: {}, goals: [], activeGoalId: null, alsoActive: [], limits: [] };
 }
 
 export function validState(state) {
@@ -58,6 +63,8 @@ export function validState(state) {
     Array.isArray(state.goals) && state.goals.every(goal => goalVersion(goal) && nonempty(goal.id) && day(goal.startedOn) &&
       Array.isArray(goal.revisions) && goal.revisions.every(goalVersion)) &&
     (state.activeGoalId === null || state.goals.some(goal => goal.id === state.activeGoalId)) &&
+    Array.isArray(state.alsoActive) && new Set([state.activeGoalId, ...state.alsoActive]).size === state.alsoActive.length + 1 &&
+    state.alsoActive.every(id => state.goals.some(goal => goal.id === id)) &&
     Array.isArray(state.limits) && state.limits.every(limit => record(limit) && nonempty(limit.id) &&
       nonempty(limit.text) && day(limit.reportedOn) && limitTypes.includes(limit.kind) && careTypes.includes(limit.care) && validGroups(limit.blockedGroups));
 }
@@ -77,8 +84,14 @@ export const groupsFor = name => groups.filter(group => allowedMoves([{ name }],
 
 const activeGoal = state => state.goals.find(goal => goal.id === state.activeGoalId);
 
-function safePlan(raw, limits) {
+// The main goal first, then any goals running next to it.
+export const liveGoals = state => [state.activeGoalId, ...state.alsoActive].map(id => state.goals.find(goal => goal.id === id)).filter(Boolean);
+
+function safePlan(raw, limits, details) {
   const plan = readPlan(raw);
+  // A target below the healthy range, or any target while food is on hold, isn't one to coach towards.
+  const tooLow = limits.underweight ? plan.targetWeight < details.weight : isUnderweight({ ...details, weight: plan.targetWeight });
+  if (plan.targetWeight && (limits.foodHold || tooLow)) delete plan.targetWeight;
   if (limits.foodHold || (limits.underweight && plan.calories < 0)) plan.calories = 0;
   return plan;
 }
@@ -90,8 +103,19 @@ export function setPlan(goal, plan) {
 }
 
 export function enforcePlan(state) {
-  const goal = activeGoal(state);
-  if (goal) setPlan(goal, safePlan(goal.plan, restrictions(state)));
+  for (const goal of liveGoals(state)) setPlan(goal, safePlan(goal.plan, restrictions(state), state.details));
+}
+
+// Everything the live goals ask for in one plan. The main goal decides wherever they can't both be true.
+function mergedPlan(state, limits) {
+  const [plan, ...others] = liveGoals(state).map(goal => safePlan(goal.plan, limits, state.details));
+  if (!plan) return null;
+  const add = key => [...new Set([plan, ...others].flatMap(each => each[key]))];
+  const first = key => { const found = [plan, ...others].find(each => each[key]); return found ? { [key]: found[key] } : {}; };
+  return others.length ? {
+    ...plan, protein: Math.max(plan.protein, ...others.map(({ protein }) => protein)), focus: add('focus').slice(0, 4), habits: add('habits'),
+    ...first('cardio'), ...first('targetLift'), ...first('targetWeight'),
+  } : plan;
 }
 
 const restricting = /\b(?:skip\w*|fast(?:s|ed|ing)?|starv\w*|deficit|diet\w*|calories?|kcal|carbs?|cut\w*|los(?:e|ing)|lost|less|smaller|weigh\w*)\b/i;
@@ -106,7 +130,7 @@ export function coachProfile(state) {
   const limits = restrictions(state);
   const { details } = state;
   return {
-    ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan: goal ? safePlan(goal.plan, limits) : null,
+    ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan: mergedPlan(state, limits), cardioIsMain: Boolean(goal?.plan.cardio),
     workoutDays: details.workoutDays ?? 3, equation: details.sex, activity: activities[details.activity], calorieOverride: '',
     foodHold: limits.foodHold, foodSince: goal?.foodSince ?? '', paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
   };
@@ -118,6 +142,7 @@ export function coachingContext(state) {
   const { details } = state;
   const profile = coachProfile(state);
   let { plan } = profile;
+  let milestones = liveGoals(state).flatMap(live => milestoneDates(live.plan, live.startedOn));
   const targets = {
     calories: calorieTarget(profile)?.calories ?? null,
     proteinGrams: limits.foodHold ? null : proteinTarget(profile),
@@ -131,18 +156,20 @@ export function coachingContext(state) {
   // Free-text plan fields can contain exercise or diet instructions that the server cannot filter reliably.
   // A pause is temporary, so everything hides. Lasting limits keep habits and milestones, which are the goal itself.
   if (plan && limits.trainingPaused) {
-    plan = { ...plan, reason: '', habits: [], milestones: [], sets: null, reps: null, rest: null, focus: [], ...(plan.cardio ? { cardio: null } : {}) };
+    milestones = [];
+    plan = { ...plan, reason: '', habits: [], sets: null, reps: null, rest: null, focus: [], ...(plan.cardio ? { cardio: null } : {}), ...(plan.targetLift ? { targetLift: null } : {}) };
     notices.push('Plan notes, habits, and milestones are hidden while training is paused.');
   } else if (plan && notices.length) {
     if (limits.foodHold || limits.underweight) {
       const safe = label => !restricting.test(label);
-      const kept = { habits: plan.habits.filter(safe), milestones: plan.milestones.filter(safe) };
-      if (kept.habits.length < plan.habits.length || kept.milestones.length < plan.milestones.length) {
+      const kept = { habits: plan.habits.filter(safe), milestones: milestones.filter(({ label }) => safe(label)) };
+      if (kept.habits.length < plan.habits.length || kept.milestones.length < milestones.length) {
         notices.push('Habits or milestones about eating less or losing weight are hidden while food limits apply.');
       }
-      plan = { ...plan, reason: '', ...kept };
+      milestones = kept.milestones;
+      plan = { ...plan, reason: '', habits: kept.habits };
     }
-    if (plan.habits.length || plan.milestones.length) {
+    if (plan.habits.length || milestones.length) {
       notices.push('Check habits and milestones against these limits before suggesting them.');
     }
   }
@@ -152,7 +179,8 @@ export function coachingContext(state) {
     details,
     goal: goal ? { id: goal.id, text: goal.text, startedOn: goal.startedOn, revisions: goal.revisions.map(revision => revision.text) } : null,
     goals: state.goals.map(({ id, text }) => ({ id, text })),
-    plan: plan && { ...plan, milestones: milestoneDates(plan, goal.startedOn) }, limits, targets, notices,
+    ...(state.alsoActive.length ? { alongside: liveGoals(state).slice(1).map(({ id, text, startedOn }) => ({ id, text, startedOn })) } : {}),
+    plan: plan && { ...plan, milestones }, limits, targets, notices,
     missingDetails: Object.keys(detailFields).filter(key => !Object.hasOwn(details, key)),
   };
 }
@@ -190,28 +218,46 @@ function adjustments(asked, saved) {
     .map(key => ({ field: key, asked: asked[key], saved: saved[key] ?? null }));
 }
 
-function saveGoal(state, { text, goalId, plan }) {
+function saveGoal(state, { text, goalId, plan, alongside = false }) {
   const goal = goalId ? state.goals.find(goal => goal.id === goalId) : null;
   if (goalId && !goal) throw new Error('That goal ID was never saved.');
   const words = text.trim();
   recordLimits(state, words);
-  const entry = { text: words, plan: safePlan({ ...goal?.plan, ...plan }, restrictions(state)) };
+  const entry = { text: words, plan: safePlan({ ...goal?.plan, ...plan }, restrictions(state), state.details) };
   const adjusted = adjustments(plan, entry.plan);
 
+  // Rewording a goal that's already live leaves its place alone.
+  const live = goal && liveGoals(state).includes(goal);
+  const joins = alongside && state.activeGoalId !== null;
+  if (joins && !live && state.alsoActive.length >= 2) throw new Error('Three goals at once is the most. Ask which one to pause, then use set_active_goals.');
+  const stopped = live || joins ? [] : liveGoals(state).map(({ text: words }) => words);
+  const activate = id => {
+    if (live) return;
+    if (joins) state.alsoActive.push(id);
+    else [state.activeGoalId, state.alsoActive] = [id, []];
+  };
+  const about = () => {
+    const [main, ...others] = liveGoals(state);
+    return {
+      ...(stopped.length ? { paused: stopped } : {}),
+      ...(others.some(other => other.plan.calories * main.plan.calories < 0) ? { conflict: 'One goal needs more food and another less. Food follows the main goal, “' + main.text + '”. Say so, and offer to do them one after the other.' } : {}),
+    };
+  };
+
   if (goal) {
-    state.activeGoalId = goal.id;
+    activate(goal.id);
     if (words !== goal.text || JSON.stringify(entry.plan) !== JSON.stringify(goal.plan)) {
       goal.revisions.push({ text: goal.text, plan: goal.plan });
       goal.text = words;
       setPlan(goal, entry.plan);
     }
-    return { goalId: goal.id, adjusted };
+    return { goalId: goal.id, adjusted, ...about() };
   }
 
   const id = randomUUID();
   state.goals.push({ id, ...entry, startedOn: dayKey(), foodSince: dayKey(), revisions: [] });
-  state.activeGoalId = id;
-  return { goalId: id, adjusted };
+  activate(id);
+  return { goalId: id, adjusted, ...about() };
 }
 
 // The person can say this in any words or language. English gets a closer look for doubt, and the host app
@@ -270,9 +316,17 @@ export function changeCoaching(state, name, args) {
       Object.assign(state.details, args);
       return { saved: true };
     case 'save_goal':
-      if (!only(args, ['text', 'plan', 'goalId']) || !nonempty(args.text) || !record(args.plan) ||
+      if (!only(args, ['text', 'plan', 'goalId', 'alongside']) || !['undefined', 'boolean'].includes(typeof args.alongside) || !nonempty(args.text) || !record(args.plan) ||
           (Object.hasOwn(args, 'goalId') && !nonempty(args.goalId))) throw invalidArguments();
       return saveGoal(state, args);
+    case 'set_active_goals': {
+      const { goalIds } = args;
+      if (!only(args, ['goalIds']) || !Array.isArray(goalIds) || !goalIds.length || goalIds.length > 3 || new Set(goalIds).size < goalIds.length) throw invalidArguments();
+      if (goalIds.some(id => !state.goals.some(goal => goal.id === id))) throw new Error('That goal ID was never saved.');
+      state.activeGoalId = goalIds[0];
+      state.alsoActive = goalIds.slice(1);
+      return { active: liveGoals(state).map(({ text }) => text) };
+    }
     case 'report_limit': {
       const { kind, text, blockedGroups = [], exercise } = args;
       if (!only(args, ['kind', 'text', 'blockedGroups', 'area', 'exercise']) ||

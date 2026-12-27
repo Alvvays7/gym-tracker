@@ -33,6 +33,15 @@ each day and shows the week ahead. Goals like running 5 km plan the running too,
 small steps. Say what equipment you have, or “I'm at a hotel with dumbbells up to
 20 kg until Friday”, and it swaps what's missing.
 
+Programs can have supersets, percentages, and different reps per set, like 5/3/1. Heavy
+lifts come with warm-up sets and the plates for each side of the bar.
+
+Work toward two or three goals at once, with one in the lead. Give a goal a date and it
+tells you whether that's realistic from what you've logged. It suggests an easy week when
+one is due, notices muscles you've left out for a month, and plans around being sick or
+away. Log your waist and other measurements too, and ask what to eat next to get ideas
+that fit what's left today. Forecasts are estimates.
+
 Bring in years of training from a Hevy, Strong, or FitNotes export, or from your
 notes. It shows what it found before saving. Choose a folder for backups, such as
 one in iCloud Drive or Dropbox, and a copy is kept there after every change. On a new
