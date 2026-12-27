@@ -1,5 +1,6 @@
 import { cardioKind, exerciseKey, nameWords } from './planner.js';
 import { dayFromNumber, dayNumber, weekdayOf } from './progress.js';
+import { areaOf } from './balance.mjs';
 import { gymDays, liveGoals } from './coaching.mjs';
 
 // "Squats" also means goblet squats, and "Football" also means a football match.
@@ -57,7 +58,8 @@ export function eventPhase(state, day) {
     const km = (cardio?.distanceKm ?? 0) * (effort[cardioKind(cardio?.activity ?? '')] ?? 1);
     const event = { goal: goal.text, day: by };
     if (live.includes(goal) && left === 0) return [{ kind: 'event', event, left, cardio: Boolean(cardio) }];
-    if (live.includes(goal) && left > 0 && left <= (km >= 30 ? 14 : km >= 15 ? 10 : 7)) return [{ kind: 'taper', event, left, cardio: Boolean(cardio), lifting: Boolean(goal.plan.targetLift) }];
+    const length = km >= 30 ? 14 : km >= 15 ? 10 : 7;
+    if (live.includes(goal) && left > 0 && left <= length) return [{ kind: 'taper', event, left, length, cardio: Boolean(cardio), lifting: Boolean(goal.plan.targetLift) }];
     const took = live.includes(goal) || (goal.finished && goal.finished.day >= by && goal.finished.result === 'reached');
     const easyDays = Math.min(10, Math.max(2, Math.ceil(km / 4)));
     return took && left < 0 && -left <= easyDays ? [{ kind: 'after', event, left, rest: -left <= (km >= 15 ? 3 : 1) }] : [];
@@ -92,6 +94,14 @@ export function clearDay(state, day) {
 }
 
 // Whether legs need a lighter day: none the day before a hard game, and little the day after.
+export const forLegs = name => areaOf(name).some(area => /legs/.test(area)) || /\b(?:calf|calves|leg)\b/i.test(name);
+
+// With sport three times a week, every free day is the day before one. Then two gym sessions without legs are enough, or they'd never get any.
+function legsMissed(state, day) {
+  const recent = gymOnly(state).log.workouts.filter(workout => workout.day < day && dayNumber(day) - dayNumber(workout.day) <= 9);
+  return new Set(recent.map(workout => workout.day)).size >= 2 && !recent.some(({ exercises }) => exercises.some(({ name }) => forLegs(name)));
+}
+
 export function legsRest(state, day) {
   const near = offset => {
     const date = dayFromNumber(dayNumber(day) + offset);
@@ -102,6 +112,7 @@ export function legsRest(state, day) {
   const phase = eventPhase(state, day);
   if (phase?.kind === 'taper' && !phase.lifting && phase.left <= 4) return { sets: 0, why: 'Legs stay fresh for the event on ' + phase.event.day + '.' };
   const tomorrow = near(1);
+  if (tomorrow && legsMissed(state, day)) return { sets: 2, missed: true, why: 'Legs get two sets today, even with ' + tomorrow.name + ' tomorrow, because they’ve had none for over a week. Stop each set with three or four reps left. Strong legs also get hurt less in sport.' };
   if (tomorrow) return { sets: 0, why: 'Legs stay fresh for ' + tomorrow.name + ' tomorrow.' };
   const yesterday = near(-1);
   return yesterday ? { sets: 2, why: 'Legs stay light after ' + yesterday.name + ' yesterday.' } : null;

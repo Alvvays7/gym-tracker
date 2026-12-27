@@ -59,7 +59,7 @@ function goalProgressFacts(profile, progress, now) {
 }
 
 // Measures the week and the trend behind it. Everything a suggestion relies on comes from here.
-export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, goalProgress }, now = new Date()) {
+export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, goalProgress, steadier }, now = new Date()) {
   const today = dayKey(now);
   const ago = (days) => dayFromNumber(dayNumber(today) - days);
   const trained = trainingDays(sets, sessions);
@@ -81,8 +81,10 @@ export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, 
   const moved = change(points);
   const span = moved ? dayNumber(moved.to.day) - dayNumber(moved.from.day) : 0;
   // Percent of body weight a week. Fewer weigh-ins or days would mostly measure water.
-  const rate = span >= 13 && points.length >= 4 ? (moved.value / moved.from.value) * 100 * (7 / span) : null;
-  const weekly = rate == null ? 0 : convert(moved.value * 7 / span, 'kg', weights.unit);
+  // steadier is a fairer comparison from the coach, such as the same time last cycle, or null when it's too early for one.
+  const measured = span >= 13 && points.length >= 4 ? (moved.value / moved.from.value) * 100 * (7 / span) : null;
+  const rate = steadier ? steadier.rate : measured;
+  const weekly = rate == null ? 0 : convert(steadier ? steadier.kg : moved.value * 7 / span, 'kg', weights.unit);
 
   const days = calorieDays(meals, today);
   const eaten = calorieAverage(between(days, since(14), ago(1)));
@@ -100,14 +102,18 @@ export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, 
     lifts.length ? up.length + ' of ' + count(lifts.length, 'regular lift') + ' went up over the last four weeks'
       + (up.length ? ', led by ' + up.reduce((best, lift) => (lift.share > best.share ? lift : best)).name : '') + '.' : '',
     rate == null ? '' : 'Your average weight ' + (Math.abs(weekly) < 0.05 ? 'held steady'
-      : 'went ' + (weekly < 0 ? 'down ' : 'up ') + Math.abs(weekly).toFixed(1) + ' ' + weights.unit + ' a week') + ' over the last ' + count(span, 'day') + '.',
+      : 'went ' + (weekly < 0 ? 'down ' : 'up ') + Math.abs(weekly).toFixed(1) + ' ' + weights.unit + ' a week') + (steadier ? ' ' + steadier.over : ' over the last ' + count(span, 'day')) + '.',
     eaten.days ? 'You averaged ' + Math.round(eaten.average) + ' kcal on ' + count(eaten.days, 'logged day') + ' in the last two weeks'
       + (target ? ', with a target of ' + target : '') + '.' : '',
     usual && protein ? 'Protein averaged ' + Math.round(usual) + ' g against a target of ' + protein + ' g.' : '',
   ].filter(Boolean);
   // Losing fast while eating far less than planned is a reason to eat what was planned, not to change the plan.
   const farUnder = Boolean(target && eaten.days >= 4 && eaten.average < target * 0.82);
+  // The scale going up while the plan is to stay the same.
+  const farOver = Boolean(!profile.foodHold && target && profile.plan && profile.plan.calories <= 0 && rate > 0.4 && eaten.days >= 4 && eaten.average > target * 1.1);
   const missing = [
+    farOver ? 'Your weight is going up, and you eat about ' + Math.round((eaten.average - target) / 50) * 50 + ' kcal a day more than your target of ' + target + '. If you don’t want to gain, look at where that comes from first.' : '',
+    !profile.foodHold && target && profile.plan?.calories === 0 && rate > 0.4 && eaten.days < 4 ? 'Your weight is going up, and the plan is to stay about the same. If you don’t want that, log meals for two weeks, so it’s clear what to change.' : '',
     farUnder ? 'You eat about ' + Math.round((target - eaten.average) / 50) * 50 + ' kcal a day less than your target of ' + target + ', if everything you ate is logged.'
       + (rate < -1 ? ' That’s why your weight is dropping so fast.' : '') + ' Eat up to the target. Going far under costs muscle, energy, and sleep, and it doesn’t last.' : '',
     rate < -1 && (profile.foodHold || !target) ? 'You’re losing more than 1% of your weight a week, which is fast. Eat a little more, and talk to a doctor if you weren’t trying to lose weight.' : '',
@@ -189,6 +195,7 @@ export function suggestChanges(profile, review, feeling = 'right') {
     else if (plan.calories < 0 && rate > -0.1 && followed) food(-1, 'You’ve stayed close to your target, but your weight has held steady for two weeks or more.');
     else if (plan.calories > 0 && rate > 0.5) food(-1, 'You’re gaining quickly, so more of it is likely to be fat.');
     else if (plan.calories > 0 && rate < 0.05 && followed) food(1, 'You’ve stayed close to your target, but your weight isn’t going up yet.');
+    else if (plan.calories === 0 && rate > 0.4 && followed) food(-1, 'You’re gaining weight close to your target, and your goal is to stay about the same.');
     else if (plan.calories >= 0 && rate < -0.5) food(1, 'Your weight is drifting down, and your goal doesn’t call for that.');
   }
 

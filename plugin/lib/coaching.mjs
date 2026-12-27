@@ -9,14 +9,20 @@ import { dietTypes } from './allergies.mjs';
 import { bodyTypes, canBeCleared, conditionOf, conditionTypes, illnessIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
-import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
+import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, jointGroups, movementGroups as broadGroups, proteinTarget } from './planner.js';
 import { saveSore, soreMuscles, soreNote } from './soreness.mjs';
-import { bodyAreas, choice, flag, integer, list, isRecord as record, number, object, problem, string, text, tool } from './schema.mjs';
+import { followAge, validAge } from './ages.mjs';
+import { needsShare } from './real-needs.mjs';
+import { saveHealed, storedHealed } from './healed.mjs';
+import { bodyAreas, choice, date, flag, integer, list, isRecord as record, number, object, problem, string, text, tool } from './schema.mjs';
 import { convert, dayFromNumber, dayNumber, weekdayOf, weekdays } from './progress.js';
 import { unlikely } from './first-weights.mjs';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
+const movementGroups = { ...broadGroups, ...jointGroups };
 const groups = Object.keys(movementGroups);
+// Joints that have a group of their own.
+const joint = /^(?:elbow|wrist|hip|ankle|foot)$/;
 const limitTypes = ['injury', 'movement', 'health', 'condition', 'underweight'];
 const careTypes = [null, 'young', 'medical', 'eating'];
 
@@ -35,13 +41,14 @@ const listFields = {
   sports: { ...list(sport, 0, 8), description: 'Regular matches, team training, or classes next to the gym. hard means it tires them out, and legs means it works the legs. Log them under the same name.' },
 };
 const extraFields = {
+  birthday: { ...date, description: 'Their date of birth, only if they give it. Their age then follows it. Without it, the age goes up a year after it was saved.' },
   sessionMinutes: { ...integer(0, 240), description: 'How long a gym session usually lasts for them, in minutes. Sessions planned here then fill it. 0 removes it. For one day only, use minutes in get_today.' },
   dayStartsAt: { ...integer(0, 15), description: 'The hour their day begins, 4 unless they work nights. For someone who sleeps until 14:00 it could be 12. Everything before that hour counts for the day before.' },
   distanceUnit: { ...choice(['km', 'miles']), description: 'miles when they think in miles. Distances then come back in miles, and you can give distanceMiles instead of distanceKm.' },
   countsFood: { ...flag, description: 'False when they want to eat better without counting calories or protein. Guidance is then in hand sizes.' },
   cycleCalories: { ...integer(0, 600), description: 'For people who want to eat more on training days than on rest days: how many kcal more. The week stays the same on average. 0 turns it off.' },
   breastfeeding: { ...choice(['fully', 'partly', 'no']), description: 'fully when the baby gets only breast milk, partly with formula or solid food as well. Adds the food it takes. Save no when they stop.' },
-  split: { ...choice(['full body', 'upper lower', 'push pull legs', 'body parts']), description: 'How they like to divide the week, only if they said so. Without it, up to four gym days are full body, five are upper and lower, and six are push, pull, and legs.' },
+  split: { ...choice(['full body', 'upper lower', 'push pull legs', 'body parts']), description: 'How they like to divide the week, only if they said so. Without it, up to three gym days are full body, four and five are upper and lower, and six are push, pull, and legs.' },
   knownLifts: { ...list(object({ exercise: text(80), weight: number(0, 1000), unit: choice(['kg', 'lb']), reps: integer(1, 30), monthsAgo: integer(0, 600) }, ['exercise', 'weight', 'unit']), 1, 12),
     description: 'What they say they can lift, or once could, before it’s in the log, such as benching 100 kg. reps is 1 for a max. Add monthsAgo when it was a while ago. First weights are worked out from it. Each one is added to the ones before; weight 0 removes it.' },
   fasting: fastingField,
@@ -83,7 +90,7 @@ export const coachingTools = [
     object({ goalIds: list(string, 1, 3) }, ['goalIds'])),
   tool('finish_goal', 'Close a goal once the user agrees: reached, or stopped if they no longer want it. It stays in their history. goalId is the main goal unless given. Then ask what’s next.',
     object({ goalId: string, result: choice(['reached', 'stopped']), note: text(300) }, ['result'])),
-  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. health also holds food, for pregnancy, eating disorders, diabetes, or kidney or heart disease. condition is for anything else that affects training only, such as high blood pressure, a past heart attack, fainting, recent surgery, weak bones, a hernia, asthma, or weight-loss medicine. For both, name the condition. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
+  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. health also holds food, for pregnancy, eating disorders, diabetes, or kidney or heart disease. condition is for anything else that affects training only, such as high blood pressure, a past heart attack, fainting, recent surgery, weak bones, a hernia, asthma, or weight-loss medicine. For both, name the condition. movement is for something to train around, such as a sore elbow; the area alone is enough. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
     object({
       text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: choice(bodyAreas), exercise: string, condition: choice(conditionTypes),
     }, ['text', 'kind'])),
@@ -100,7 +107,7 @@ const validGroups = value => Array.isArray(value) && value.every(group => groups
 const detailsMatch = (value, field) => field.enum ? field.enum.includes(value)
   : Number.isFinite(value) && value >= field.minimum && value <= field.maximum &&
     (field.type !== 'integer' || Number.isInteger(value));
-const validDetails = details => only(details, Object.keys({ ...detailFields, ...listFields, ...extraFields, dailyTargets })) &&
+const validDetails = ({ ageOn, ...details }) => (ageOn === undefined || day(ageOn)) && only(details, Object.keys({ ...detailFields, ...listFields, ...extraFields, dailyTargets })) &&
   Object.entries(details).every(([key, value]) => (key === 'dailyTargets' ? !problem(dailyTargets, value) : extraFields[key] ? !problem(extraFields[key], value) && (key !== 'fasting' || !Object.keys(value).length || validFasting(value)) : listFields[key] ? !problem(listFields[key], value) : detailsMatch(value, detailFields[key])));
 
 // A hard match or class is the training for that day.
@@ -138,7 +145,8 @@ function restrictions({ details, limits }) {
 }
 
 // The movement groups an exercise belongs to, so pain during dips also covers other pressing.
-export const groupsFor = name => groups.filter(group => allowedMoves([{ name }], [group]).removed.length);
+// Only the broad ones: a squat that hurt a knee says nothing about hips or feet.
+export const groupsFor = name => Object.keys(broadGroups).filter(group => allowedMoves([{ name }], [group]).removed.length);
 
 const activeGoal = state => state.goals.find(goal => goal.id === state.activeGoalId);
 
@@ -166,6 +174,7 @@ export function setPlan(goal, plan) {
 
 // When a goal has parts, such as more food until May and less after it, the calories follow the date.
 export function followPhases(state, today = dayKey(coachNow())) {
+  followAge(state, today);
   for (const goal of liveGoals(state)) {
     const { phases } = goal.plan;
     if (!phases) { delete goal.phase; continue; }
@@ -267,7 +276,7 @@ export function coachProfile(state) {
     workoutDays: Math.min(practiceDays(state) ?? details.workoutDays ?? 3, Math.max(1, gymDays(details).length)), equation: details.sex, activity: activities[details.activity],
     // A break from the diet means eating at maintenance, whatever number they diet with.
     calorieOverride: (off && !numbers?.prescribed ? '' : average) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]) + feeding, ...(feeding ? { feeding, leastCalories: 1800 } : {}),
-    foodHold: limits.foodHold, foodSince: [goal?.foodSince ?? '', ...turns].sort().at(-1), paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
+    ...(needsShare(state) === 1 ? {} : { needsShare: needsShare(state) }), foodHold: limits.foodHold, foodSince: [goal?.foodSince ?? '', ...turns].sort().at(-1), paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
   };
 }
 
@@ -302,6 +311,7 @@ export function coachingContext(state) {
     ...(profile.extraBurn && !profile.calorieOverride && food && !hidesNumbers(state) ? { ...(profile.extraBurn > (profile.feeding ?? 0) ? { forTraining: profile.extraBurn - (profile.feeding ?? 0) } : {}), ...(profile.feeding ? { forBreastfeeding: profile.feeding } : {}) } : {}),
   };
   if (targets.calories) Object.assign(targets, dayFood(state, targets.calories, own, dayKey(coachNow())));
+  if (profile.needsShare && targets.calories && !own?.calories) targets.realNeeds = { theyUse: Math.round(calorieTarget({ ...profile, leastCalories: 0, plan: { ...plan, calories: 0 } }).calories / 50) * 50, learnedOn: state.log.needs.at(-1).day };
   const guide = foodGuide(state, profile, targets.proteinGrams);
   const notices = [];
   if (own?.prescribed) notices.push('Their food numbers come from their ' + own.from + '. Follow them, never change them, and send questions about them back to the ' + own.from + '.');
@@ -351,7 +361,7 @@ export function coachingContext(state) {
 
   return {
     facts: state.facts,
-    details,
+    details: Object.fromEntries(Object.entries(details).filter(([key]) => key !== 'ageOn')),
     goal: goal ? { id: goal.id, text: goal.text, startedOn: goal.startedOn, revisions: goal.revisions.map(revision => revision.text) } : null,
     goals: state.goals.map(({ id, text, finished }) => ({ id, text, ...(finished ? { finished } : {}) })),
     ...(state.alsoActive.length ? { alongside: liveGoals(state).slice(1).map(({ id, text, startedOn, plan: { practice, measure } }) => ({ id, text, startedOn, ...(practice && !limits.trainingPaused ? { practice } : {}), ...(measure ? { measure } : {}) })) } : {}),
@@ -391,7 +401,7 @@ export function recordLimits(state, text, kind, blockedGroups = [], named = null
   // The pregnancy is over once the baby is there.
   if (condition === 'after birth') state.limits = state.limits.filter(limit => conditionOf(limit) !== 'pregnancy');
   if (kind === 'injury' || (injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups, null, null, area));
-  else if (blockedGroups.length) ids.push(addLimit(state, 'movement', text, blockedGroups));
+  else if (blockedGroups.length) ids.push(addLimit(state, 'movement', text, blockedGroups, null, null, area));
   if (food) ids.push(addLimit(state, 'health', text, [], care ?? (condition === 'pregnancy' || condition === 'after birth' ? 'medical' : null), condition));
   else if (condition) ids.push(addLimit(state, 'condition', text, [], null, condition));
   if (kind === 'underweight' || underweightWords.test(text)) ids.push(addLimit(state, 'underweight', text));
@@ -495,10 +505,15 @@ function trainsAround(text) {
 
 // What to keep off an injured spot when nobody named the movements.
 const spots = [
-  [/\b(?:ankle|foot|feet|toe|knee|calf|shin|achilles|quad)s?\b/i, ['knees', 'impact']], [/\b(?:hip|groin|leg|hamstring)s?\b/i, ['knees', 'back', 'impact']],
-  [/\bback\b/i, ['back', 'impact']], [/\b(?:shoulder|chest|rib)s?\b/i, ['shoulders']], [/\b(?:neck|elbow|wrist|hand|finger|thumb|arm)s?\b/i, ['shoulders', 'back']],
+  [/\b(?:tennis|golfer\S*) elbow\b/i, ['elbows']], [/\b(?:ankle|foot|feet|toe|calf|shin|achilles|heel|plantar)s?\b/i, ['feet', 'impact']], [/\b(?:knee|quad)s?\b/i, ['knees', 'impact']], [/\b(?:hip|groin)s?\b/i, ['hips', 'impact']], [/\b(?:leg|hamstring)s?\b/i, ['knees', 'back', 'hips', 'impact']],
+  [/\bback\b/i, ['back', 'impact']], [/\b(?:shoulder|chest|rib)s?\b/i, ['shoulders']], [/\belbows?\b/i, ['elbows']], [/\bwrists?\b/i, ['wrists']], [/\b(?:hand|finger|thumb|forearm)s?\b/i, ['wrists', 'elbows']], [/\bneck\b/i, ['shoulders', 'back']], [/\barms?\b/i, ['shoulders', 'back', 'elbows', 'wrists']],
 ];
-const groupsAround = ({ area = '', text }) => (spots.find(([pattern]) => pattern.test(area)) ?? spots.find(([pattern]) => pattern.test(text)))?.[1] ?? [];
+// What was saved in the log about healed injuries.
+export const storedInjuries = storedHealed(groups);
+export const groupsAround = ({ area = '', text }) => (spots.find(([pattern]) => pattern.test(area)) ?? spots.find(([pattern]) => pattern.test(text)))?.[1] ?? [];
+
+// A joint with its own group takes away only what loads it. Otherwise the exercise that hurt says what to leave out.
+export const painGroups = ({ area, exercise, text }) => (!exercise ? [] : joint.test(area) ? groupsAround({ area, text }) : groupsFor(exercise));
 
 const doctor = /\b(?:doctors?|dr|gp|physician|cardiologist|surgeon|midwife|consultant|specialist|physio\w*|physical therapist|nurse|rehab\w*|hospital)\b/;
 // A doctor's no, in the languages people are most likely to use besides English.
@@ -549,13 +564,18 @@ const invalidArguments = () => new Error('Unknown tool or invalid tool arguments
 export function changeCoaching(state, name, args) {
   switch (name) {
     case 'save_details': {
-      if (!Object.keys(args).length || !validDetails(args)) throw invalidArguments();
+      if (!Object.keys(args).length || args.ageOn || !validDetails(args)) throw invalidArguments();
+      if (args.birthday && !validAge(args.birthday, dayKey(coachNow()))) throw new Error('That date of birth can’t be right. Ask again.');
       if (args.fasting && Object.keys(args.fasting).length && hidesNumbers(state)) throw new Error('With an eating disorder, don’t plan fasting. Say kindly that their care team, and for a religious fast their religious leader too, should decide this with them.');
       checkTargets({ ...state.details, ...args });
       if (args.foodTargets && !isDeepStrictEqual(args.foodTargets, state.details.foodTargets ?? {})) for (const goal of liveGoals(state)) goal.foodSince = dayKey(coachNow());
       const lifts = args.knownLifts && [...(state.details.knownLifts ?? []).filter(old => !args.knownLifts.some(({ exercise }) => exerciseKey(exercise) === exerciseKey(old.exercise))), ...args.knownLifts.filter(({ weight }) => weight > 0)].slice(-20);
       Object.assign(state.details, args, lifts ? { knownLifts: lifts } : {});
       if (lifts && !lifts.length) delete state.details.knownLifts;
+      // A corrected age wins over an older date of birth, and starts a new year from today.
+      if (args.birthday) delete state.details.ageOn;
+      else if (args.age) { delete state.details.birthday; state.details.ageOn = dayKey(coachNow()); }
+      followAge(state, dayKey(coachNow()));
       if (state.details.foodTargets && !Object.keys(state.details.foodTargets).length) delete state.details.foodTargets;
       if (state.details.fasting && !Object.keys(state.details.fasting).length) delete state.details.fasting;
       if (!state.details.sessionMinutes) delete state.details.sessionMinutes;
@@ -599,14 +619,17 @@ export function changeCoaching(state, name, args) {
       const { kind, text, blockedGroups = [], exercise } = args;
       if (!only(args, ['kind', 'text', 'blockedGroups', 'area', 'exercise', 'condition']) || (args.condition !== undefined && (!conditionTypes.includes(args.condition) || !['health', 'condition'].includes(kind))) ||
           ['area', 'exercise'].some(key => Object.hasOwn(args, key) && !nonempty(args[key])) || !limitTypes.includes(kind) ||
-          !nonempty(text) || !validGroups(blockedGroups) || (kind === 'movement' && !blockedGroups.length)) throw invalidArguments();
+          !nonempty(text) || !validGroups(blockedGroups)) throw invalidArguments();
+      // A sore elbow is enough to know what to leave out.
+      const around = kind === 'movement' && !blockedGroups.length ? groupsAround({ area: args.area, text }) : blockedGroups;
+      if (kind === 'movement' && !around.length) throw new Error('Nothing saved: it isn’t clear which exercises to leave out. Add the body area, or blockedGroups with one or more of ' + groups.join(', ') + '.');
       // Being ill for a few days is time off, not something to train around for good.
       const ill = ['health', 'condition'].includes(kind) && !args.condition ? illnessIn(text) : null;
       if (ill && state.log) return ill === 'cold' ? { limitIds: [], notSaved: 'A cold isn’t saved as a condition. With only a runny nose or a mild sore throat, a shorter, easier session is fine: pass energy low to get_today. With fever, a cough from the chest, or aching all over, rest: use plan_break with kind sick.' } : { limitIds: [], ...sickFor(state, ill === 'long' ? 7 : 4) };
       const sore = soreFrom(state, text, kind, args.area);
       if (sore) saveSore(state, sore, dayKey(coachNow()), randomUUID());
       if (sore) return { limitIds: [], savedAsSoreness: soreNote(sore) };
-      return { limitIds: recordLimits(state, text.trim(), kind, [...blockedGroups, ...(exercise && kind === 'injury' ? groupsFor(exercise) : [])], args.condition, args.area) };
+      return { limitIds: recordLimits(state, text.trim(), kind, [...around, ...(kind === 'injury' ? painGroups(args) : [])], args.condition, args.area) };
     }
     case 'clear_limit': {
       if (!only(args, ['limitId', 'text']) || !nonempty(args.limitId) || !nonempty(args.text)) throw invalidArguments();
@@ -625,9 +648,15 @@ export function changeCoaching(state, name, args) {
       const [limit] = state.limits.splice(index, 1);
       const around = limit.kind === 'injury' && trainsAround(args.text);
       if (around && !limit.blockedGroups.length) limit.blockedGroups = groupsAround(limit);
-      if (limit.kind !== 'injury' || !limit.blockedGroups.length) return { cleared: true };
+      if (!['injury', 'movement'].includes(limit.kind)) return { cleared: true };
+      if (limit.kind === 'movement' || !limit.blockedGroups.length) {
+        const groups = limit.blockedGroups.length ? limit.blockedGroups : groupsAround(limit);
+        saveHealed(state, { since: limit.reportedOn, groups });
+        return { cleared: true, ...(groups.length && state.log ? { next: 'Exercises they had to leave out start clearly lighter the first time back, and then go up a step each time it feels fine the day after.' } : {}) };
+      }
       // Training again isn't the same as the movement being safe again.
-      const stillAvoid = addLimit(state, 'movement', limit.text, limit.blockedGroups);
+      const stillAvoid = addLimit(state, 'movement', limit.text, limit.blockedGroups, null, null, limit.area);
+      state.limits.find(({ id }) => id === stillAvoid).reportedOn = limit.reportedOn;
       return { cleared: true, stillAvoid, ...(around ? { next: 'They can train the rest of the body. Ask which exercises bother the injured spot, leave those out, and suggest seeing a doctor or physio if it isn’t getting better. If they only want upper body, skip any leg exercise that is still listed.' } : {}) };
     }
     default:

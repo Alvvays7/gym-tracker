@@ -138,7 +138,7 @@ export function restored(current, backup) {
   const missing = current.limits.filter(({ id }) => !next.limits.some(limit => limit.id === id));
   next.limits.push(...structuredClone(missing));
   const young = current.details.age < 18 && !(next.details.age < 18);
-  if (young) next.details.age = current.details.age;
+  if (young) { const { age, ageOn, birthday } = current.details; delete next.details.birthday; Object.assign(next.details, { age }, ageOn ? { ageOn } : {}, birthday ? { birthday } : {}); }
   return { next, keptLimits: missing.map(({ text: words }) => words) };
 }
 

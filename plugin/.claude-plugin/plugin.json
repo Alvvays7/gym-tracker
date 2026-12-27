@@ -1,6 +1,6 @@
 {
   "name": "gym-coach",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "A personal fitness coach with local memory.",
   "license": "MIT",
   "mcpServers": {

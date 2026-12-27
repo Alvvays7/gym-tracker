@@ -93,7 +93,7 @@ train and sessions fit that time. Sore legs move the session to other muscles, w
 treating it as an injury. After months of dieting it suggests a week or two at maintenance.
 Programs with an end, such as eight weeks, tell you when they're done.
 
-Train five or six days a week and sessions split into upper and lower body, or push, pull,
+Train four or more days a week and sessions split into upper and lower body, or push, pull,
 and legs. Runners with a race goal get long, easy, and faster runs with a pace. Numbers from
 your dietitian replace the coach's own, and lots of running adds food. Sessions start with
 a short warm-up. Progress photos stay on this computer and aren't in the backup. You can
@@ -109,6 +109,12 @@ in kilometres or miles, plans around Ramadan and other fasts, and can guide you 
 if you don't want to count calories. From 65 it adds a few minutes of balance practice. For
 hikes it builds up the climb and the backpack, and for workouts against the clock it compares
 your times. Anything you log before four in the morning counts for the day before.
+
+After about five weeks of logged food and weigh-ins it works out how much you really use and
+can go by that instead of a formula. If you want, it counts your period dates, so water isn't
+read as fat. A sore elbow, wrist, hip, or foot takes away only the exercises that load it, and
+after an injury you start lighter and build back up. A lift that stays stuck is swapped for a
+similar one for a few weeks. The last weeks before a race get easier by themselves.
 
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry

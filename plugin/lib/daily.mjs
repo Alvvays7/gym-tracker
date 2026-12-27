@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { onDay } from './clock.mjs';
+import { savePeriod } from './periods.mjs';
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
 import { dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
@@ -10,8 +11,9 @@ const units = { ml: 1, l: 1000, cups: 240, 'fl oz': 29.5735 };
 const kinds = ['steps', 'water', 'sleepHours'];
 
 export const dailyTools = [
-  tool('log_day', 'Save steps, water, hours slept, or sore muscles for one day, after they confirm it. Each replaces what that day had. Set more when the water is on top of what’s saved, such as another glass. Sleep belongs to the day they woke up.',
-    object({ steps: integer(0, 200_000), water: number(0, 1000), waterUnit: choice(Object.keys(units)), more: flag, sleepHours: number(0, 24), sore: { ...list(choice(soreParts), 0, soreParts.length), description: 'Muscles that ache the normal way after training. Today’s and tomorrow’s sessions then train something else. An empty list means they’re fine again. Not for pain in a joint, or sharp or one-sided pain.' }, day: date })),
+  tool('log_day', 'Save steps, water, hours slept, sore muscles, or the first day of a period for one day, after they confirm it. Each replaces what that day had. Set more when the water is on top of what’s saved, such as another glass. Sleep belongs to the day they woke up.',
+    object({ steps: integer(0, 200_000), water: number(0, 1000), waterUnit: choice(Object.keys(units)), more: flag, sleepHours: number(0, 24), sore: { ...list(choice(soreParts), 0, soreParts.length), description: 'Muscles that ache the normal way after training. Today’s and tomorrow’s sessions then train something else. An empty list means they’re fine again. Not for pain in a joint, or sharp or one-sided pain.' },
+      periodStarted: { ...flag, description: 'True when their period started on that day, only when they bring it up or want it counted. Weigh-ins are then compared with the same time last cycle. False removes a wrong date.' }, day: date })),
 ];
 export const storedDays = list(object({ id: string, day: date, steps: integer(0, 200_000), waterMl: number(0, 20_000), waterUnit: choice(Object.keys(units)), sleepHours: number(0, 24), sore: list(choice(soreParts), 0, soreParts.length) }, ['id', 'day']), 0, Infinity);
 
@@ -32,12 +34,14 @@ const shown = (state, { steps, waterMl, waterUnit, sleepHours, sore }) => ({
 });
 
 export function logDay(state, args, now) {
-  const { steps, water, waterUnit, more, sleepHours, sore, day } = args;
+  const { steps, water, waterUnit, more, sleepHours, sore, periodStarted, day } = args;
   const today = dayKey(now);
-  if ([...kinds, 'sore'].every(key => args[key] === undefined)) throw new Error('Give steps, water, sleepHours, or sore.');
+  if ([...kinds, 'sore', 'periodStarted'].every(key => args[key] === undefined)) throw new Error('Give steps, water, sleepHours, sore, or periodStarted.');
   if (water !== undefined && !waterUnit) throw new Error('Say which waterUnit: ' + Object.keys(units).join(', ') + '.');
   if (more && water === undefined) throw new Error('more only works with water.');
   const on = onDay(day, today);
+  const period = periodStarted === undefined ? {} : { period: savePeriod(state, periodStarted, on) };
+  if ([...kinds, 'sore'].every(key => args[key] === undefined)) return { saved: true, day: on, ...period, notices: coachingContext(state).notices };
   const same = state.log.days.find(entry => entry.day === on);
   const waterMl = water === undefined ? undefined : Math.round(water * units[waterUnit]) + (more ? same?.waterMl ?? 0 : 0);
   if (waterMl > 20_000) throw new Error('Nobody drinks that much in a day. Check the number and the unit.');
@@ -50,7 +54,7 @@ export function logDay(state, args, now) {
     steps > 60_000 && 'That’s an unusual number of steps. Check it.',
     sleepHours > 14 && 'That’s a very long sleep. Check it.',
   ].filter(Boolean);
-  return { saved: true, dayId: entry.id, day: on, now: shown(state, entry), targets: dailyTargets(state), ...(sore?.length ? { soreness: soreNote(sore).why } : {}), check, notices: [...coachingContext(state).notices, ...(hidesNumbers(state) ? [hiddenNumbers] : [])] };
+  return { saved: true, dayId: entry.id, day: on, ...period, now: shown(state, entry), targets: dailyTargets(state), ...(sore?.length ? { soreness: soreNote(sore).why } : {}), check, notices: [...coachingContext(state).notices, ...(hidesNumbers(state) ? [hiddenNumbers] : [])] };
 }
 
 // Averages only count days with a number. Today’s steps and water aren’t finished yet.

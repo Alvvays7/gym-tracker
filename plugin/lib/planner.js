@@ -146,7 +146,8 @@ export function calorieTarget(profile) {
   const resting = 10 * Number(weight) + 6.25 * Number(height) - 5 * Number(age)
     + (equation === 'male' ? 5 : -161);
   // Long runs and rides use more than any activity level covers.
-  const maintenance = resting * Number(activity) + (profile.extraBurn ?? 0);
+  // What their own food and weight showed counts more than the formula.
+  const maintenance = (resting * Number(activity) + (profile.extraBurn ?? 0)) * (profile.needsShare ?? 1);
   // Avoid offering a reduction for people who are already below this screening range.
   const share = profile.foodHold ? 0 : plan?.calories ?? 0;
   if (share < 0 && isUnderweight(profile)) return null;
@@ -210,7 +211,18 @@ function previousSet(sets, name) {
 }
 
 // The AI coach can name any exercise, so match broadly and prefer leaving out too much.
+// A sore joint takes away only what loads it. The chat plugin uses these next to the four broad groups.
+export const jointGroups = {
+  elbows: 'Curls, triceps work, pull-ups, dips, and heavy gripping',
+  wrists: 'Weight on a bent wrist',
+  hips: 'Squats, lunges, hip hinges, and hip lifts',
+  feet: 'Loading the foot and ankle',
+};
 const movementNames = {
+  elbows: /(?<!\bleg )(?<!\bhamstring )(?<!\blegs )\bcurls?\b|\b(?:triceps?|push[- ]?downs?|press[- ]?downs?|skull[- ]?crushers?|kick[- ]?backs?|dips?|pull[- ]?ups?|chin[- ]?ups?|muscle[- ]?ups?|upright rows?|dead[- ]?hangs?|hangs?|rope climbs?|dead[- ]?lifts?|swings?|cleans?|snatch(?:es)?|jerks?|farmer\S* (?:walks?|carry|carries)|suitcase (?:walks?|carry|carries)|close[- ]?grip|diamond|wrist|tennis|padel|squash|badminton)\b/i,
+  wrists: /^(?:bench|incline bench|flat bench) press|\b(?:barbell (?:bench|incline|shoulder|overhead|curls?)|overhead press|military|push press|push[- ]?ups?|handstands?|burpees?|front squats?|overhead squats?|cleans?|snatch(?:es)?|jerks?|dips?|muscle[- ]?ups?|crow|planche|bear crawls?|crawls?|mountain climbers?|wrist|kettlebell press|wall[- ]?balls?|thrusters?|barbell curls?|skull[- ]?crushers?|high planks?|straight[- ]?arm planks?|tennis|padel|squash|badminton)\b/i,
+  hips: /\b(?:squats?|lunges?|leg press(?:es)?|step[- ]?ups?|step[- ]?downs?|pistols?|hip|glutes?|thrusts?|dead[- ]?lifts?|rdls?|good[- ]?mornings?|back extensions?|hyper[- ]?extensions?|swings?|cleans?|snatch(?:es)?|thrusters?|wall[- ]?balls?|burpees?|abduct\w*|adduct\w*|clamshells?|copenhagen|leg raises?|knee raises?|sit[- ]?ups?|v[- ]?ups?|mountain climbers?|sled|stairs?|stair\w*|sprints?|run(?:ning|s)?|jog(?:ging|s)?|jump\w*|frog|splits?)\b/i,
+  feet: /\b(?:calf|calves|squats?|lunges?|leg press(?:es)?|step[- ]?ups?|step[- ]?downs?|pistols?|sled|stairs?|stair\w*|hik\w*|treadmill|toe raises?|tiptoes?|run(?:ning|s)?|jog(?:ging|s)?|parkrun|sprints?|jump\w*|hops?|hopping|skipping|skips?|burpees?|bounds?|bounding|skaters?|double[- ]?unders?|high knees|mountain climbers?|cleans?|snatch(?:es)?|jerks?|thrusters?|wall[- ]?balls?|farmer\S* (?:walks?|carry|carries))\b/i,
   back: /\b(?:rows?|rowing|rower|pull[- ]?downs?|pull[- ]?ups?|pull[- ]?overs?|chin[- ]?ups?|muscle[- ]?ups?|face pulls?|rack pulls?|dead[- ]?lifts?|rdls?|good[- ]?mornings?|back extensions?|hyper[- ]?extensions?|supermans?|(?:barbell|back|front|goblet|zercher|overhead) squats?|shrugs?|swings?|cleans?|snatch(?:es)?|thrusters?|farmer\S* (?:walks?|carry|carries))\b/i,
   knees: /\b(?:squats?|lunges?|leg press(?:es)?|leg extensions?|step[- ]?ups?|step[- ]?downs?|pistols?|wall[- ]?sits?|wall[- ]?balls?|burpees?|thrusters?|sled|jump\w*|hops?|skaters?|sprints?|run(?:ning|s)?|jog(?:ging|s)?|treadmill|parkrun|stairs?|stair\w*|cycl\w*|bikes?|cleans?|snatch(?:es)?)\b/i,
   shoulders: /(?<!\bleg )(?<!\bcalf )\bpress(?:es)?\b|\b(?:push[- ]?ups?|bench|overhead|ohp|military|shoulders?|dips?|(?:lateral|front|side|rear|arm|delt|y|t) raises?|fly|flys|flyes|flies|upright rows?|pull[- ]?downs?|pull[- ]?ups?|pull[- ]?overs?|chin[- ]?ups?|muscle[- ]?ups?|snatch(?:es)?|jerks?|thrusters?|wall[- ]?balls?|handstands?|burpees?|swings?)\b/i,

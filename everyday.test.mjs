@@ -195,6 +195,7 @@ test('sessions fit the equipment, and a hotel only counts until they leave', () 
   assert.throws(() => saveEquipment(state, { place: 'Hotel', have: [], until: key(1) }, at(2)), /already passed/);
   // A week of swapped sessions doesn't turn into the routine they get at home.
   const traveller = person();
+  changeCoaching(traveller, 'save_details', { split: 'full body' });
   saveEquipment(traveller, { place: 'Hotel', have: ['dumbbells'], until: key(7) }, at(1));
   for (const day of [1, 3, 5]) {
     const { exercises, logWith } = getToday(traveller, {}, at(day));
@@ -278,7 +279,7 @@ test('backups follow every change, and restoring keeps newer safety limits', t =
   const [home, other, folder] = ['home', 'other', 'cloud'].map(name => join(root, name));
   for (const path of [home, other, folder]) mkdirSync(path);
   const state = person();
-  const data = () => ({ version: 14, ...state });
+  const data = () => ({ version: 15, ...state });
   assert.equal(backupStatus(home), null);
   backUp(home, data(), at(1));
   assert.deepEqual(readdirSync(folder), []);

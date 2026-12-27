@@ -109,7 +109,7 @@ test('the week keeps to their days and never plans what they hate', () => {
 
 test('matches and classes are part of the week, and legs stay fresh for them', () => {
   const sports = [{ name: 'Football', weekdays: ['Saturday'], minutes: 90, hard: true, legs: true }, { name: 'Yoga', weekdays: ['Monday'], hard: false, legs: false }];
-  const state = person({}, { sports, workoutDays: 4 });
+  const state = person({}, { sports, workoutDays: 4, split: 'full body' });
   const days = getWeek(state, {}, at(0)).days;
   assert.deepEqual([days[5].sport, days[0].also, days.filter(({ exercises }) => exercises).length], ['Football', ['Yoga'], 4]);
   assert.match(getToday(state, {}, at(5)).why, /Football is today/);

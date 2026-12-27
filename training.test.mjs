@@ -93,7 +93,7 @@ test('a lift stuck for three weeks changes, but never because of bad days or eat
   }
   const again = stuck({}, () => ({}), 52.5);
   workout(again, 32, { 'Bench press': [60, 9, 9] });
-  expects(weight(again, 'Bench press'), 'swap', 52.5, 8, /Swap to a similar exercise/);
+  expects(weight(again, 'Bench press'), 'swap', 52.5, 9, /Swap to a similar exercise/);
 });
 
 test('tired days, time off, pain, and pregnancy never raise a weight', () => {

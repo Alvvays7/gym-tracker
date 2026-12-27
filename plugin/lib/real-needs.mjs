@@ -1,0 +1,58 @@
+// How much they really use, from what they ate and what the scale did. The formula can be a few hundred kcal off, and this isn't, as long as they log the same way.
+import { coachNow } from './clock.mjs';
+import { cycleToday } from './periods.mjs';
+import { calorieTarget, dayKey } from './planner.js';
+import { calorieDays, dayFromNumber, dayNumber } from './progress.js';
+import { date, integer, list, number, object } from './schema.mjs';
+
+export const storedNeeds = list(object({ day: date, calories: integer(600, 8000), share: number(0.5, 1.6) }, ['day', 'calories', 'share']), 0, Infinity);
+export const needsShare = state => state.log?.needs?.at(-1)?.share ?? 1;
+
+// A kilo of body weight holds about 7,700 kcal.
+const perKilo = 7700;
+const mean = values => values.reduce((all, value) => all + value, 0) / values.length;
+const fifty = value => Math.round(value / 50) * 50;
+
+// What the formula says without any plan, for the same body and training.
+const formula = profile => calorieTarget({ ...profile, calorieOverride: '', prescribed: false, needsShare: 1, foodHold: false, leastCalories: 0, plan: { ...profile.plan, calories: 0 } })?.calories ?? null;
+
+export function realNeeds(state, profile, now = coachNow()) {
+  if (!profile.goal || profile.foodHold || profile.feeding || profile.notCounting) return null;
+  const estimate = formula(profile);
+  if (!estimate) return null;
+  const today = dayNumber(dayKey(now));
+  const meals = state.log.meals.map(meal => (meal.partial ? { ...meal, calories: null } : meal));
+  const all = calorieDays(meals, dayFromNumber(today)).filter(({ complete }) => complete);
+  const goal = state.goals.find(({ id }) => id === state.activeGoalId);
+  // The first week of eating differently is mostly water.
+  const settled = [profile.foodSince, goal?.startedOn].filter(Boolean).map(day => dayNumber(day) + 7);
+  // The last week against a week some weeks earlier. Whole cycles between them keep the water before a period out of it.
+  const step = cycleToday(state, now)?.length ?? (state.details.sex === 'female' ? 28 : 21);
+  const room = Math.min(63, today - Math.max(0, ...settled)) - 6;
+  const between = Math.floor(room / step) * step;
+  if (between < step) return null;
+  const from = today - between - 6;
+  if (state.log.breaks.some(({ kind, from: start, until }) => ['sick', 'away'].includes(kind) && dayNumber(until) >= from && dayNumber(start) < today)) return null;
+  // Food counts from the middle of the first week to the middle of the last one.
+  const eaten = all.filter(({ day }) => dayNumber(day) >= from + 3 && dayNumber(day) < Math.min(today, from + 3 + between));
+  const weekends = eaten.filter(({ day }) => [0, 6].includes(new Date(day + 'T12:00').getDay())).length;
+  // Days that aren't logged are often the bigger ones.
+  if (eaten.length < between * 0.75 || weekends < between / 7) return null;
+  const week = end => state.log.weights.filter(({ day }) => dayNumber(day) <= end && dayNumber(day) > end - 7).map(({ kg }) => kg);
+  const [last, first] = [week(today), week(today - between)];
+  if (last.length < 3 || first.length < 3) return null;
+  const daily = (mean(last) - mean(first)) / between;
+  const average = mean(eaten.map(({ calories }) => calories));
+  const share = (average - daily * perKilo) / estimate;
+  const used = needsShare(state);
+  if (Math.abs(share - used) < (used === 1 ? 0.06 : 0.08)) return null;
+  const facts = { averageEaten: Math.round(average), perWeekKg: Math.round(daily * 70) / 10, days: between };
+  // So far off means the log is missing food or the details are wrong.
+  if (share < 0.65 || share > 1.4) return { ...facts, doubtful: true, why: 'By their log they’d use about ' + fifty(share * estimate) + ' kcal a day, and the estimate is ' + fifty(estimate * used) + '. That’s too far apart to be right. Check their height, weight, and activity, and ask what isn’t logged, such as drinks, oil, and snacks.' };
+  const rounded = Math.round(share * 100) / 100;
+  const target = calorieTarget({ ...profile, needsShare: rounded })?.calories ?? null;
+  return {
+    ...facts, share: rounded, calories: fifty(share * estimate), estimate: fifty(estimate * used), ...(profile.calorieOverride ? {} : { targetNow: calorieTarget(profile)?.calories ?? null, targetThen: target }),
+    why: 'They ate about ' + fifty(average) + ' kcal a day and ' + (Math.abs(daily * 7) < 0.05 ? 'stayed the same' : (daily < 0 ? 'lost ' : 'gained ') + Math.abs(daily * 7).toFixed(1) + ' kg a week') + ' over ' + between + ' days, so they really use about ' + fifty(share * estimate) + ' kcal a day, not ' + fifty(estimate * used) + '.',
+  };
+}

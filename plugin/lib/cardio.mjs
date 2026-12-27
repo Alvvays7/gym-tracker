@@ -1,14 +1,22 @@
+import { breakOn } from './breaks.mjs';
 import { coachNow } from './clock.mjs';
 import { coachingContext, coachProfile, liveGoals } from './coaching.mjs';
 import { trainingCare } from './conditions.mjs';
+import { backFrom } from './healed.mjs';
 import { painPatterns, patternFor } from './pain.mjs';
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
-import { dayNumber } from './progress.js';
+import { dayFromNumber, dayNumber } from './progress.js';
 import { nextRun, runsOften } from './run-week.mjs';
 import { eventPhase, sportNamed } from './schedule.mjs';
 
 // A short or exhausted session still counts as training, but it says nothing about strength or fitness.
 export const isOffDay = workout => Boolean(workout.shortened) || workout.energy === 'low' || workout.sleepHours < 5;
+// Nearly every session after a short night or with low energy, such as with a small baby. Then that's their normal.
+const wornOut = ({ energy, sleepHours }) => energy === 'low' || sleepHours < 5;
+export function usuallyTired(state, today) {
+  const last = state.log.workouts.filter(({ day }) => day < today && dayNumber(today) - dayNumber(day) <= 28 && !breakOn(state, day)).slice(-5);
+  return last.length >= 4 && last.filter(wornOut).length >= 4;
+}
 export const isTired = ({ sleepHours, energy }) => energy === 'low' || sleepHours < 5;
 // Why today should be lighter, in the words that start the sentence.
 export const easeReason = how => (how.ease === 'easy' ? 'An easy week' : how.ease === 'back' ? 'Coming back after being sick' : how.ease === 'taper' ? 'The event is close' : how.ease === 'after' ? 'Recovering from the event' : isTired(how) ? 'A tired day' : null);
@@ -120,6 +128,24 @@ function nextRunWalk(state, name, sessions, how, today) {
 
 const goalMet = ({ distanceKm, minutes }, sessions) => sessions.some(({ longestKm, seconds, distanceKm: done }) => longestKm >= distanceKm && (!minutes || (seconds && seconds / done * distanceKm <= minutes * 60)));
 
+// An easy week or the last weeks before a race: every kind of run gets shorter than it usually is, instead of all of them getting the same share of the longest.
+function easierRun({ state, name, how, today, usable, current, amount, best, byDistance }) {
+  const phase = how.ease === 'taper' ? eventPhase(state, today) : null;
+  const from = phase ? dayFromNumber(dayNumber(today) - (phase.length - phase.left)) : how.ease === 'easy' ? breakOn(state, today)?.from ?? today : today;
+  const before = usable.filter(({ day }) => day < from && dayNumber(from) - dayNumber(day) <= 42).map(amount).filter(value => value > 0);
+  const shorter = before.filter(value => value < best * 0.78).sort((first, second) => first - second);
+  const usual = shorter.length ? shorter[Math.floor((shorter.length - 1) / 2)] : best;
+  const reason = easeReason(how);
+  const kind = cardioKind(name) === 'running' ? run => ({ run }) : () => ({});
+  if (how.ease !== 'taper' && how.ease !== 'easy') return { value: Math.min(best * 0.6, usual * 0.8), why: reason + ', so keep it short and easy.', extra: kind('easy') };
+  const sinceLong = current.filter(session => amount(session) >= best * 0.6).at(-1);
+  const due = usual < best * 0.78 && (!sinceLong || dayNumber(today) - dayNumber(sinceLong.day) >= 6);
+  if (due && (!phase || phase.left >= 7)) return { value: best * 0.65, why: reason + ', so the long one is about two thirds of the longest. Slow enough to talk.', extra: kind('long') };
+  const last = phase && phase.left <= 7;
+  const sharp = last && byDistance && phase.left >= 3 && phase.left <= 5 && cardioKind(name) === 'running' ? ' If the legs feel good, put four relaxed 20-second faster bits in it.' : '';
+  return { value: Math.min(usual * (last ? 0.6 : 0.75), best * 0.6), why: reason + ', so this one is shorter than usual, and easy.' + (phase ? ' The fitness is there already. Now the legs get fresh.' : '') + sharp, extra: kind('easy') };
+}
+
 // What to do next: longer about once a week, shorter and easy in between. asked is what their own program says.
 function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) {
   const today = dayKey(now);
@@ -146,7 +172,10 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   // Coming back after a break starts a new run of sessions, so old bests don't push them too far.
   const back = history.findLastIndex((session, index) => index && dayNumber(session.day) - dayNumber(history[index - 1].day) >= 14);
   const current = history.slice(Math.max(0, back));
-  const normal = current.filter(({ off }) => !off);
+  // When short nights are their normal, those sessions are what they can do.
+  const tired = usuallyTired(state, today);
+  if (tired) how = { ease: how.ease };
+  const normal = tired ? current : current.filter(({ off }) => !off);
   const usable = normal.length ? normal : current;
   const byDistance = Boolean(usable.at(-1).distanceKm);
   const amount = session => (byDistance ? session.distanceKm : session.seconds / 60);
@@ -170,10 +199,15 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   const pain = state.log.pain.filter(({ day, exercise }) => exercise && exerciseKey(exercise) === key && day >= last.day && ago(day) <= 42).at(-1);
   if (pain) return result('down', best * 0.5, 'It hurt on ' + pain.day + ', so do about half, easy, and stop if it comes back.');
   const away = ago(last.day);
+  const healed = away < 28 ? backFrom(state, name, last.day, today) : null;
+  if (healed) return result('down', best * healed.factor * 0.6, 'The first time since the injury, so short and easy. If it feels fine the day after, the next one can be a little longer. If it hurts, stop and report it.', { afterInjury: true });
   // The long run was one day a week, so a usual one says more about where to start again.
   if (away >= 28 && cardioKind(name) === 'running' && byDistance) return result('down', Math.min(away >= 56 ? 5 : 8, usualBefore * (away >= 56 ? 0.4 : 0.5)), 'It’s been ' + Math.floor(away / 7) + ' weeks. The lungs come back fast, but tendons and shins need a few weeks, so start short and slow, with a day between runs for the first two weeks.');
   if (away >= 14) return result('down', best * (away >= 56 ? 0.4 : away >= 28 ? 0.6 : 0.8), 'It’s been ' + Math.floor(away / 7) + ' weeks. Start shorter and easy; it comes back quickly.');
-  if (easeReason(how)) return result('down', best * (how.ease === 'taper' && best > 15 && eventPhase(state, today)?.left <= 7 ? 0.35 : 0.6), easeReason(how) + ', so keep it short and easy.');
+  if (easeReason(how)) {
+    const { value, why, extra } = easierRun({ state, name, how, today, usable, current, amount, best, byDistance });
+    return result('down', value, why, extra);
+  }
   const pattern = patternFor(painPatterns(state, now), name);
   if (pattern) return result('same', best * 0.8, pattern.summary + ' Keep it easy or swap it. It doesn’t go up for now.', { painPattern: pattern.area });
   if (trainingCare(state.limits).pacing) return result('same', best * 0.6, 'Well within what they can do. Stop before they feel tired, and ask how the next two days were. It only goes up when their good days stay good.');
@@ -187,8 +221,10 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
       : result('up', longer, 'Coming back after ' + Math.floor(gap / 7) + ' weeks off. A little longer each time, easy, with a day between runs for the first two weeks.');
   }
 
+  // With the race still ahead, running the distance in training isn't the finish.
+  const raceAhead = state.goals.some(({ finished, plan }) => !finished && plan.event && plan.by > today && [plan.cardio, ...(plan.cardios ?? [])].some(one => one && exerciseKey(one.activity) === key));
   // Regular runners with a race or a time get a real running week. Once the goal time is run, it's time to celebrate instead.
-  if (!wants && byDistance && cardioKind(name) === 'running' && !goalMet(goal, recent) && runsOften(usable, today, goal, coachProfile(state).plan?.experience)) {
+  if (!wants && byDistance && cardioKind(name) === 'running' && (raceAhead || !goalMet(goal, recent)) && runsOften(usable, today, goal, coachProfile(state).plan?.experience)) {
     const from = dayNumber(today) - 21;
     const runsAWeek = Math.max(goal.days ?? 0, Math.round(usable.filter(({ day }) => dayNumber(day) > from).length / 3));
     return { exercise: name, ...nextRun({ sessions: usable, today, goal, runsAWeek, best, startedOn: liveGoals(state).find(({ plan }) => plan.cardio)?.startedOn }), lastTime: describeCardio(last, name) };
@@ -208,8 +244,13 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
     if (byDistance && goal.minutes && !times.length) return result('same', wanted, 'They can do the distance. Ask how long it takes, because the goal has a time.');
     return result('same', wanted, longest + 'That reaches the ' + wanted + ' ' + unit + ' goal. Celebrate, then repeat it, get a little faster, or pick the next goal together.', { goalReached: true });
   }
-  if (last.felt === 'hard') return result('same', best * 0.8, longest + 'The last one felt hard, so do an easy one before going further.');
-  if (ago(since) < 6) return result('same', best * 0.8, longest + 'That was less than a week ago, so make this an easy, shorter one.');
+  // One long one a week. When that takes over an hour, the others are clearly shorter.
+  const timed = usable.findLast(({ distanceKm, seconds }) => distanceKm && seconds);
+  const hours = (byDistance ? best * (timed ? timed.seconds / 60 / timed.distanceKm : kindOf(name).pace) : best) / 60;
+  const weekly = usable.filter(({ day }) => ago(day) <= 21).length / 3;
+  const easier = hours <= 1 ? 0.8 : weekly >= 3.5 ? 0.45 : weekly >= 2 || hours > 2 ? 0.55 : 0.65;
+  if (last.felt === 'hard') return result('same', best * easier, longest + 'The last one felt hard, so do an easy one before going further.');
+  if (ago(since) < 6) return result('same', best * easier, longest + 'That was less than a week ago, so make this an easy, shorter one.');
   const limit = planned ?? wanted ?? Infinity;
   return result('up', Math.min(Math.max(best * 1.1, best + (byDistance ? step : 2)), limit),
     longest + 'Go a little further, at a pace where they can still talk.' + (wanted ? ' The goal is ' + wanted + ' ' + unit + '.' : ''));

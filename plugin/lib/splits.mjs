@@ -81,7 +81,7 @@ const onBar = { push: ['Bench press', 'Overhead press'], pull: ['Barbell row'], 
 // Their wish first. Five or six gym days a week need one, because full-body sessions leave no day to recover.
 export function splitFor({ details }, gymDays) {
   if (details.split) return details.split === 'full body' ? null : details.split;
-  return details.age < 16 ? null : gymDays >= 6 ? 'push pull legs' : gymDays === 5 ? 'upper lower' : null;
+  return details.age < 16 ? null : gymDays >= 6 ? 'push pull legs' : gymDays >= 4 ? 'upper lower' : null;
 }
 
 // What a finished workout was, from its exercises, so swaps and missing titles don't matter.
@@ -107,7 +107,7 @@ export function splitSession(state, plan, before, day, gymDays, blockedGroups) {
   // When a limit takes most of a day away, full-body sessions around it work better.
   if (order.some(kind => !lists[kind].some(moves => moves.filter(allowed).length >= 3))) return null;
   const done = before.filter(entry => dayNumber(day) - dayNumber(entry.day) <= 56).map(entry => ({ day: entry.day, kind: dayOf(order, entry) }));
-  const ready = order.filter(kind => lists[kind].some(moves => moves.filter(possible).length >= 2) && !(['legs', 'lower'].includes(kind) && legsRest(state, day)));
+  const ready = order.filter(kind => lists[kind].some(moves => moves.filter(possible).length >= 2) && !(['legs', 'lower'].includes(kind) && legsRest(state, day) && !legsRest(state, day).missed));
   if (!ready.length) return null;
   const last = kind => done.findLast(entry => entry.kind === kind)?.day ?? '';
   const next = ready.reduce((best, kind) => (last(kind) < last(best) ? kind : best));

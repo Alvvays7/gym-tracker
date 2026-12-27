@@ -4,10 +4,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { allergensIn, mealNames } from './allergies.mjs';
 import { breakOn, storedBreaks } from './breaks.mjs';
 import { cardioImprovements } from './cardio.mjs';
-import { coachingContext, coachProfile, groupsFor, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom } from './coaching.mjs';
+import { coachingContext, coachProfile, painGroups, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom, storedInjuries } from './coaching.mjs';
 import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
-import { cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
+import { allowedMoves, cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
 import { bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, isAssisted, localDate, weightTrend } from './progress.js';
 import { unlikely } from './first-weights.mjs';
 import { currentKit, storedEquipment } from './equipment.mjs';
@@ -23,6 +23,8 @@ import { countsFood, foodGuide, portionsInput, portionsOn } from './food-guide.m
 import { canEat, fastingOn } from './fasting.mjs';
 import { timedResult } from './timed.mjs';
 import { painPatterns } from './pain.mjs';
+import { storedPeriods } from './periods.mjs';
+import { storedNeeds } from './real-needs.mjs';
 import { productFood, productTools, saveProduct, storedProducts } from './products.mjs';
 import { newRecords } from './records.mjs';
 import { runKinds } from './run-week.mjs';
@@ -88,8 +90,8 @@ const stored = {
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [], days: [], mealPlan: [], notes: [], staples: [], extras: [], reminders: [], photos: [] });
-const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults, days: storedDays, notes: storedNotes, mealPlan: storedMealPlan, staples: storedNames, extras: storedNames, photos: storedPhotos, reminders: storedReminders }, Object.keys(emptyLog()));
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [], days: [], mealPlan: [], notes: [], staples: [], extras: [], reminders: [], photos: [], healed: [], periods: [], needs: [] });
+const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults, days: storedDays, notes: storedNotes, mealPlan: storedMealPlan, staples: storedNames, extras: storedNames, photos: storedPhotos, reminders: storedReminders, healed: storedInjuries, periods: storedPeriods, needs: storedNeeds }, Object.keys(emptyLog()));
 export const validLog = log => !problem(storedLog, log, 'log');
 
 const byDay = (first, second) => first.day.localeCompare(second.day);
@@ -224,7 +226,7 @@ function logWorkout(state, args, now) {
   else if (pain) {
     recordPain(state, pain, day, entry.id);
     // Old pain is history. Pain from the last few days pauses training like any other report.
-    if (dayNumber(dayKey(now)) - dayNumber(day) <= 3) recordLimits(state, pain.text.trim(), 'injury', pain.exercise ? groupsFor(pain.exercise) : []);
+    if (dayNumber(dayKey(now)) - dayNumber(day) <= 3) recordLimits(state, pain.text.trim(), 'injury', painGroups(pain), null, pain.area);
   }
 
   for (const { name, note } of exercises ?? []) if (note) keepNote(state, name, note, dayKey(now));
@@ -235,7 +237,7 @@ function logWorkout(state, args, now) {
   const records = newRecords(state, entry, past);
   const finished = !saved && programSummary(state, now)?.finished === day;
   const { limits, notices } = coachingContext(state);
-  const avoided = entry.exercises.filter(({ name }) => groupsFor(name).some(group => limits.blockedGroups.includes(group))).map(({ name }) => name);
+  const avoided = allowedMoves(entry.exercises, limits.blockedGroups).removed.map(({ name }) => name);
   return {
     saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
     check: [...workoutChecks(entry, earlier, state.details), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,

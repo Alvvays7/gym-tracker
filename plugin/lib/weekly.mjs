@@ -13,9 +13,11 @@ import { countsFood } from './food-guide.mjs';
 import { getForecast } from './forecast.mjs';
 import { repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
+import { cycleToday, sameTimeLastCycle } from './periods.mjs';
+import { realNeeds } from './real-needs.mjs';
 import { calorieTarget, dayKey } from './planner.js';
 import { calorieDays, dayFromNumber, dayNumber, weekdayOf } from './progress.js';
-import { choice, list, number, object, problem, text, tool } from './schema.mjs';
+import { choice, flag, list, number, object, problem, text, tool } from './schema.mjs';
 import { daysInARow, stuckLifts } from './training.mjs';
 
 const changeable = ['workoutDays', 'sets', 'rest', 'calories', 'calorieOverride'];
@@ -24,7 +26,8 @@ const answers = { feeling: choice(Object.keys(feelings)), note: text(600) };
 export const weeklyTools = [
   tool('review_week', 'Review the past week: what they did, trends, stuck lifts, and small changes worth making. Ask how training felt first and pass feeling. Nothing is saved.', object(answers)),
   tool('finish_check_in', 'Save the weekly check-in after the user says which changes they want. Leave changes out for none. The limits are applied again here.',
-    object({ ...answers, changes: list(object({ key: choice(changeable), to: number(-20, 7000) }, ['key', 'to']), 0, 4) }, ['feeling'])),
+    object({ ...answers, changes: list(object({ key: choice(changeable), to: number(-20, 7000) }, ['key', 'to']), 0, 4),
+      useRealNeeds: { ...flag, description: 'True when they agree to go by the realNeeds that review_week showed, instead of the formula. False goes back to the formula.' } }, ['feeling'])),
 ];
 weeklyTools[0].annotations.readOnlyHint = true;
 
@@ -68,8 +71,11 @@ function reviewed(state, feeling, now) {
   for (const { kind, label, day } of ticks) if (kind === 'habit') (habitsByDay[day] ??= []).push(label);
   if (!countsFood(state)) profile.notCounting = true;
   const checkIns = { last: log.checkIns.at(-1)?.day ?? null, log: log.checkIns };
+  // Water before a period hides what fat does, so the same days of the last cycle say more.
+  const cycle = quiet ? null : cycleToday(state, now);
+  const sameTime = cycle?.length ? sameTimeLastCycle(log.weights, cycle, dayKey(now), profile.foodSince) : null;
   const review = reviewWeek({
-    profile, checkIns,
+    profile, checkIns, ...(sameTime ? { steadier: { ...sameTime, over: 'compared with the same time last cycle' } } : {}),
     // Every session counts as training, but only normal ones say whether a lift is moving.
     sets: repSets(log.workouts.filter(workout => !isOffDay(workout)), state.details.weight),
     sessions: log.workouts.map(({ day }) => ({ kind: 'workout', day })),
@@ -78,6 +84,15 @@ function reviewed(state, feeling, now) {
     goalProgress: { goal: profile.goal, habitsByDay, milestones: ticks.filter(({ kind }) => kind === 'milestone').map(({ label }) => label) },
   }, now);
   const today = dayNumber(dayKey(now));
+  // Up to about 1.7% a week can still be water until there's a whole cycle to compare.
+  const tooEarly = Boolean(cycle?.length && !sameTime && review.rate !== null && Math.abs(review.rate) <= 1.7);
+  if (tooEarly) {
+    review.rate = null;
+    review.missing = review.missing.filter(line => !/losing more than 1%|dropping so fast/.test(line));
+    review.facts.push('Their period dates explain part of that: water comes on before a period and goes in its first week. Judge it against the same time next cycle, and change no food for it yet.');
+  }
+  if (cycle?.water && !sameTime) review.facts.push('It’s cycle day ' + cycle.day + ' of about ' + cycle.length + ', when a kilo or two of extra water is normal.');
+  if (cycle?.long) review.facts.push('No period is saved for ' + cycle.days + ' days. Ask if they just stopped saving it. If it really stayed away for three months or more, and it isn’t pregnancy, menopause, or a contraceptive that stops periods, eating too little for the training is a common reason, so suggest seeing a doctor and don’t suggest eating less.');
   const rested = log.breaks.filter(({ kind, from, until }) => kind !== 'diet' && dayNumber(until) > today - 14 && dayNumber(from) <= today);
   if (rested.length) review.facts.push('Time off or easy days in the last two weeks: ' + rested.map(({ kind, from, until }) => kind + ' ' + from + ' to ' + until).join(', ') + '.');
   const inARow = Math.max(daysInARow(state, dayFromNumber(today + 1)), daysInARow(state, dayFromNumber(today)));
@@ -88,15 +103,19 @@ function reviewed(state, feeling, now) {
   const water = quiet || !(profile.plan?.calories < 0) ? null : waterJump(log.weights, today);
   if (water) {
     const shown = kg => Math.round((log.weights.at(-1).unit === 'lb' ? kg / 0.45359237 : kg) * 10) / 10 + ' ' + log.weights.at(-1).unit;
-    review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days. That’s almost surely water, from salty food, hard training, travel, or a period, and not fat. Keep the plan and look again next week.');
+    review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days. That’s almost surely water, ' + (cycle?.water ? 'because their period is close' : 'from salty food, hard training, travel, or a period') + ', and not fat. Keep the plan and look again next week.');
   }
   // Two quiet weeks on the scale with meals missing says more about the missing days than about the target.
   const gaps = profile.notCounting ? null : unloggedFood(log.meals, today);
+  const needs = quiet || gaps ? null : realNeeds(state, profile, now);
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !((practiceOnly(state) || foodOnly(state)) && ['workoutDays', 'sets', 'rest'].includes(key))
     && !(gaps && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
+    && !(cycle?.long && ['calories', 'calorieOverride'].includes(key) && to < from)
+    // Learning what they really use fixes the target better than one more step on a wrong estimate.
+    && !(needs && key === 'calories')
     // Numbers from a dietitian or doctor are theirs to change.
     && !(key === 'calorieOverride' && profile.prescribed)
     // With a health condition, more training is their doctor's call.
@@ -118,7 +137,10 @@ function reviewed(state, feeling, now) {
       why: change.why.replace('You’ve stayed close to your target, but your', 'Your').replace('two weeks or more.', 'two weeks or more. Only if they’ve kept to the portions.'),
     });
   }
-  return { profile, checkIns, review, suggested };
+  if (!quiet && !log.periods.length && state.details.sex === 'female' && state.details.age >= 14 && state.details.age <= 52 && !state.limits.length && suggested.some(({ key }) => ['calories', 'calorieOverride'].includes(key))) {
+    review.missing.push('Before changing food: if they get periods, the water around one can look just like this. Ask once, kindly, whether one is close or just started. If they want it counted, save the first day with log_day.');
+  }
+  return { profile, checkIns, review, suggested, needs };
 }
 
 function checked(name, args) {
@@ -140,7 +162,7 @@ export function checkInStatus(state, now = coachNow()) {
 export function getReview(state, args, now = coachNow()) {
   checked('review_week', args);
   const { limits, notices } = coachingContext(state);
-  const { review, suggested } = reviewed(state, args.feeling, now);
+  const { review, suggested, needs } = reviewed(state, args.feeling, now);
   const stuck = stuckLifts(state, now);
   const due = limits.trainingPaused || practiceOnly(state) || foodOnly(state) ? null : easyWeekDue(state, stuck.length, now, args.feeling);
   const dietBreak = dietBreakDue(state, now, args.feeling === 'hard' || stuck.length >= 2);
@@ -152,6 +174,7 @@ export function getReview(state, args, now = coachNow()) {
     stuck: limits.trainingPaused ? [] : stuck.map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why })),
     ...(!foodOnly(state) && !practiceOnly(state) && setsPerMuscle(state, now) ? { setsPerMuscle: setsPerMuscle(state, now) } : {}),
     ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
+    ...(needs ? { realNeeds: needs.doubtful ? { why: needs.why } : { theyUse: needs.calories, estimate: needs.estimate, ...(needs.targetThen ? { targetNow: needs.targetNow, targetThen: needs.targetThen } : {}), why: needs.why, how: needs.targetThen ? 'Offer to go by this. On a yes, pass useRealNeeds true to finish_check_in.' : 'They follow their own number, so this is only good to know.' } } : {}),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
     notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
   };
@@ -161,10 +184,15 @@ export function saveCheckIn(state, args, now = coachNow()) {
   checked('finish_check_in', args);
   const goal = state.goals.find(({ id }) => id === state.activeGoalId);
   if (!goal) throw new Error('There’s no goal yet, so there’s nothing to check in on.');
-  const { feeling, note, changes: asked = [] } = args;
-  const { profile, review, suggested } = reviewed(state, feeling, now);
+  const { feeling, note, changes: asked = [], useRealNeeds } = args;
+  const { profile, review, suggested, needs } = reviewed(state, feeling, now);
   // The shared rules can add a protective food change. Here the person has already decided, so only what they chose counts.
   const allowed = readChanges(asked, profile, { review, suggested, feeling }).filter(({ key }) => asked.some(change => change.key === key));
+  if (useRealNeeds && !(needs?.share)) throw new Error('There’s no realNeeds to go by right now. It takes about four weeks of full food days and regular weigh-ins.');
+  if (useRealNeeds !== undefined) {
+    state.log.needs = useRealNeeds ? [...state.log.needs, { day: dayKey(now), calories: needs.calories, share: needs.share }].slice(-20) : [];
+    goal.foodSince = dayKey(now);
+  }
   const { workoutDays, calorieOverride, ...plan } = Object.fromEntries(allowed.map(({ key, to }) => [key, to]));
   if (workoutDays) state.details.workoutDays = workoutDays;
   if (calorieOverride) {
@@ -181,7 +209,7 @@ export function saveCheckIn(state, args, now = coachNow()) {
 
   const today = dayKey(now);
   const earlier = state.log.checkIns.find(({ day }) => day === today);
-  const labels = allowed.map(({ label }) => label);
+  const labels = [...allowed.map(({ label }) => label), ...(useRealNeeds ? ['Real needs: about ' + needs.calories + ' kcal a day'] : [])];
   // A second check-in on the same day adds to the first.
   state.log.checkIns = [...state.log.checkIns.filter(entry => entry !== earlier), {
     day: today, feeling, ...(note ? { note } : earlier?.note ? { note: earlier.note } : {}),
