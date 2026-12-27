@@ -6,7 +6,7 @@ import { backFrom } from './healed.mjs';
 import { painPatterns, patternFor } from './pain.mjs';
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
-import { nextRun, runsOften } from './run-week.mjs';
+import { longEnough, nextRun, runsOften, shortGoalDay, timeCap } from './run-week.mjs';
 import { eventPhase, sportNamed } from './schedule.mjs';
 
 // A short or exhausted session still counts as training, but it says nothing about strength or fitness.
@@ -238,10 +238,23 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
     const times = whole.filter(({ seconds }) => seconds).map(session => session.seconds / session.distanceKm * wanted);
     const fastest = byDistance && goal.minutes && times.length ? Math.min(...times) : null;
     if (fastest && fastest > goal.minutes * 60) {
+      const kind = cardioKind(name);
+      if (['running', 'rowing machine', 'swimming'].includes(kind)) {
+        const monday = dayFromNumber(dayNumber(today) - (dayNumber(today) + 3) % 7);
+        const started = liveGoals(state).find(({ plan }) => plan.cardio)?.startedOn ?? usable[0].day;
+        const { value, change, why, ...rest } = shortGoalDay({
+          kind, goal, best, fastest, felt: last.felt, tenths: kind === 'running', turn: new Set(history.filter(({ day }) => day >= monday && day < today).map(({ day }) => day)).size,
+          weeks: Math.max(0, Math.floor(ago(started) / 7)), perWeek: Math.max(goal.days ?? 0, usable.filter(({ day }) => ago(day) <= 21).length / 3),
+        });
+        return result(change, value, why, rest);
+      }
       return result('same', wanted, 'They can do ' + wanted + ' km, in ' + clock(fastest) + ' at best lately. The goal is ' + clock(goal.minutes * 60)
         + '. Once a week do 4 to 6 faster parts of 2 minutes with easy ones between. Keep the other days easy.');
     }
     if (byDistance && goal.minutes && !times.length) return result('same', wanted, 'They can do the distance. Ask how long it takes, because the goal has a time.');
+    // Doing the whole distance every time wears people out. Once a week keeps it.
+    const minutes = byDistance ? (times.length ? Math.min(...times) / 60 : wanted * kindOf(name).pace) : wanted;
+    if (minutes >= 25 && ago(whole.at(-1).day) < 6) return result('same', wanted * 0.6, longest + 'That reaches the ' + wanted + ' ' + unit + ' goal, and once a week keeps it. Make this one shorter and easy, or pick the next goal together.', { goalReached: true });
     return result('same', wanted, longest + 'That reaches the ' + wanted + ' ' + unit + ' goal. Celebrate, then repeat it, get a little faster, or pick the next goal together.', { goalReached: true });
   }
   // One long one a week. When that takes over an hour, the others are clearly shorter.
@@ -249,9 +262,13 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   const hours = (byDistance ? best * (timed ? timed.seconds / 60 / timed.distanceKm : kindOf(name).pace) : best) / 60;
   const weekly = usable.filter(({ day }) => ago(day) <= 21).length / 3;
   const easier = hours <= 1 ? 0.8 : weekly >= 3.5 ? 0.45 : weekly >= 2 || hours > 2 ? 0.55 : 0.65;
+  // Nobody runs a whole marathon to get ready for one.
+  const enough = !planned && byDistance && cardioKind(name) === 'running' && wanted >= 15 && (raceAhead || wanted > 30) ? Math.min(longEnough(wanted), timeCap(recent)) : Infinity;
+  const full = usable.findLast(session => amount(session) >= enough * 0.97);
+  if (best >= enough * 0.99 && last.felt !== 'hard' && (!full || ago(full.day) >= 6)) return result('same', enough, longest + 'About ' + size(enough) + ' km is as far as their training needs to go. Slow enough to talk.');
   if (last.felt === 'hard') return result('same', best * easier, longest + 'The last one felt hard, so do an easy one before going further.');
-  if (ago(since) < 6) return result('same', best * easier, longest + 'That was less than a week ago, so make this an easy, shorter one.');
-  const limit = planned ?? wanted ?? Infinity;
+  if (ago(best >= enough * 0.99 ? full.day : since) < 6) return result('same', best * easier, longest + 'That was less than a week ago, so make this an easy, shorter one.');
+  const limit = Math.min(planned ?? wanted ?? Infinity, enough);
   return result('up', Math.min(Math.max(best * 1.1, best + (byDistance ? step : 2)), limit),
     longest + 'Go a little further, at a pace where they can still talk.' + (wanted ? ' The goal is ' + wanted + ' ' + unit + '.' : ''));
 }

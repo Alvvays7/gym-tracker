@@ -17,6 +17,45 @@ export function fiveKmPace(sessions) {
 // The longest run that training for a race needs.
 export const longEnough = km => (km >= 15 ? km * 0.8 : km > 5 ? 15 : 10);
 
+// Three hours is long enough for any training run. For a slow runner, the kilometres of a fast one would take five, and only wear them out.
+const longestTime = 3 * 3600;
+export function timeCap(sessions) {
+  const paces = sessions.filter(({ distanceKm, seconds }) => distanceKm >= 5 && seconds).slice(-8).map(({ distanceKm, seconds }) => seconds / distanceKm).sort((first, second) => first - second);
+  return paces.length ? Math.floor(longestTime / paces[Math.floor(paces.length / 2)]) : Infinity;
+}
+
+// Short goals against the clock, such as 3 km in 12 minutes or a 2 km row: one longer easy day, one fast one, and the rest easy.
+const pieces = {
+  running: km => (km < 4 ? 400 : km <= 6 ? 800 : 1000), 'rowing machine': km => (km < 5 ? 500 : 1000), swimming: km => (km <= 0.4 ? 50 : km <= 1.5 ? 100 : 200),
+};
+export function shortGoalDay({ kind, goal, best, fastest, turn, weeks, perWeek, felt, tenths }) {
+  const km = goal.distanceKm;
+  const [wanted, now] = [goal.minutes * 60 / km, fastest / km];
+  const round = value => (tenths ? Math.round(value * 10) / 10 : Math.round(value * 20) / 20);
+  const status = 'They can do ' + km + ' km, in ' + clock(fastest) + ' at best lately. The goal is ' + clock(goal.minutes * 60) + '. ';
+  // The shorter the race, the more the longer days go past it.
+  const most = kind === 'running' ? between(km * 2, 5, longEnough(km)) : Math.max(km * 1.25, Math.min(km * 4, 2400 / (now * 1.25)));
+  const easy = why => ({ run: 'easy', value: round(Math.min(best * 0.7, Math.max(km, best * 0.5))), change: 'same', why: status + (why ?? 'An easy day, slow enough to talk. It lets the fast day work.') });
+  if (felt === 'hard') return easy('The last one felt hard, so keep this one easy and short.');
+  const metres = pieces[kind](km);
+  const target = Math.max(wanted, now * 0.96);
+  // With one day a week, the fast day does the most.
+  const day = perWeek < 1.5 ? 1 : turn;
+  if (day === 1 && weeks % 4 === 3) return { run: 'goal pace', value: km, change: 'same', why: status + 'Test day: warm up well, then do the whole ' + km + ' km as fast as they can hold evenly, and save the time.', parts: { warmUp: '10 minutes easy with a few faster bits', work: km + ' km for time', coolDown: '5 to 10 minutes easy' } };
+  if (day === 1) {
+    const times = Math.round(between(3 + weeks * 0.5 + Math.min(2, km), 3, Math.max(4, Math.min(metres >= 1000 ? 6 : 8, km * 1200 / metres))));
+    const [warm, rest] = kind === 'running' ? [1, 0.2] : [0, 0];
+    return {
+      run: 'intervals', value: round(Math.min(times * (metres / 1000 + rest) + warm, Math.max(best * 1.3, km))), change: 'same',
+      why: status + 'Fast day: ' + times + ' times ' + metres + ' m in ' + clock(target * metres / 1000) + ' each, with 2 minutes easy between.' + (wanted < now * 0.96 ? ' The goal is still a good way off, so this is a step towards it.' : ' That’s the pace the goal needs.') + ' If it falls apart, stop early.',
+      parts: { warmUp: '10 minutes easy with a few faster bits', work: times + ' x ' + metres + ' m in ' + clock(target * metres / 1000), betweenThem: '2 minutes easy', coolDown: '5 minutes easy' },
+    };
+  }
+  if (day > 1) return easy();
+  const further = Math.min(Math.max(best * 1.1, km * 1.15), most);
+  return { run: 'long', value: round(Math.max(further, km)), change: further > best * 1.01 ? 'up' : 'same', why: status + 'The longer one of the week, slow enough to talk. Going past the distance easily is what makes it feel short.' };
+}
+
 // What their best recent run says about the whole distance, in seconds.
 export const raceEstimate = (sessions, km) => { const pace = fiveKmPace(sessions); return pace && over(pace * 5, 5, km); };
 
@@ -35,7 +74,9 @@ export function nextRun({ sessions, today, goal, runsAWeek, best, startedOn }) {
   // What the run was saved as says it best. Without that, the distance and the order do.
   const isLong = ({ run, distanceKm }) => (run ? run === 'long' : distanceKm >= best * 0.78);
   const long = Math.max(0, recent.findLastIndex(isLong));
-  const cap = Math.max(longEnough(goal.distanceKm), 0);
+  const inTime = timeCap(recent);
+  const cap = Math.min(longEnough(goal.distanceKm), inTime);
+  const enough = inTime < longEnough(goal.distanceKm) ? half(cap) + ' km takes them about three hours, and longer than that only wears them out. On race day, short walk breaks from the start carry them the rest of the way.' : half(cap) + ' km is as far as training for ' + goal.distanceKm + ' km needs to go.';
   const last = sessions.at(-1);
   const fast = fiveKmPace(sessions.filter(({ day }) => ago(day) <= 56));
   // Fewer kilometres on the easy days when there are more of them.
@@ -51,7 +92,7 @@ export function nextRun({ sessions, today, goal, runsAWeek, best, startedOn }) {
     const further = Math.min(Math.max(best * 1.1, best + 0.5), cap);
     return further > best * 1.01
       ? { run: 'long', distanceKm: half(further), change: 'up', ...easyPace, why: 'The long run of the week, a little further than ' + half(best) + ' km. Slow enough to talk.' + (further >= 16 ? ' Past about 90 minutes, practise eating and drinking, 30 to 60 g of carbs an hour.' : '') }
-      : { run: 'long', distanceKm: half(Math.min(best, cap)), change: 'same', ...easyPace, why: 'The long run of the week. ' + half(cap) + ' km is as far as training for ' + goal.distanceKm + ' km needs to go. Slow enough to talk.' };
+      : { run: 'long', distanceKm: half(Math.min(best, cap)), change: 'same', ...easyPace, why: 'The long run of the week. ' + enough + ' Slow enough to talk.' };
   }
   // The day after the long run is easy or off, and hard days never follow each other.
   const first = runsAWeek >= 4 ? 1 : 0;

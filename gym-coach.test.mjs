@@ -71,7 +71,7 @@ async function startSession(t, dataDir) {
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   child.stdin.write(wire(initialize) + wire(initialized));
   const handshake = JSON.parse((await lines.next()).value);
-  assert.equal(handshake.result.serverInfo.version, '0.15.0');
+  assert.equal(handshake.result.serverInfo.version, '0.16.0');
 
   return async request => {
     child.stdin.end(wire({ id: 2, ...request }));
@@ -110,8 +110,8 @@ test('marketplaces select a package containing only the plugin files', () => {
   const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
   assert.equal(read('./.agents/plugins/marketplace.json').plugins[0].source.path, './plugin');
   assert.equal(read('./.claude-plugin/marketplace.json').plugins[0].source, './plugin');
-  assert.equal(read('./plugin/plugin.json').version, '0.15.0');
-  assert.equal(read('./plugin/.claude-plugin/plugin.json').version, '0.15.0');
+  assert.equal(read('./plugin/plugin.json').version, '0.16.0');
+  assert.equal(read('./plugin/.claude-plugin/plugin.json').version, '0.16.0');
   assert.equal(read('./plugin/package.json').type, 'module');
   for (const name of ['check-in.js', 'goal.js', 'meal-foods.js', 'planner.js', 'product-lookup.js', 'progress.js', 'workout-log.js']) {
     assert.throws(() => lstatSync(new URL(name, import.meta.url)), { code: 'ENOENT' });
@@ -133,7 +133,7 @@ function startEntryPoint(path, home) {
 
 test('the direct server entry point starts and lists every coaching tool', t => {
   const [handshake, listed] = startEntryPoint(fileURLToPath(serverUrl), testDirectory(t));
-  assert.equal(handshake.result.serverInfo.version, '0.15.0');
+  assert.equal(handshake.result.serverInfo.version, '0.16.0');
   assert.deepEqual(listed.result.tools.map(tool => tool.name), [
     'get_coach_context', 'remember_fact', 'forget_fact', 'save_details', 'save_goal', 'set_active_goals', 'finish_goal',
     'report_limit', 'clear_limit', 'undo_last_change',
@@ -171,7 +171,7 @@ test('a missing data file reads as empty and the first save creates it', t => {
   const fact = 'I have a pair of dumbbells.';
   assert.deepEqual(content(runSession(dataDir, save(fact))[0]), { fact, added: true });
   const stored = JSON.parse(readFileSync(path, 'utf8'));
-  assert.equal(stored.version, 15);
+  assert.equal(stored.version, 16);
   assert.deepEqual(stored.facts, [fact]);
 });
 
@@ -215,7 +215,7 @@ test('unversioned memory reads unchanged and keeps its facts on the first update
   assert.equal(readFileSync(path, 'utf8'), original);
   assert.equal(content(runSession(dataDir, save('I prefer rowing.'))[0]).added, true);
   const stored = JSON.parse(readFileSync(path, 'utf8'));
-  assert.equal(stored.version, 15);
+  assert.equal(stored.version, 16);
   assert.deepEqual(stored.facts, ['I train on Saturdays.', 'I prefer rowing.']);
 });
 
@@ -242,7 +242,7 @@ test('forget removes only one exact match and keeps other facts', t => {
   assert.deepEqual(content(changed), { fact, removed: true });
   assert.deepEqual(content(after).facts, [similar, fact]);
   const stored = JSON.parse(readFileSync(path, 'utf8'));
-  assert.equal(stored.version, 15);
+  assert.equal(stored.version, 16);
   assert.deepEqual(stored.facts, [similar, fact]);
 });
 
@@ -341,7 +341,7 @@ test('version 1 upgrades on the first coaching save and preserves every existing
   assert.deepEqual(saved.facts, facts);
   assert.deepEqual(saved.details, { workoutDays: 4 });
   const stored = JSON.parse(readFileSync(path, 'utf8'));
-  assert.equal(stored.version, 15);
+  assert.equal(stored.version, 16);
   assert.deepEqual(stored.facts, facts);
   assert.deepEqual(invoke(dataDir, getContext).details, { workoutDays: 4 });
 });
@@ -622,7 +622,7 @@ test('version 2 upgrades with its goals, limits, and undo intact', t => {
   writeFileSync(join(dataDir, 'data.json'), JSON.stringify({ version: 2, ...state, undo: { ...state, facts: [] } }));
   assert.deepEqual(invoke(dataDir, getContext).details, adult);
   assert.deepEqual(invoke(dataDir, call('undo_last_change')).facts, []);
-  assert.equal(JSON.parse(readFileSync(join(dataDir, 'data.json'), 'utf8')).version, 15);
+  assert.equal(JSON.parse(readFileSync(join(dataDir, 'data.json'), 'utf8')).version, 16);
 });
 
 test('version 3 upgrades with its log and undo intact', t => {
@@ -637,7 +637,7 @@ test('version 3 upgrades with its log and undo intact', t => {
   assert.equal(invoke(dataDir, getContext).food.today.meals.length, 1);
   assert.equal(invoke(dataDir, call('undo_last_change')).change, 'log_weight');
   const { version, log } = JSON.parse(readFileSync(path, 'utf8'));
-  assert.deepEqual([version, log.meals.length, log.weights, log.checkIns, log.products, log.equipment, log.program, log.breaks, log.measurements, log.results, log.days, log.mealPlan, log.notes, log.staples, log.extras, log.reminders, log.photos, log.healed, log.periods, log.needs], [15, 1, ...Array(18).fill([])]);
+  assert.deepEqual([version, log.meals.length, log.weights, log.checkIns, log.products, log.equipment, log.program, log.breaks, log.measurements, log.results, log.days, log.mealPlan, log.notes, log.staples, log.extras, log.reminders, log.photos, log.healed, log.periods, log.needs], [16, 1, ...Array(18).fill([])]);
 });
 
 test('workouts save sets and how the day went, match other spellings, and show what improved', t => {

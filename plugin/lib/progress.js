@@ -93,6 +93,18 @@ export const withoutWeight = (entries, day) => entries.filter((entry) => entry.d
 export const isBodyWeight = (kg) => Number.isFinite(kg) && kg >= 40 && kg <= 250;
 
 // Daily weight jumps around with water and food, so the trend is a seven-day average.
+// A straight line through every weigh-in, and how far off it could be just from water going up and down from day to day.
+export function weightLine(entries) {
+  if (entries.length < 4) return null;
+  const days = entries.map(({ day }) => dayNumber(day));
+  const [middle, mean] = [average(days), average(entries.map(({ kg }) => kg))];
+  const spread = days.reduce((sum, day) => sum + (day - middle) ** 2, 0);
+  if (!spread) return null;
+  const daily = entries.reduce((sum, { kg }, index) => sum + (days[index] - middle) * (kg - mean), 0) / spread;
+  const off = Math.sqrt(entries.reduce((sum, { kg }, index) => sum + (kg - mean - daily * (days[index] - middle)) ** 2, 0) / (entries.length - 2));
+  // A few weigh-ins that happen to line up don't prove that a body never holds water.
+  return { daily, mean, span: Math.max(...days) - Math.min(...days), wobble: Math.max(off, 0.2 + 1.1 / entries.length) / Math.sqrt(spread) };
+}
 export function weightTrend(entries, unit = 'kg') {
   return entries.map(({ day, kg }) => {
     const latest = dayNumber(day);

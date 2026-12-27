@@ -504,8 +504,10 @@ function trainsAround(text) {
 }
 
 // What to keep off an injured spot when nobody named the movements.
+// Injuries people know by name, which say where it is without naming the spot, or say that it needs training around.
+const namedInjury = /\b(?:(?:tennis|golfer\S*|climber\S*) elbow|(?:runner|jumper)\S* knee|(?:bi|tri)ceps? tend\w*|frozen shoulder|rotator cuff|labr(?:um|al)|carpal tunnel|de quervain\S*|shin splints?|plantar|achilles|heel spurs?|turf toe|menisc\w*|patell\w*|[ampl]cl|it band|iliotibial|tend[io]n\w*|bursitis|impingement|sprain\w*|strain\w*)\b/i;
 const spots = [
-  [/\b(?:tennis|golfer\S*) elbow\b/i, ['elbows']], [/\b(?:ankle|foot|feet|toe|calf|shin|achilles|heel|plantar)s?\b/i, ['feet', 'impact']], [/\b(?:knee|quad)s?\b/i, ['knees', 'impact']], [/\b(?:hip|groin)s?\b/i, ['hips', 'impact']], [/\b(?:leg|hamstring)s?\b/i, ['knees', 'back', 'hips', 'impact']],
+  [/\b(?:tennis|golfer\S*|climber\S*) elbow\b/i, ['elbows']], [/\b(?:rotator cuff|biceps? tend\w*)\b/i, ['shoulders']], [/\btriceps? tend\w*/i, ['elbows']], [/\b(?:carpal tunnel|de quervain\S*)/i, ['wrists']], [/\b(?:menisc\w*|patell\w*|[ampl]cl|it band|iliotibial)\b/i, ['knees', 'impact']], [/\b(?:ankle|foot|feet|toe|calf|shin|achilles|heel|plantar)s?\b/i, ['feet', 'impact']], [/\b(?:knee|quad)s?\b/i, ['knees', 'impact']], [/\b(?:hip|groin)s?\b/i, ['hips', 'impact']], [/\b(?:leg|hamstring)s?\b/i, ['knees', 'back', 'hips', 'impact']],
   [/\bback\b/i, ['back', 'impact']], [/\b(?:shoulder|chest|rib)s?\b/i, ['shoulders']], [/\belbows?\b/i, ['elbows']], [/\bwrists?\b/i, ['wrists']], [/\b(?:hand|finger|thumb|forearm)s?\b/i, ['wrists', 'elbows']], [/\bneck\b/i, ['shoulders', 'back']], [/\barms?\b/i, ['shoulders', 'back', 'elbows', 'wrists']],
 ];
 // What was saved in the log about healed injuries.
@@ -623,6 +625,10 @@ export function changeCoaching(state, name, args) {
       // A sore elbow is enough to know what to leave out.
       const around = kind === 'movement' && !blockedGroups.length ? groupsAround({ area: args.area, text }) : blockedGroups;
       if (kind === 'movement' && !around.length) throw new Error('Nothing saved: it isn’t clear which exercises to leave out. Add the body area, or blockedGroups with one or more of ' + groups.join(', ') + '.');
+      // Tennis elbow is something to train around, whichever kind it came in as. What healed long ago isn't.
+      const spot = kind === 'condition' && (!args.condition || args.condition === 'other') && !blockedGroups.length && namedInjury.test(text) && !pastWords.test(text) && !/\b(?:healed|recovered|no longer|gone|fine now|not? (?:pain|problems?|trouble))\b/i.test(text) && [null, 'other'].includes(readCondition(text, true) ?? null)
+        ? groupsAround({ area: args.area, text }) : [];
+      if (spot.length) return { limitIds: recordLimits(state, text.trim(), 'movement', spot, null, args.area), savedAs: 'movement', next: 'Exercises that load it are left out until they clear it. Say which kind, ask what else bothers it, and suggest a physio if it isn’t getting better.' };
       // Being ill for a few days is time off, not something to train around for good.
       const ill = ['health', 'condition'].includes(kind) && !args.condition ? illnessIn(text) : null;
       if (ill && state.log) return ill === 'cold' ? { limitIds: [], notSaved: 'A cold isn’t saved as a condition. With only a runny nose or a mild sore throat, a shorter, easier session is fine: pass energy low to get_today. With fever, a cough from the chest, or aching all over, rest: use plan_break with kind sick.' } : { limitIds: [], ...sickFor(state, ill === 'long' ? 7 : 4) };

@@ -1,5 +1,7 @@
 // Exercise names in other languages, turned into the English ones every rule here knows.
 // A bad knee has to stop Kniebeugen too, and Bankdrücken is the same lift as bench press.
+import { fullName } from './planner.js';
+
 const table = {
   'incline bench press': 'schrägbankdrücken, schraegbankdruecken, press inclinado, press de banca inclinado, développé incliné, supino inclinado, panca inclinata',
   'bulgarian split squat': 'bulgarische kniebeuge, bulgarische kniebeugen, sentadilla búlgara, sentadillas búlgaras, agachamento búlgaro, squat bulgare, fente bulgare',
@@ -44,7 +46,7 @@ export function inEnglish(name) {
   const plain = name.normalize('NFC').replace(joined, '$1 ');
   const said = [];
   const rest = plain.replace(anyWord, found => { said.push(english.get(found.toLowerCase().replace(/-/g, ' '))); return ' '; });
-  if (!said.length) return name;
+  if (!said.length) { const full = fullName(name); return full ? full[0].toUpperCase() + full.slice(1) : name; }
   const left = rest.replace(smallWords, ' ').replace(/[\s,()-]+/g, ' ').trim();
   const full = [...said.filter(part => gear.includes(part)), left, ...said.filter(part => !gear.includes(part))].filter(Boolean).join(' ').toLowerCase();
   return full[0].toUpperCase() + full.slice(1);
@@ -59,6 +61,6 @@ export function namesInEnglish(args) {
     if (named.includes(key) && Array.isArray(value)) return [key, value.map(entry => (typeof entry?.name === 'string' ? { ...namesInEnglish(entry), name: inEnglish(entry.name) } : entry))];
     if (['exercise', 'activity'].includes(key) && typeof value === 'string') return [key, inEnglish(value)];
     if (key === 'avoid' && Array.isArray(value)) return [key, value.map(entry => (typeof entry === 'string' ? inEnglish(entry) : entry))];
-    return [key, ['sessions', 'workouts', 'plan', 'practice', 'cardio', 'targetLift', 'moreLifts', 'pain'].includes(key) ? namesInEnglish(value) : value];
+    return [key, ['sessions', 'workouts', 'plan', 'practice', 'cardio', 'targetLift', 'moreLifts', 'pain', 'maxes', 'knownLifts'].includes(key) ? namesInEnglish(value) : value];
   }));
 }

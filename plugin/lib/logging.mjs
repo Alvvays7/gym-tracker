@@ -241,8 +241,15 @@ function logWorkout(state, args, now) {
   return {
     saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
     check: [...workoutChecks(entry, earlier, state.details), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
-    ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}),
+    ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}), ...(silent(entry, past, now) ? { ask: 'Nobody knows how hard these were. Ask how many more reps they had in their main lifts, and save it as repsLeft by correcting this workout with its workoutId. With plenty left, the weights go up much faster.' } : {}),
   };
+}
+
+// Three lifting sessions in a row without a word on how hard they were. Someone far too light would stay there for months.
+function silent(entry, past, now) {
+  const quiet = ({ felt, exercises }) => !felt && exercises.some(({ sets }) => sets.some(({ weight, reps }) => weight > 0 && reps)) && !exercises.some(({ sets }) => sets.some(({ repsLeft }) => repsLeft !== undefined));
+  const last = past.filter(({ exercises }) => exercises.some(({ sets }) => sets.some(({ weight, reps }) => weight > 0 && reps))).slice(-2);
+  return dayNumber(dayKey(now)) - dayNumber(entry.day) <= 2 && last.length === 2 && [...last, entry].every(quiet);
 }
 
 function foodDay(meals, day) {

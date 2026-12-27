@@ -2,7 +2,7 @@
 import { coachNow } from './clock.mjs';
 import { cycleToday } from './periods.mjs';
 import { calorieTarget, dayKey } from './planner.js';
-import { calorieDays, dayFromNumber, dayNumber } from './progress.js';
+import { calorieDays, dayFromNumber, dayNumber, weightLine } from './progress.js';
 import { date, integer, list, number, object } from './schema.mjs';
 
 export const storedNeeds = list(object({ day: date, calories: integer(600, 8000), share: number(0.5, 1.6) }, ['day', 'calories', 'share']), 0, Infinity);
@@ -27,9 +27,10 @@ export function realNeeds(state, profile, now = coachNow()) {
   // The first week of eating differently is mostly water.
   const settled = [profile.foodSince, goal?.startedOn].filter(Boolean).map(day => dayNumber(day) + 7);
   // The last week against a week some weeks earlier. Whole cycles between them keep the water before a period out of it.
-  const step = cycleToday(state, now)?.length ?? (state.details.sex === 'female' ? 28 : 21);
+  const cycles = cycleToday(state, now)?.length ?? (state.details.sex === 'female' ? 28 : null);
+  const step = cycles ?? 21;
   const room = Math.min(63, today - Math.max(0, ...settled)) - 6;
-  const between = Math.floor(room / step) * step;
+  const between = cycles ? Math.floor(room / step) * step : room;
   if (between < step) return null;
   const from = today - between - 6;
   if (state.log.breaks.some(({ kind, from: start, until }) => ['sick', 'away'].includes(kind) && dayNumber(until) >= from && dayNumber(start) < today)) return null;
@@ -38,14 +39,20 @@ export function realNeeds(state, profile, now = coachNow()) {
   const weekends = eaten.filter(({ day }) => [0, 6].includes(new Date(day + 'T12:00').getDay())).length;
   // Days that aren't logged are often the bigger ones.
   if (eaten.length < between * 0.75 || weekends < between / 7) return null;
+  const weighed = state.log.weights.filter(({ day }) => dayNumber(day) >= from && dayNumber(day) <= today);
   const week = end => state.log.weights.filter(({ day }) => dayNumber(day) <= end && dayNumber(day) > end - 7).map(({ kg }) => kg);
   const [last, first] = [week(today), week(today - between)];
   if (last.length < 3 || first.length < 3) return null;
-  const daily = (mean(last) - mean(first)) / between;
+  const line = weightLine(weighed);
+  // Without a cycle to think of, every weigh-in counts, not only the first and last week.
+  const daily = cycles ? (mean(last) - mean(first)) / between : line.daily;
+  const scatter = line.wobble * Math.sqrt(weighed.reduce((sum, { day }) => sum + (dayNumber(day) - mean(weighed.map(entry => dayNumber(entry.day)))) ** 2, 0));
+  const wobble = cycles ? scatter * Math.sqrt(1 / last.length + 1 / first.length) / between : line.wobble;
   const average = mean(eaten.map(({ calories }) => calories));
   const share = (average - daily * perKilo) / estimate;
   const used = needsShare(state);
-  if (Math.abs(share - used) < (used === 1 ? 0.06 : 0.08)) return null;
+  // Water alone can look like a few hundred kcal. Say nothing until the difference is clearly more than that.
+  if (Math.abs(share - used) < Math.max(used === 1 ? 0.06 : 0.08, 3 * wobble * perKilo / estimate)) return null;
   const facts = { averageEaten: Math.round(average), perWeekKg: Math.round(daily * 70) / 10, days: between };
   // So far off means the log is missing food or the details are wrong.
   if (share < 0.65 || share > 1.4) return { ...facts, doubtful: true, why: 'By their log they’d use about ' + fifty(share * estimate) + ' kcal a day, and the estimate is ' + fifty(estimate * used) + '. That’s too far apart to be right. Check their height, weight, and activity, and ask what isn’t logged, such as drinks, oil, and snacks.' };

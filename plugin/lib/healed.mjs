@@ -12,6 +12,9 @@ export function saveHealed(state, { since, groups }) {
   state.log.healed = [...state.log.healed, { day, since: since > day ? day : since, groups }].slice(-30);
 }
 
+// Still building up after an injury: a step at a time, however easy it feels.
+export const stillHealing = (state, name, today) => (state.log.healed ?? []).some(({ day, groups }) => day <= today && dayNumber(today) - dayNumber(day) <= 56 && !allowedMoves([{ name }], groups).allowed.length);
+
 // The latest injury that kept them off this exercise, when they haven't done it since.
 export function backFrom(state, name, lastDay, today) {
   const found = (state.log.healed ?? []).filter(({ day, groups }) => day > lastDay && day <= today && !allowedMoves([{ name }], groups).allowed.length).at(-1);

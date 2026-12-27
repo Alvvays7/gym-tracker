@@ -116,6 +116,11 @@ read as fat. A sore elbow, wrist, hip, or foot takes away only the exercises tha
 after an injury you start lighter and build back up. A lift that stays stuck is swapped for a
 similar one for a few weeks. The last weeks before a race get easier by themselves.
 
+Say how many more reps you had, and weights that are far too light jump up quickly. If time
+always runs out, the exercises you never reach come sooner. It offers to raise your max in
+programs such as 5/3/1, plans a long, a fast, and an easy day for short races such as 3 km
+or a 2 km row, and knows gym names such as OHP and RDL.
+
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can

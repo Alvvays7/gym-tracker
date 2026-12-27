@@ -163,7 +163,7 @@ test('the next set follows the one they just did', () => {
   const heavy = after(5);
   assert.ok(heavy.weight < 62.5 && heavy.nextSet && heavy.setsLeft === 2);
   assert.equal(after(9).weight, 62.5);
-  assert.equal(after(12, { repsLeft: 5 }).weight, 65);
+  assert.equal(after(12, { repsLeft: 5 }).weight, 70);
 });
 
 test('a small injury leaves the rest of the body to train, but only when they clearly ask', () => {

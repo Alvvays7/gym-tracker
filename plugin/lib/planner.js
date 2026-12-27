@@ -186,7 +186,18 @@ const cardio = {
 export const cardioKind = (name) => Object.keys(cardio).find((kind) => cardio[kind].test(name.trim())) ?? null;
 
 // "Pushups", "push-ups", and "push ups" are one exercise, and so are "bench press" and "bench presses".
-const splitName = (name) => name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell')
+// What people call lifts in the gym. "Bench" and "RDL" belong to the full name's history.
+const shortNames = [
+  [/^ohp$|^(?:(?:standing|strict|barbell) )*(?:military|strict|overhead) press$/, 'overhead press'], [/\brdls?\b/, 'romanian deadlift'], [/\bsldls?\b/, 'stiff leg deadlift'], [/^cgbp$/, 'close grip bench press'], [/^bss$/, 'bulgarian split squat'],
+  [/^((?:(?:flat|incline|decline|barbell|dumbbell|smith|smith machine|machine|paused|close grip|wide grip) )*)bench$/, '$1bench press'], [/^(incline|decline) dumbbell bench(?: press)?$|^dumbbell (incline|decline) bench(?: press)?$/, '$1$2 dumbbell press'],
+  [/^(?:barbell )?(?:(?:high|low) bar )?(?:back )?squats?$/, 'squat'], [/^(?:conventional|regular) (?:barbell )?deadlifts?$/, 'deadlift'], [/^(?:lat )?pull ?downs?$|^lat pulls?$/, 'lat pulldown'], [/\blat(?=(?:eral)? raises?\b|s? raises?\b)\w*/, 'lateral'], [/\bleg ext\b/, 'leg extension'], [/^bi curls?$/, 'biceps curl'],
+];
+export function fullName(name) {
+  const plain = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell').replace(/\bdead[\s-]+lift/g, 'deadlift').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
+  const full = shortNames.reduce((said, [pattern, long]) => said.replace(pattern, long), plain);
+  return full === plain ? null : full;
+}
+const splitName = (name) => (fullName(name) ?? name).toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell')
   .replace(/\b(push|pull|chin|sit|step|muscle)[\s-]*(ups?|downs?|overs?)\b/g, '$1 $2').replace(/\bdead[\s-]+lift/g, 'deadlift')
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const singular = (word) => (/(?:ss|sh|ch|x)es$/.test(word) ? word.slice(0, -2) : /[^s]s$/.test(word) && word.length > 2 ? word.slice(0, -1) : word);

@@ -13,10 +13,10 @@ const sessions = minimum => list(object({ name: text(60), weekday: choice(weekda
 
 export const programTools = [
   tool('save_program', 'Save the training program they follow, or one you wrote together, after they confirm it. Sessions repeat in order. Give weekday only when they train on fixed days, then for every session. '
-    + 'List a session twice if it comes twice. For sets that differ, such as 5/3/1, use setPlan: one entry per set, with percent of their max if the program uses it and more for “as many as possible”. Give max if they know it; otherwise it’s estimated from the log. Exercises with the same superset letter are done back to back. For a cycle of several weeks, list every session in order without weekdays. This replaces the whole saved program; an empty list stops following it. Weights aren’t part of it, because they are worked out each day.',
-  object({ sessions: sessions(0), once: { ...flag, description: 'True for a program with an end, such as eight weeks that change every week. List every session in order, from the one they do next. When the last one is done, the coach asks what’s next instead of starting over. For the same few sessions again and again, leave it out.' } }, ['sessions'])),
+    + 'List a session twice if it comes twice. For sets that differ, such as 5/3/1, use setPlan: one entry per set, with percent of their max if the program uses it and more for “as many as possible”. Give max if they know it; otherwise it’s estimated from the log. To raise a max later, pass only maxes, without sessions; the rest stays the same. Exercises with the same superset letter are done back to back. For a cycle of several weeks, list every session in order without weekdays. This replaces the whole saved program; an empty list stops following it. Weights aren’t part of it, because they are worked out each day.',
+  object({ sessions: sessions(0), maxes: { ...list(object({ exercise: text(80), max: number(1, 1000), unit: choice(['kg', 'lb']) }, ['exercise', 'max', 'unit']), 1, 15), description: 'New maxes for lifts in the saved program, after a yes.' }, once: { ...flag, description: 'True for a program with an end, such as eight weeks that change every week. List every session in order, from the one they do next. When the last one is done, the coach asks what’s next instead of starting over. For the same few sessions again and again, leave it out.' } })),
 ];
-export const storedProgram = list(object({ savedOn: date, sessions: sessions(1), once: flag, after: string }, ['savedOn', 'sessions']), 0, 1);
+export const storedProgram = list(object({ savedOn: date, sessions: sessions(1), once: flag, after: string, maxesOn: date }, ['savedOn', 'sessions']), 0, 1);
 
 const mondayOf = day => dayFromNumber(dayNumber(day) - weekdays.indexOf(weekdayOf(day)));
 const same = (first, second) => first.trim().toLowerCase() === second?.trim().toLowerCase();
@@ -24,6 +24,8 @@ const same = (first, second) => first.trim().toLowerCase() === second?.trim().to
 export function saveProgram(state, args, now = coachNow()) {
   const found = problem(programTools[0].inputSchema, args);
   if (found) throw new Error(found);
+  if (Boolean(args.sessions) === Boolean(args.maxes)) throw new Error('Give either sessions, for the whole program, or maxes, for new maxes only.');
+  if (args.maxes) return saveMaxes(state, args.maxes, now);
   if (args.sessions.some(({ exercises }) => exercises.some(({ max, maxUnit }) => Boolean(max) !== Boolean(maxUnit)))) throw new Error('Give max and maxUnit together.');
   const fixed = args.sessions.filter(({ weekday }) => weekday);
   if (fixed.length && fixed.length < args.sessions.length) throw new Error('Give a weekday for every session, or for none of them.');
@@ -41,6 +43,18 @@ export function saveProgram(state, args, now = coachNow()) {
   }
   if (!fixed.length && args.sessions.length) state.details.workoutDays ??= Math.min(7, args.sessions.length);
   return { saved: true, program: programSummary(state, now), workoutDays: state.details.workoutDays ?? null };
+}
+
+function saveMaxes(state, maxes, now) {
+  const program = state.log.program[0];
+  if (!program) throw new Error('No program is saved. Save it first, with every session.');
+  for (const { exercise, max, unit } of maxes) {
+    const moves = program.sessions.flatMap(({ exercises }) => exercises).filter(({ name, setPlan }) => setPlan && exerciseKey(name) === exerciseKey(exercise));
+    if (!moves.length) throw new Error(exercise + ' has no sets that go by a max in the saved program.');
+    for (const move of moves) Object.assign(move, { max, maxUnit: unit });
+  }
+  program.maxesOn = dayKey(now);
+  return { saved: true, program: programSummary(state, now) };
 }
 
 function likeness(workout, session) {
