@@ -64,6 +64,8 @@ function liftForecast(state, goal, today) {
   if (!points.length) return { goal: goal.text, by: goal.plan.by, target, verdict: 'unknown', why: 'This lift isn’t logged lately, so there’s nothing to judge yet.' };
   const best = Math.max(...points.filter(({ day }) => today - dayNumber(day) <= 42).map(({ value }) => value), points.at(-1).value);
   const now = 'about ' + one(best / wanted * 100) + '% of the way there';
+  const lifted = repSets(state.log.workouts).some(set => exerciseKey(set.exercise) === exerciseKey(exercise) && set.reps >= reps && convert(set.weight, set.unit, unit) >= weight - 0.01);
+  if (lifted) return { goal: goal.text, by: goal.plan.by, target, verdict: 'reached', why: 'They’ve lifted it. Celebrate, then ask what’s next.' };
   if (best >= wanted) return { goal: goal.text, by: goal.plan.by, target, now: 'an estimated max of ' + one(best) + ' ' + unit, verdict: 'reached', why: 'By estimate. It counts once they’ve lifted it.' };
   if (points.length < 4 || dayNumber(points.at(-1).day) - dayNumber(points[0].day) < 21) return { goal: goal.text, by: goal.plan.by, target, now, verdict: 'unknown', why: 'It takes at least four sessions over three weeks to see how fast this lift is going up.' };
   const rate = trendOf(points, today);

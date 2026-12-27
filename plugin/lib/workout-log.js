@@ -1,4 +1,5 @@
 import { dayKey, exerciseKey } from './planner.js';
+import { isAssisted } from './progress.js';
 
 const inKg = (set) => set.weight * (set.unit === 'lb' ? 0.45359237 : 1);
 export const bodyweightMoves = /\b(?:push[- ]?ups?|pull[- ]?ups?|chin[- ]?ups?|sit[- ]?ups?|dips?|planks?|crunch(?:es)?|burpees?|mountain climbers?|(?:hanging )?leg raises?|dead bugs?|bird dogs?)\b/i;
@@ -88,9 +89,11 @@ export function completedSets(workout) {
     .map(({ weight, reps, done }) => ({ exercise: name, weight, unit, reps, loggedAt: Math.min(done, endOfDay) })));
 }
 
+const load = (set) => (isAssisted(set.exercise) ? -inKg(set) : inKg(set));
+
 const topSet = (sets) => sets.reduce((best, set) => {
   if (!best) return set;
-  const difference = inKg(set) - inKg(best);
+  const difference = load(set) - load(best);
   return difference > 0.01 || (Math.abs(difference) <= 0.01 && set.reps > best.reps) ? set : best;
 }, null);
 
@@ -101,7 +104,7 @@ export function improvements(completed, earlierSets) {
     const now = topSet(completed.filter((set) => set.exercise === name));
     const before = topSet(lastSets(earlierSets, name));
     if (!before) return [];
-    const difference = inKg(now) - inKg(before);
+    const difference = load(now) - load(before);
     if (difference > 0.01) {
       const from = before.weight === 0 ? 'bodyweight' : before.weight + (before.unit === now.unit ? '' : ' ' + before.unit);
       return [name + ' (' + from + ' → ' + now.weight + ' ' + now.unit + ')'];

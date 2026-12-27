@@ -34,6 +34,9 @@ export function localDate(day) {
 const loggedDay = (set) => dayKey(new Date(set.loggedAt));
 
 // Epley estimate, so 60 kg x 10 and 65 kg x 6 can share one line.
+// On an assisted machine the weight is help, so less of it is harder.
+export const isAssisted = name => /\bassist/i.test(name);
+
 export const estimatedMax = ({ weight, reps }) => (reps === 1 ? weight : weight * (1 + reps / 30));
 
 export function strengthHistory(sets) {

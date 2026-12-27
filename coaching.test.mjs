@@ -8,6 +8,7 @@ import { getForecast } from './plugin/lib/forecast.mjs';
 import { changeLog, emptyLog, logContext, validLog } from './plugin/lib/logging.mjs';
 import { getMealIdeas } from './plugin/lib/meal-ideas.mjs';
 import { saveProgram } from './plugin/lib/program.mjs';
+import { getProgress } from './plugin/lib/progress-report.mjs';
 import { dayFromNumber, dayNumber } from './plugin/lib/progress.js';
 import { getToday, getWeek, getWeight } from './plugin/lib/training.mjs';
 import { getReview } from './plugin/lib/weekly.mjs';
@@ -250,4 +251,31 @@ test('meal ideas fit what’s left, with food they already eat', () => {
   changeCoaching(state, 'report_limit', { text: 'I have an eating disorder', kind: 'health' });
   assert.ok(!/\d{3}/.test(JSON.stringify(getMealIdeas(state, {}, at(0)).meals.map(({ label }) => label))));
   assert.equal(getMealIdeas(state, {}, at(0)).left, undefined);
+});
+
+test('on an assisted machine, lighter means more help and progress means less', () => {
+  const state = person();
+  const pull = (day, weight, reps = [12, 12, 12]) => log(state, day, [lift('Assisted pull-up', weight, reps)]);
+  const next = (day, more) => getWeight(state, { exercises: [{ name: 'Assisted pull-up' }], ...more }, at(day)).exercises[0];
+  pull(-9, 40);
+  assert.match(pull(-6, 35).improved[0], /40 → 35/);
+  assert.deepEqual(pull(-3, 40).improved, []);
+  pull(-1, 30);
+  assert.deepEqual([next(0).weight, next(0).change, next(0).warmUp], [27.5, 'up', undefined]);
+  assert.ok(next(0, { energy: 'low' }).weight > 30);
+  assert.ok(next(40).weight > 30);
+  const [now] = getProgress(state, {}, at(0)).lifts;
+  assert.deepEqual([now.trend, now.change], ['up', '10 kg less help']);
+  // Steadily needing less help for weeks isn't being stuck.
+  const steady = person();
+  [50, 47.5, 45, 42.5, 40].forEach((weight, index) => log(steady, -30 + index * 7, [lift('Assisted pull-up', weight, [12, 12, 12])]));
+  assert.equal(getWeight(steady, { exercises: [{ name: 'Assisted pull-up' }] }, at(0)).exercises[0].stuckSince, undefined);
+});
+
+test('a target that was really lifted counts as reached', () => {
+  const state = person({ targetLift: { exercise: 'Bench press', weight: 100, unit: 'kg' } });
+  log(state, -3, [lift('Bench press', 95, [3])]);
+  assert.match(getForecast(state, at(0))[0].why, /By estimate/);
+  log(state, -1, [lift('Bench press', 100, [1])]);
+  assert.match(getForecast(state, at(0))[0].why, /lifted it/);
 });

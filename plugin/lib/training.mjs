@@ -7,7 +7,7 @@ import { currentKit, fitEquipment } from './equipment.mjs';
 import { painPatterns, patternFor } from './pain.mjs';
 import { allowedMoves, dayKey, exerciseKey, plannedMoves, planToday, startOfWeek } from './planner.js';
 import { programSession, weekdayOf } from './program.mjs';
-import { convert, dayFromNumber, dayNumber, estimatedMax } from './progress.js';
+import { convert, dayFromNumber, dayNumber, estimatedMax, isAssisted } from './progress.js';
 import { choice, flag, integer, list, number, object, problem, text, tool } from './schema.mjs';
 import { bodyweightMoves } from './workout-log.js';
 
@@ -147,11 +147,12 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = new Date(),
   const key = exerciseKey(name);
   const pain = state.log.pain.filter(({ day, exercise }) => exercise && exerciseKey(exercise) === key && day >= last.day && daysBetween(day, today) <= 42).at(-1);
   // Bad days count as practice only when the weight was close to normal.
-  const practised = lifts.filter(session => session.weight >= weight * 0.9).at(-1);
+  const assisted = isAssisted(name);
+  const practised = lifts.filter(session => (assisted ? session.weight <= weight * 1.1 : session.weight >= weight * 0.9)).at(-1);
   const away = daysBetween(practised.day, today);
   const easyWeeks = state.log.breaks.filter(({ kind }) => kind === 'easy');
   // Fresh from an easy week, they get a real try at the old weight before anything drops.
-  const stuck = easyWeeks.some(({ from, until }) => from > base.day && until < today) ? null : plateau(normal, easyWeeks);
+  const stuck = easyWeeks.some(({ from, until }) => from > base.day && until < today) ? null : plateau(assisted ? normal.map(session => ({ ...session, weight: -session.weight })) : normal, easyWeeks);
   const pattern = patternFor(painPatterns(state, now), name);
 
   const result = (change, next, aim, why, extra = {}) => ({
@@ -159,6 +160,7 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = new Date(),
   });
   const drop = (factor, aim, why, extra) => {
     if (!weight) return result('down', 0, Math.max(1, Math.floor(worst * factor)), why, extra);
+    if (assisted) return result('down', tidy(Math.ceil(weight / factor / step - 1e-9) * step), aim, why + ' On this machine, lighter means more help.', extra);
     const next = lighter(name, weight, unit, factor);
     return next < weight ? result('down', next, aim, why, extra) : result('same', weight, Math.max(1, Math.floor(worst * factor)), why + ' That’s already the lightest, so do fewer reps instead.', extra);
   };
@@ -173,6 +175,7 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = new Date(),
   if (careful(state)) return result('same', weight, Math.min(worst, high), recap + '. Weights don’t go up while a pregnancy or heart condition is saved. Follow the care team’s advice.');
   // Asked for clearly more reps than they do now, so work back from their best set.
   if (asked && weight && best < low - 2) {
+    if (assisted) return drop(0.85, low, recap + '. Lighter, to fit ' + low + ' to ' + high + ' reps.');
     const estimate = lighter(name, weight, unit, estimatedMax({ weight, reps: best }) / (1 + (low + 2) / 30) / weight);
     return result('down', estimate, low, recap + '. Lighter, to fit ' + low + ' to ' + high + ' reps.');
   }
@@ -186,7 +189,7 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = new Date(),
   }
   if (!weight) return result('up', 0, best + 1, recap + '. Aim for one more rep in at least one set.');
 
-  if (/\bassist/i.test(name)) {
+  if (assisted) {
     // On an assisted machine, less weight is harder.
     if (worst >= high && weight > step) return result('up', tidy(weight - step), low, recap + '. Every set reached ' + high + ', so use ' + step + ' ' + unit + ' less help.');
     return result('same', weight, Math.min(worst + 1, high), recap + '. Same help until every set reaches ' + high + '.');
@@ -295,7 +298,7 @@ function setLoads(state, name, { setPlan, max, maxUnit, now = new Date() }, load
 
 // Lighter sets before a heavy one. The first lift gets all of them, and later ones only the last two.
 function warmUpFor(name, heaviest, first, unit, kit, short) {
-  if (!first || !isMain(name)) return [];
+  if (!first || !isMain(name) || isAssisted(name)) return [];
   if (!barbell(name)) return heaviest >= (unit === 'kg' ? 15 : 35) && !short ? [{ weight: lighter(name, first, unit, 0.6), reps: 8 }].filter(({ weight }) => weight < first) : [];
   const bar = barOf(kit, unit);
   if (first < bar * 1.5) return first > bar && !short ? [{ weight: bar, reps: 10 }] : [];

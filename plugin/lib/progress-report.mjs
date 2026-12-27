@@ -5,7 +5,7 @@ import { getForecast } from './forecast.mjs';
 import { describeSet, repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
 import { calorieTarget, dayKey, exerciseKey, proteinTarget } from './planner.js';
-import { between, calorieAverage, calorieDays, dayFromNumber, dayNumber, strengthHistory, weightTrend } from './progress.js';
+import { between, calorieAverage, calorieDays, convert, dayFromNumber, dayNumber, isAssisted, strengthHistory, weightTrend } from './progress.js';
 import { integer, object, problem, text, tool } from './schema.mjs';
 
 export const progressTools = [
@@ -21,6 +21,10 @@ function thenAndNow({ name, unit, points }) {
   const first = points[0];
   const now = points.at(-1);
   const best = points.reduce((top, point) => (point.value > top.value ? point : top));
+  if (isAssisted(name) && unit !== 'reps') {
+    const less = one(convert(first.set.weight, first.set.unit, now.set.unit) - now.set.weight);
+    return { exercise: name, sessions: points.length, from: setOn(first), now: setOn(now), trend: less ? (less > 0 ? 'up' : 'down') : 'steady', change: less ? Math.abs(less) + ' ' + now.set.unit + (less > 0 ? ' less help' : ' more help') : 'same help' };
+  }
   const change = now.value - first.value;
   return {
     exercise: name, sessions: points.length, from: setOn(first), now: setOn(now), ...(best !== now && best !== first ? { best: setOn(best) } : {}),
