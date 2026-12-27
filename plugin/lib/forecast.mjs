@@ -1,5 +1,6 @@
 import { cardioHistory, cardioStep, clock, isOffDay } from './cardio.mjs';
 import { hidesNumbers, liveGoals } from './coaching.mjs';
+import { resultsOf } from './results.mjs';
 import { repSets } from './logging.mjs';
 import { dayKey, exerciseKey } from './planner.js';
 import { convert, dayFromNumber, dayNumber, estimatedMax, strengthHistory, weightTrend } from './progress.js';
@@ -47,6 +48,7 @@ function cardioForecast(state, goal, today) {
     if (distanceKm && minutes && !(Math.min(...paced) <= minutes * 60)) {
       return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' km' + (paced.length ? ', at a pace of about ' + clock(Math.min(...paced)) + ' for the full distance' : ''), verdict: 'distance reached', why: 'The distance is there. The time is what’s left, and there’s no reliable way to predict it yet.' };
     }
+    if (longest < wanted) return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' ' + unit, verdict: 'ready', why: 'That’s enough training to do the full distance on the day.' };
     return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' ' + unit, verdict: 'reached' };
   }
   let weeks = 0;
@@ -66,7 +68,7 @@ function liftForecast(state, goal, today) {
   const now = 'about ' + one(best / wanted * 100) + '% of the way there';
   const lifted = repSets(state.log.workouts).some(set => exerciseKey(set.exercise) === exerciseKey(exercise) && set.reps >= reps && convert(set.weight, set.unit, unit) >= weight - 0.01);
   if (lifted) return { goal: goal.text, by: goal.plan.by, target, verdict: 'reached', why: 'They’ve lifted it. Celebrate, then ask what’s next.' };
-  if (best >= wanted) return { goal: goal.text, by: goal.plan.by, target, now: 'an estimated max of ' + one(best) + ' ' + unit, verdict: 'reached', why: 'By estimate. It counts once they’ve lifted it.' };
+  if (best >= wanted) return { goal: goal.text, by: goal.plan.by, target, now: 'an estimated max of ' + one(best) + ' ' + unit, verdict: 'within reach', why: 'By estimate. It counts once they’ve lifted it.' };
   if (points.length < 4 || dayNumber(points.at(-1).day) - dayNumber(points[0].day) < 21) return { goal: goal.text, by: goal.plan.by, target, now, verdict: 'unknown', why: 'It takes at least four sessions over three weeks to see how fast this lift is going up.' };
   const rate = trendOf(points, today);
   if (rate <= wanted * 0.0005) return { goal: goal.text, by: goal.plan.by, target, now, verdict: 'not moving', why: 'This lift hasn’t gone up lately, so at this pace it won’t get there. Something in the training, food, or sleep has to change.' };
@@ -104,13 +106,40 @@ function weightForecast(state, goal, today) {
   return result.verdict === 'too soon' ? { ...result, verdict: 'behind', why: 'The date is possible at a healthy pace, but the last four weeks were slower than that.' } : result;
 }
 
+// The person's own measure, such as fingertips to floor.
+function resultForecast(state, goal, today) {
+  const { name, unit, target, lessIsBetter } = goal.plan.measure;
+  if (target === undefined) return null;
+  const sign = lessIsBetter ? -1 : 1;
+  const points = resultsOf(state, goal).map(entry => ({ ...entry, value: entry.value * sign }));
+  const base = { goal: goal.text, by: goal.plan.by, target: name + ' ' + target + ' ' + unit };
+  if (!points.length) return { ...base, verdict: 'unknown', why: 'Nothing is measured yet. Measure it once now, then every week or two.' };
+  const now = points.at(-1).value;
+  const gap = target * sign - now;
+  const shown = one(now * sign) + ' ' + unit;
+  if (gap <= 0) return { ...base, now: shown, verdict: 'reached' };
+  const recent = points.filter(({ day }) => today - dayNumber(day) <= 84);
+  if (recent.length < 3 || dayNumber(recent.at(-1).day) - dayNumber(recent[0].day) < 14) return { ...base, now: shown, verdict: 'unknown', why: 'It takes at least three measurements over two weeks to see a trend.' };
+  const rate = trendOf(recent, today);
+  if (rate <= gap * 0.005) return { ...base, now: shown, verdict: 'not moving', why: 'It hasn’t improved lately. Change the practice, or do it more often.' };
+  return answer(goal, today, gap / rate * 1.25, { target: base.target, now: shown, why: 'Improving by about ' + one(rate) + ' ' + unit + ' a week. Progress slows with time, and that’s allowed for.' });
+}
+
 // Whether each number in the live goals is realistic by its date, from what's actually logged.
-export function getForecast(state, now = new Date()) {
+const forecastsFor = (state, now) => {
   const today = dayNumber(dayKey(now));
   const quiet = hidesNumbers(state);
-  return liveGoals(state).flatMap(goal => [
+  return liveGoals(state).map(goal => ({ goal, forecasts: [
     goal.plan.cardio && cardioForecast(state, goal, today),
     goal.plan.targetLift && liftForecast(state, goal, today),
     goal.plan.targetWeight && !quiet && weightForecast(state, goal, today),
-  ]).filter(Boolean);
-}
+    goal.plan.measure && resultForecast(state, goal, today),
+  ].filter(Boolean) }));
+};
+export const getForecast = (state, now = new Date()) => forecastsFor(state, now).flatMap(({ forecasts }) => forecasts);
+
+// Goals that are done or whose date has gone by, so the coach can celebrate or ask how it went.
+export const goalsToClose = (state, now = new Date()) => forecastsFor(state, now).flatMap(({ goal, forecasts }) => {
+  if (forecasts.length && forecasts.every(({ verdict }) => verdict === 'reached')) return [{ goalId: goal.id, text: goal.text, why: 'reached' }];
+  return goal.plan.by && goal.plan.by < dayKey(now) ? [{ goalId: goal.id, text: goal.text, why: goal.plan.event ? 'the event was on ' + goal.plan.by : 'the date was ' + goal.plan.by }] : [];
+});

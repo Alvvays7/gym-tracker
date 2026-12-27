@@ -1,9 +1,8 @@
 import { breakOn, isOff } from './breaks.mjs';
 import { dayKey, exerciseKey } from './planner.js';
-import { dayFromNumber, dayNumber } from './progress.js';
+import { dayFromNumber, dayNumber, weekdayOf, weekdays } from './progress.js';
 import { choice, date, flag, integer, list, number, object, problem, text, tool } from './schema.mjs';
 
-const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const oneSet = object({ reps: integer(1, 50), percent: number(20, 110), more: flag }, ['reps']);
 const exercise = object({
   setPlan: list(oneSet, 1, 10), max: number(1, 1000), maxUnit: choice(['kg', 'lb']), superset: text(10),
@@ -18,7 +17,6 @@ export const programTools = [
 ];
 export const storedProgram = list(object({ savedOn: date, sessions: sessions(1) }, ['savedOn', 'sessions']), 0, 1);
 
-export const weekdayOf = day => weekdays[(dayNumber(day) + 3) % 7];
 const mondayOf = day => dayFromNumber(dayNumber(day) - weekdays.indexOf(weekdayOf(day)));
 const same = (first, second) => first.trim().toLowerCase() === second?.trim().toLowerCase();
 
@@ -34,8 +32,11 @@ export function saveProgram(state, args, now = new Date()) {
     sessions: [...args.sessions].sort((first, second) => weekdays.indexOf(first.weekday) - weekdays.indexOf(second.weekday))
       .map(session => ({ ...session, exercises: session.exercises.map(move => (move.reps ? { ...move, reps: [Math.min(...move.reps), Math.max(...move.reps)] } : move)) })),
   }] : [];
-  if (fixed.length) state.details.workoutDays = fixed.length;
-  else if (args.sessions.length) state.details.workoutDays ??= Math.min(7, args.sessions.length);
+  if (fixed.length) {
+    state.details.workoutDays = fixed.length;
+    if (state.details.trainingDays) state.details.trainingDays = fixed.map(({ weekday }) => weekday);
+  }
+  if (!fixed.length && args.sessions.length) state.details.workoutDays ??= Math.min(7, args.sessions.length);
   return { saved: true, program: programSummary(state, now), workoutDays: state.details.workoutDays ?? null };
 }
 

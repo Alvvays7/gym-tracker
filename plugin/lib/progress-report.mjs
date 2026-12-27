@@ -4,6 +4,9 @@ import { coachProfile, coachingContext, liveGoals, hidesNumbers, hiddenNumbers }
 import { getForecast } from './forecast.mjs';
 import { describeSet, repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
+import { gymOnly } from './schedule.mjs';
+import { allRecords } from './records.mjs';
+import { resultChanges } from './results.mjs';
 import { calorieTarget, dayKey, exerciseKey, proteinTarget } from './planner.js';
 import { between, calorieAverage, calorieDays, convert, dayFromNumber, dayNumber, isAssisted, strengthHistory, weightTrend } from './progress.js';
 import { integer, object, problem, text, tool } from './schema.mjs';
@@ -86,6 +89,7 @@ export function getProgress(state, args, now = new Date()) {
       daysWithFullCalories: eaten.days, averageCalories: eaten.days ? Math.round(eaten.average) : null, targetCalories: calorieTarget(profile)?.calories ?? null,
       averageProtein: protein.length ? Math.round(protein.reduce((sum, value) => sum + value, 0) / protein.length) : null, targetProtein: limits.foodHold ? null : proteinTarget(profile),
     } : null,
+    records: allRecords(state, workouts), results: resultChanges(state, start, today), finishedGoals: state.goals.filter(({ finished }) => finished).map(({ text: words, startedOn, finished }) => ({ text: words, startedOn, ...finished })),
     measurements: measurementChanges(state, start, today), neglected: neglectedAreas(state, limits.blockedGroups, now),
     habits: (plan?.habits ?? []).map(label => ({ label, days: goalTicks.filter(tick => tick.kind === 'habit' && tick.label === label).length })),
     milestonesDone: goalTicks.filter(({ kind }) => kind === 'milestone').map(({ label, day }) => ({ label, day })),

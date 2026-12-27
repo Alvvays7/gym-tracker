@@ -12,6 +12,8 @@ import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, p
 import { logMeasurement, measurementChanges, measurementTools, storedMeasurements } from './measurements.mjs';
 import { painPatterns } from './pain.mjs';
 import { productFood, productTools, saveProduct, storedProducts } from './products.mjs';
+import { newRecords } from './records.mjs';
+import { logResult, resultTools, storedResults } from './results.mjs';
 import { bodyweightMoves, improvements, lastSets } from './workout-log.js';
 
 const units = ['kg', 'lb'];
@@ -48,11 +50,11 @@ export const loggingTools = [
   tool('check_off', 'Mark habits or milestones from the current goal as done, using their saved wording. Use done: false to untick.',
     object({ habits: list(string, 1, 3), milestones: list(string, 1, 3), day: date, done: flag })),
   tool('get_log', 'Look up saved entries, newest first, when the recent ones in the coaching context aren’t enough.',
-    object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits', 'checkIns', 'measurements']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
-  tool('delete_entry', 'Delete one logged workout, meal, body weight, measurement, pain report, or saved product by ID when the user asks.', object({ id: string }, ['id']), true),
+    object({ kind: choice(['workouts', 'meals', 'weights', 'pain', 'habits', 'checkIns', 'measurements', 'results']), from: date, to: date, exercise: text(80), limit: integer(1, 100) }, ['kind'])),
+  tool('delete_entry', 'Delete one logged workout, meal, body weight, measurement, result, pain report, or saved product by ID when the user asks.', object({ id: string }, ['id']), true),
 ];
 loggingTools.find(({ name }) => name === 'get_log').annotations.readOnlyHint = true;
-loggingTools.push(productTools.find(({ name }) => name === 'save_product'), ...measurementTools);
+loggingTools.push(productTools.find(({ name }) => name === 'save_product'), ...measurementTools, ...resultTools);
 
 const storedSet = object({
   weight: orNull(setFields.weight), reps: setFields.reps, seconds: setFields.seconds, distanceKm: setFields.distanceKm, repsLeft: setFields.repsLeft,
@@ -68,8 +70,8 @@ const stored = {
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
 };
 
-export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [] });
-const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements }, Object.keys(emptyLog()));
+export const emptyLog = () => ({ workouts: [], meals: [], weights: [], pain: [], ticks: [], checkIns: [], products: [], equipment: [], program: [], breaks: [], measurements: [], results: [] });
+const storedLog = object({ ...Object.fromEntries(Object.entries(stored).map(([key, entry]) => [key, list(entry, 0, Infinity)])), products: storedProducts, equipment: storedEquipment, program: storedProgram, breaks: storedBreaks, measurements: storedMeasurements, results: storedResults }, Object.keys(emptyLog()));
 export const validLog = log => !problem(storedLog, log, 'log');
 
 const byDay = (first, second) => first.day.localeCompare(second.day);
@@ -184,10 +186,11 @@ function logWorkout(state, args, now) {
 
   const past = workouts.filter(workout => workout.day < day);
   const earlier = repSets(past);
+  const records = newRecords(state, entry, past);
   const { limits, notices } = coachingContext(state);
   const avoided = entry.exercises.filter(({ name }) => groupsFor(name).some(group => limits.blockedGroups.includes(group))).map(({ name }) => name);
   return {
-    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry]), earlier), ...cardioImprovements(state, entry, past)],
+    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry]), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}),
     check: [...workoutChecks(entry, earlier), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(pain ? { painPatterns: painPatterns(state, now) } : {}),
   };
@@ -345,7 +348,7 @@ function checkOff(state, { habits = [], milestones = [], day, done = true }, now
 
 function deleteEntry(state, { id }) {
   const { log } = state;
-  const kind = ['workouts', 'meals', 'weights', 'pain', 'products', 'measurements'].find(key => log[key].some(entry => entry.id === id));
+  const kind = ['workouts', 'meals', 'weights', 'pain', 'products', 'measurements', 'results'].find(key => log[key].some(entry => entry.id === id));
   if (!kind) return { deleted: false };
   const entry = log[kind].find(item => item.id === id);
   log[kind] = log[kind].filter(item => item !== entry);
@@ -358,7 +361,7 @@ export function changeLog(state, name, args, now = new Date()) {
   const schema = loggingTools.find(tool => tool.name === name).inputSchema;
   const found = problem(schema, args);
   if (found) throw new Error(found);
-  return { log_workout: logWorkout, log_meal: logMeal, log_weight: logWeight, check_off: checkOff, delete_entry: deleteEntry, save_product: saveProduct, log_measurement: logMeasurement }[name](state, args, now);
+  return { log_workout: logWorkout, log_meal: logMeal, log_weight: logWeight, check_off: checkOff, delete_entry: deleteEntry, save_product: saveProduct, log_measurement: logMeasurement, log_result: logResult }[name](state, args, now);
 }
 
 export function readLog(state, args) {

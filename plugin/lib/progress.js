@@ -24,6 +24,9 @@ export function dayNumber(key) {
   return counted.get(key);
 }
 
+export const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const weekdayOf = (day) => weekdays[(dayNumber(day) + 3) % 7];
+
 export const dayFromNumber = (number) => new Date(number * dayLength).toISOString().slice(0, 10);
 
 export function localDate(day) {

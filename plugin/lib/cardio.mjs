@@ -2,12 +2,13 @@ import { coachingContext, coachProfile } from './coaching.mjs';
 import { painPatterns, patternFor } from './pain.mjs';
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
 import { dayNumber } from './progress.js';
+import { sportNamed } from './schedule.mjs';
 
 // A short or exhausted session still counts as training, but it says nothing about strength or fitness.
 export const isOffDay = workout => Boolean(workout.shortened) || workout.energy === 'low' || workout.sleepHours < 5;
 export const isTired = ({ sleepHours, energy }) => energy === 'low' || sleepHours < 5;
 // Why today should be lighter, in the words that start the sentence.
-export const easeReason = how => (how.ease === 'easy' ? 'An easy week' : how.ease === 'back' ? 'Coming back after being sick' : isTired(how) ? 'A tired day' : null);
+export const easeReason = how => (how.ease === 'easy' ? 'An easy week' : how.ease === 'back' ? 'Coming back after being sick' : how.ease === 'taper' ? 'The event is close' : how.ease === 'after' ? 'Recovering from the event' : isTired(how) ? 'A tired day' : null);
 
 const sum = values => values.reduce((all, value) => all + value, 0);
 const hundredths = value => Math.round(value * 100) / 100;
@@ -22,7 +23,7 @@ export const cardioStep = name => kindOf(name).step;
 // The goal can be any activity, such as skipping rope or football.
 export const isCardio = (state, name) => {
   const target = coachProfile(state).plan?.cardio;
-  return Boolean(cardioKind(name)) || Boolean(target && exerciseKey(target.activity) === exerciseKey(name));
+  return Boolean(cardioKind(name)) || Boolean(target && exerciseKey(target.activity) === exerciseKey(name)) || Boolean(sportNamed(state, name));
 };
 
 export function clock(seconds) {

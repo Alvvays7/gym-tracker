@@ -51,6 +51,30 @@ export function habitHistory(progress) {
 }
 
 // Plans come from the AI, the built-in questions, or the form. All of them pass through these limits.
+// Practice for goals that lifting and cardio don't cover, such as a handstand or touching their toes.
+function readPractice(practice) {
+  const moves = (Array.isArray(practice?.moves) ? practice.moves : []).flatMap((move) => {
+    const name = words(move?.name, 80);
+    if (!name) return [];
+    const pair = Array.isArray(move.reps) && move.reps.length ? move.reps.map((count) => Math.round(between(count, 1, 100, 10))) : null;
+    const seconds = between(move.seconds, 3, 1800, null);
+    return [{
+      name, sets: Math.round(between(move.sets, 1, 10, 2)), ...(seconds || !pair ? { seconds: Math.round(seconds ?? 30) } : { reps: [Math.min(...pair), Math.max(...pair)] }),
+      ...(move.perSide === true ? { perSide: true } : {}),
+    }];
+  }).slice(0, 10);
+  if (!moves.length) return null;
+  return { days: Math.round(between(practice.days, 1, 7, 3)), moves, ...(practice.first === true ? { first: true } : {}), ...(practice.only === true ? { only: true } : {}) };
+}
+
+// A number of their own, such as how far their fingertips are from the floor.
+function readMeasure(measure) {
+  const name = words(measure?.name, 60);
+  const unit = words(measure?.unit, 20);
+  const target = between(measure?.target, -100_000, 100_000, null);
+  return name && unit ? { name, unit, ...(target === null ? {} : { target }), ...(measure.lessIsBetter === true ? { lessIsBetter: true } : {}) } : null;
+}
+
 export function readPlan(raw, base = defaultPlan) {
   const plan = raw && typeof raw === 'object' ? raw : {};
   const [low, high] = Array.isArray(plan.reps) ? plan.reps : [];
@@ -76,6 +100,8 @@ export function readPlan(raw, base = defaultPlan) {
     reps: Math.round(between(plan.targetLift.reps, 1, 30, 1)),
   } : null;
   const targetWeight = between(plan.targetWeight, 30, 300, null);
+  const practice = readPractice(plan.practice);
+  const measure = readMeasure(plan.measure);
   return {
     reason: words(plan.reason, 300) || base.reason,
     calories: Math.round(between(plan.calories, -20, 15, base.calories) / 5) * 5,
@@ -93,6 +119,9 @@ export function readPlan(raw, base = defaultPlan) {
     ...(cardio ? { cardio } : {}),
     ...(targetLift ? { targetLift } : {}),
     ...(targetWeight ? { targetWeight } : {}),
+    ...(practice ? { practice } : {}),
+    ...(measure ? { measure } : {}),
+    ...(plan.event === true && by ? { event: true } : {}),
   };
 }
 

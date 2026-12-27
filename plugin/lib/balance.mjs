@@ -1,5 +1,6 @@
 import { cardioKind, dayKey } from './planner.js';
 import { dayNumber } from './progress.js';
+import { gymOnly, sportNamed } from './schedule.mjs';
 
 // The parts that need direct work. Shoulders and arms get plenty from pressing and pulling.
 const areas = {
@@ -16,7 +17,7 @@ export const ideasFor = area => areas[area].ideas;
 // Areas with next to no work in four weeks, while others got plenty.
 export function neglectedAreas(state, blockedGroups, now = new Date()) {
   const today = dayNumber(dayKey(now));
-  const workouts = state.log.workouts.filter(({ day }) => today - dayNumber(day) < 28 && today >= dayNumber(day));
+  const workouts = gymOnly(state).log.workouts.filter(({ day }) => today - dayNumber(day) < 28 && today >= dayNumber(day));
   const days = [...new Set(workouts.map(({ day }) => day))];
   if (days.length < 6 || today - dayNumber(days[0]) < 20) return [];
   const sets = Object.fromEntries(Object.keys(areas).map(area => [area, 0]));
@@ -35,6 +36,10 @@ export function neglectedAreas(state, blockedGroups, now = new Date()) {
     if (found.length || others.test(name)) known += done.length;
     for (const area of found) sets[area] += done.length;
   }
+  // A match works the legs as well.
+  const played = state.log.workouts.filter(({ day }) => today - dayNumber(day) < 28).flatMap(({ exercises }) => exercises).filter(({ name }) => sportNamed(state, name)?.legs).length;
+  sets['front of the legs'] += played * 3;
+  sets['back of the legs'] += played * 3;
   // With many names in another language, a missing area may just be one it can't read.
   if (all < 24 || known < all * 0.8) return [];
   const most = Math.max(...Object.values(sets), all / 4);

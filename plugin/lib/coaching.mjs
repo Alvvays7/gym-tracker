@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, dayKey, isUnderweight, movementGroups, proteinTarget } from './planner.js';
-import { bodyAreas, choice, flag, integer, list, isRecord as record, number, object, string, tool } from './schema.mjs';
+import { bodyAreas, choice, flag, integer, list, isRecord as record, number, object, problem, string, text, tool } from './schema.mjs';
+import { weekdays } from './progress.js';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
 const groups = Object.keys(movementGroups);
@@ -12,6 +13,13 @@ const careTypes = [null, 'young', 'medical', 'eating'];
 const detailFields = {
   age: integer(1, 120), height: number(30, 300), weight: number(1, 750),
   sex: choice(['female', 'male']), activity: choice(Object.keys(activities)), workoutDays: integer(1, 7),
+};
+const sport = object({ name: text(60), weekdays: list(choice(weekdays), 1, 7), minutes: integer(5, 600), hard: flag, legs: flag }, ['name', 'weekdays', 'hard', 'legs']);
+// These are only asked about when they come up, and saving one replaces the whole list. An empty list removes it.
+const listFields = {
+  trainingDays: { ...list(choice(weekdays), 0, 7), description: 'The weekdays they can train, only if they named days.' },
+  avoid: { ...list(text(80), 0, 30), description: 'Exercises they never want, such as leg press. For pain or injuries use report_limit instead.' },
+  sports: { ...list(sport, 0, 8), description: 'Regular matches, team training, or classes next to the gym. hard means it tires them out, and legs means it works the legs. Log them under the same name.' },
 };
 const planFields = {
   reason: { type: 'string' }, calories: { type: 'number' }, protein: { type: 'number' }, sets: { type: 'number' },
@@ -24,14 +32,24 @@ const planFields = {
   targetLift: { type: ['object', 'null'], description: 'For goals like benching 100 kg. reps is 1 unless they say otherwise.',
     properties: { exercise: string, weight: { type: 'number' }, unit: choice(['kg', 'lb']), reps: { type: 'number' } }, required: ['exercise', 'weight', 'unit'] },
   targetWeight: { type: ['number', 'null'], description: 'The body weight they want to reach, in kg.' },
+  practice: { type: ['object', 'null'], description: 'Exercises you choose for a goal that lifting or cardio doesn’t cover, such as a handstand, touching their toes, posture, or jumping higher. days is weekly. Give each move seconds for holds, or reps. first does it before lifting, for skills and jumps. only means no gym sessions at all.',
+    properties: {
+      days: { type: 'number' }, first: flag, only: flag,
+      moves: { type: 'array', items: { type: 'object', properties: { name: string, sets: { type: 'number' }, seconds: { type: 'number' }, reps: { type: 'array', items: { type: 'number' } }, perSide: flag }, required: ['name'] } },
+    }, required: ['moves'] },
+  measure: { type: ['object', 'null'], description: 'A number that shows progress when lifts, distance, and body weight don’t, such as fingertips to floor in cm with target 0 and lessIsBetter. Save new ones with log_result.',
+    properties: { name: string, unit: string, target: { type: 'number' }, lessIsBetter: flag }, required: ['name', 'unit'] },
+  event: { type: 'boolean', description: 'True when by is a race, match, or competition. Training then gets lighter before it and stops on the day.' },
 };
 
 export const coachingTools = [
-  tool('save_details', 'Save details the user gave. Height is in cm, weight is in kg, and workoutDays is weekly.', object(detailFields)),
+  tool('save_details', 'Save details the user gave. Height is in cm, weight is in kg, and workoutDays is weekly gym or goal sessions, without sports. Saving a list replaces it.', object({ ...detailFields, ...listFields })),
   tool('save_goal', 'After the user approves the goal and plan, save their own words in text. Supply goalId to revise an existing goal. Set alongside when they want this next to their current goal; otherwise a new goal replaces it.',
     object({ text: string, goalId: string, plan: object(planFields), alongside: flag }, ['text', 'plan'])),
   tool('set_active_goals', 'Choose which saved goals count now, up to three, after the user agrees. The first one leads: it sets food, sets, and reps. The others add their focus, cardio, habits, and milestones. Goals left out are kept, but paused.',
     object({ goalIds: list(string, 1, 3) }, ['goalIds'])),
+  tool('finish_goal', 'Close a goal once the user agrees: reached, or stopped if they no longer want it. It stays in their history. goalId is the main goal unless given. Then ask what’s next.',
+    object({ goalId: string, result: choice(['reached', 'stopped']), note: text(300) }, ['result'])),
   tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
     object({
       text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: choice(bodyAreas), exercise: string,
@@ -49,8 +67,11 @@ const validGroups = value => Array.isArray(value) && value.every(group => groups
 const detailsMatch = (value, field) => field.enum ? field.enum.includes(value)
   : Number.isFinite(value) && value >= field.minimum && value <= field.maximum &&
     (field.type !== 'integer' || Number.isInteger(value));
-const validDetails = details => only(details, Object.keys(detailFields)) &&
-  Object.entries(details).every(([key, value]) => detailsMatch(value, detailFields[key]));
+const validDetails = details => only(details, Object.keys({ ...detailFields, ...listFields })) &&
+  Object.entries(details).every(([key, value]) => (listFields[key] ? !problem(listFields[key], value) : detailsMatch(value, detailFields[key])));
+
+// A hard match or class is the training for that day.
+export const gymDays = ({ trainingDays = weekdays, sports = [] }) => trainingDays.filter(name => !sports.some(({ hard, weekdays: on }) => hard && on.includes(name)));
 
 export function emptyState(facts = []) {
   return { facts, details: {}, goals: [], activeGoalId: null, alsoActive: [], limits: [] };
@@ -61,7 +82,8 @@ export function validState(state) {
   return only(state, Object.keys(emptyState())) && Array.isArray(state.facts) &&
     state.facts.every(fact => typeof fact === 'string') && validDetails(state.details) &&
     Array.isArray(state.goals) && state.goals.every(goal => goalVersion(goal) && nonempty(goal.id) && day(goal.startedOn) &&
-      Array.isArray(goal.revisions) && goal.revisions.every(goalVersion)) &&
+      Array.isArray(goal.revisions) && goal.revisions.every(goalVersion) &&
+      (goal.finished === undefined || (record(goal.finished) && day(goal.finished.day) && ['reached', 'stopped'].includes(goal.finished.result)))) &&
     (state.activeGoalId === null || state.goals.some(goal => goal.id === state.activeGoalId)) &&
     Array.isArray(state.alsoActive) && new Set([state.activeGoalId, ...state.alsoActive]).size === state.alsoActive.length + 1 &&
     state.alsoActive.every(id => state.goals.some(goal => goal.id === id)) &&
@@ -93,6 +115,8 @@ function safePlan(raw, limits, details) {
   const tooLow = limits.underweight ? plan.targetWeight < details.weight : isUnderweight({ ...details, weight: plan.targetWeight });
   if (plan.targetWeight && (limits.foodHold || tooLow)) delete plan.targetWeight;
   if (limits.foodHold || (limits.underweight && plan.calories < 0)) plan.calories = 0;
+  // The same goes for a smaller waist or eating less under another name.
+  if (plan.measure?.lessIsBetter && (limits.foodHold || limits.underweight) && /\b(?:weight|waist|hips?|belly|fat|bmi|calor\w*|kcal|kg|lbs?|size)\b/i.test(plan.measure.name + ' ' + plan.measure.unit)) delete plan.measure;
   return plan;
 }
 
@@ -125,13 +149,19 @@ export const hidesNumbers = state => state.limits.some(({ care }) => care === 'e
 export const hiddenNumbers = 'Food and weight numbers are hidden because of a reported eating disorder. Keep the conversation away from them.';
 
 // The shape the shared planner and check-in code expect.
+// When practice is all they want, its days are the plan for the week.
+function practiceDays(state) {
+  const plans = liveGoals(state).map(({ plan }) => plan.practice);
+  return plans.length && plans.every(practice => practice?.only) ? Math.max(...plans.map(({ days }) => days)) : null;
+}
+
 export function coachProfile(state) {
   const goal = activeGoal(state);
   const limits = restrictions(state);
   const { details } = state;
   return {
     ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan: mergedPlan(state, limits), cardioIsMain: Boolean(goal?.plan.cardio),
-    workoutDays: details.workoutDays ?? 3, equation: details.sex, activity: activities[details.activity], calorieOverride: '',
+    workoutDays: Math.min(practiceDays(state) ?? details.workoutDays ?? 3, Math.max(1, gymDays(details).length)), equation: details.sex, activity: activities[details.activity], calorieOverride: '',
     foodHold: limits.foodHold, foodSince: goal?.foodSince ?? '', paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
   };
 }
@@ -157,7 +187,7 @@ export function coachingContext(state) {
   // A pause is temporary, so everything hides. Lasting limits keep habits and milestones, which are the goal itself.
   if (plan && limits.trainingPaused) {
     milestones = [];
-    plan = { ...plan, reason: '', habits: [], sets: null, reps: null, rest: null, focus: [], ...(plan.cardio ? { cardio: null } : {}), ...(plan.targetLift ? { targetLift: null } : {}) };
+    plan = { ...plan, reason: '', habits: [], sets: null, reps: null, rest: null, focus: [], ...(plan.cardio ? { cardio: null } : {}), ...(plan.targetLift ? { targetLift: null } : {}), ...(plan.practice ? { practice: null } : {}) };
     notices.push('Plan notes, habits, and milestones are hidden while training is paused.');
   } else if (plan && notices.length) {
     if (limits.foodHold || limits.underweight) {
@@ -178,8 +208,8 @@ export function coachingContext(state) {
     facts: state.facts,
     details,
     goal: goal ? { id: goal.id, text: goal.text, startedOn: goal.startedOn, revisions: goal.revisions.map(revision => revision.text) } : null,
-    goals: state.goals.map(({ id, text }) => ({ id, text })),
-    ...(state.alsoActive.length ? { alongside: liveGoals(state).slice(1).map(({ id, text, startedOn }) => ({ id, text, startedOn })) } : {}),
+    goals: state.goals.map(({ id, text, finished }) => ({ id, text, ...(finished ? { finished } : {}) })),
+    ...(state.alsoActive.length ? { alongside: liveGoals(state).slice(1).map(({ id, text, startedOn, plan: { practice, measure } }) => ({ id, text, startedOn, ...(practice && !limits.trainingPaused ? { practice } : {}), ...(measure ? { measure } : {}) })) } : {}),
     plan: plan && { ...plan, milestones }, limits, targets, notices,
     missingDetails: Object.keys(detailFields).filter(key => !Object.hasOwn(details, key)),
   };
@@ -240,11 +270,14 @@ function saveGoal(state, { text, goalId, plan, alongside = false }) {
     const [main, ...others] = liveGoals(state);
     return {
       ...(stopped.length ? { paused: stopped } : {}),
+      // Muscles are all the built-in sessions can focus on, so anything else needs its own exercises.
+      ...(!entry.plan.practice && adjusted.some(({ field }) => field === 'focus') ? { hint: 'The gym sessions can’t focus on that. Choose exercises for it and save them in plan.practice.' } : {}),
       ...(others.some(other => other.plan.calories * main.plan.calories < 0) ? { conflict: 'One goal needs more food and another less. Food follows the main goal, “' + main.text + '”. Say so, and offer to do them one after the other.' } : {}),
     };
   };
 
   if (goal) {
+    delete goal.finished;
     activate(goal.id);
     if (words !== goal.text || JSON.stringify(entry.plan) !== JSON.stringify(goal.plan)) {
       goal.revisions.push({ text: goal.text, plan: goal.plan });
@@ -314,6 +347,8 @@ export function changeCoaching(state, name, args) {
     case 'save_details':
       if (!Object.keys(args).length || !validDetails(args)) throw invalidArguments();
       Object.assign(state.details, args);
+      if (args.trainingDays?.length && !args.workoutDays) state.details.workoutDays = Math.max(1, gymDays(state.details).length);
+      for (const key of Object.keys(listFields)) if (state.details[key]?.length === 0) delete state.details[key];
       return { saved: true };
     case 'save_goal':
       if (!only(args, ['text', 'plan', 'goalId', 'alongside']) || !['undefined', 'boolean'].includes(typeof args.alongside) || !nonempty(args.text) || !record(args.plan) ||
@@ -325,7 +360,22 @@ export function changeCoaching(state, name, args) {
       if (goalIds.some(id => !state.goals.some(goal => goal.id === id))) throw new Error('That goal ID was never saved.');
       state.activeGoalId = goalIds[0];
       state.alsoActive = goalIds.slice(1);
+      for (const goal of liveGoals(state)) delete goal.finished;
       return { active: liveGoals(state).map(({ text }) => text) };
+    }
+    case 'finish_goal': {
+      if (problem(coachingTools.find(tool => tool.name === name).inputSchema, args)) throw invalidArguments();
+      const { goalId = state.activeGoalId, result, note } = args;
+      const goal = liveGoals(state).find(({ id }) => id === goalId);
+      if (!goal) throw new Error('That goal isn’t one of the current ones.');
+      goal.finished = { day: dayKey(), result, ...(note ? { note } : {}) };
+      const [main = null, ...others] = liveGoals(state).filter(other => other !== goal).map(({ id }) => id);
+      state.activeGoalId = main;
+      state.alsoActive = others;
+      return {
+        finished: { text: goal.text, startedOn: goal.startedOn, ...goal.finished }, lastPlan: goal.plan,
+        ...(main ? {} : { next: 'No goal is active now. Ask what they want next. To simply keep going, save a goal such as “Stay in shape” with the same plan.' }),
+      };
     }
     case 'report_limit': {
       const { kind, text, blockedGroups = [], exercise } = args;

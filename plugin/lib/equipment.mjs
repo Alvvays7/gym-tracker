@@ -64,19 +64,20 @@ const movements = [
 
 const fits = (name, have) => (needs(name) ?? []).every(item => have.includes(item));
 
-// Swaps what the place doesn't have, never repeating an exercise and never using one that allow() rejects.
-export function fitEquipment(moves, kit, allow = () => true) {
-  if (!kit) return { moves, swapped: [], missing: [] };
-  const used = new Set(moves.filter(({ name }) => fits(name, kit.have)).map(({ name }) => exerciseKey(name)));
+// Swaps what the place doesn't have or the person never wants, never repeating an exercise and never using one that allow() rejects.
+export function fitEquipment(moves, kit, allow = () => true, unwanted = () => false) {
+  if (!kit && !moves.some(({ name }) => unwanted(name))) return { moves, swapped: [], missing: [] };
+  const suits = name => !unwanted(name) && (!kit || fits(name, kit.have));
+  const used = new Set(moves.filter(({ name }) => suits(name)).map(({ name }) => exerciseKey(name)));
   const swapped = [];
   const missing = [];
   const kept = moves.flatMap(move => {
-    if (fits(move.name, kit.have)) return [move];
+    if (suits(move.name)) return [move];
     const options = movements.find(([pattern]) => pattern.test(move.name))?.[1] ?? [];
-    const name = options.find(option => fits(option, kit.have) && !used.has(exerciseKey(option)) && allow(option));
-    if (!name) { missing.push(move.name); return []; }
+    const name = options.find(option => suits(option) && !used.has(exerciseKey(option)) && allow(option));
+    if (!name) { if (!unwanted(move.name)) missing.push(move.name); return []; }
     used.add(exerciseKey(name));
-    swapped.push({ from: move.name, to: name });
+    swapped.push({ from: move.name, to: name, ...(unwanted(move.name) ? { because: 'they never want it' } : {}) });
     return [{ ...move, name }];
   });
   return { moves: kept, swapped, missing };

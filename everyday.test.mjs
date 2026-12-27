@@ -278,13 +278,13 @@ test('backups follow every change, and restoring keeps newer safety limits', t =
   const [home, other, folder] = ['home', 'other', 'cloud'].map(name => join(root, name));
   for (const path of [home, other, folder]) mkdirSync(path);
   const state = person();
-  const data = () => ({ version: 7, ...state });
+  const data = () => ({ version: 8, ...state });
   assert.equal(backupStatus(home), null);
   backUp(home, data(), at(1));
   assert.deepEqual(readdirSync(folder), []);
-  assert.throws(() => setBackup(home, state, { folder: home }, 7, at(1)), /somewhere else/);
-  assert.throws(() => setBackup(home, state, { folder: join(root, 'none') }, 7, at(1)), /no folder/);
-  assert.equal(setBackup(home, state, { folder }, 7, at(1)).started, true);
+  assert.throws(() => setBackup(home, state, { folder: home }, 8, at(1)), /somewhere else/);
+  assert.throws(() => setBackup(home, state, { folder: join(root, 'none') }, 8, at(1)), /no folder/);
+  assert.equal(setBackup(home, state, { folder }, 8, at(1)).started, true);
   for (let day = 2; day <= 31; day += 1) backUp(home, data(), at(day));
   backUp(home, data(), new Date(2027, 3, 1, 12));
   log(state, 1, [lift('Squat')]);
@@ -294,7 +294,7 @@ test('backups follow every change, and restoring keeps newer safety limits', t =
 
   // On a new computer, the old backup is offered before anything is written.
   const fresh = { ...emptyState(), log: emptyLog() };
-  assert.equal(setBackup(other, fresh, { folder }, 7, at(1)).started, false);
+  assert.equal(setBackup(other, fresh, { folder }, 8, at(1)).started, false);
   const { bytes } = openBackup(other, fresh, { from: folder });
   const saved = JSON.parse(bytes);
   assert.deepEqual([saved.log.workouts.length, saved.undo], [1, null]);
@@ -309,7 +309,7 @@ test('backups follow every change, and restoring keeps newer safety limits', t =
   rmSync(folder, { recursive: true });
   backUp(home, data(), at(5));
   assert.match(backupStatus(home).problem, /no folder/);
-  assert.equal(setBackup(home, state, { stop: true }, 7, at(5)).stopped, true);
+  assert.equal(setBackup(home, state, { stop: true }, 8, at(5)).stopped, true);
   assert.equal(backupStatus(home), null);
   writeFileSync(join(home, 'backup.json'), 'broken');
   assert.equal(backupStatus(home), null);

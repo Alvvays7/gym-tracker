@@ -42,6 +42,13 @@ one is due, notices muscles you've left out for a month, and plans around being 
 away. Log your waist and other measurements too, and ask what to eat next to get ideas
 that fit what's left today. Forecasts are estimates.
 
+Goals don't have to be about lifting or running. For a handstand, touching your toes, or
+better posture, it picks exercises for you, plans them into your week, and follows a number
+that shows progress. Tell it which days you can train, what you never want to do, and when
+your matches or classes are. It eases off before a race and comes back gently afterwards.
+Finished goals and personal records are kept, and a lift you've never done comes with a
+careful first weight to try.
+
 Bring in years of training from a Hevy, Strong, or FitNotes export, or from your
 notes. It shows what it found before saving. Choose a folder for backups, such as
 one in iCloud Drive or Dropbox, and a copy is kept there after every change. On a new

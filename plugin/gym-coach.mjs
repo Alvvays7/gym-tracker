@@ -15,7 +15,7 @@ import { backUp, backupStatus, backupTools, describeData, keepCurrent, openBacku
 import { breakTools, planBreak } from './lib/breaks.mjs';
 import { getMealIdeas, mealIdeaTools } from './lib/meal-ideas.mjs';
 import { equipmentTools, saveEquipment } from './lib/equipment.mjs';
-import { getForecast } from './lib/forecast.mjs';
+import { getForecast, goalsToClose } from './lib/forecast.mjs';
 import { importTools, importWorkouts } from './lib/import-workouts.mjs';
 import { changeLog, emptyLog, logContext, loggingTools, readLog, recordPain, recordWeight, validLog } from './lib/logging.mjs';
 import { bodyAreas, isRecord } from './lib/schema.mjs';
@@ -25,8 +25,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 7;
-const pluginVersion = '0.7.0';
+const dataVersion = 8;
+const pluginVersion = '0.8.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -103,7 +103,7 @@ function parseData(bytes, what) {
   }
   if (data?.version >= 3 && data.version <= dataVersion) {
     const { version, undo, undoOf, ...state } = data;
-    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, and version 6 only one live goal.
+    // Version 3 had no check-ins, version 4 no products, version 5 no equipment or program, version 6 only one live goal, and version 7 no goal results.
     if (version < dataVersion) for (const entry of [state, undo]) if (isRecord(entry?.log)) Object.assign(entry, { alsoActive: entry.alsoActive ?? [], log: { ...emptyLog(), ...entry.log } });
     if (validData(state) && (undo === null || (validData(undo) && typeof undoOf === 'string'))) return { state, undo, undoOf };
   } else if (data?.version === 2) {
@@ -236,6 +236,11 @@ async function changeData(dataDir, name, args) {
       result = { undone: true, change: undoOf };
     } else if (isLogging(name)) {
       result = changeLog(next, name, args);
+      if (['log_workout', 'log_weight', 'log_result'].includes(name)) {
+        const before = new Set(goalsToClose(state).map(({ goalId, why }) => goalId + why));
+        const reached = goalsToClose(next).filter(({ goalId, why }) => why === 'reached' && !before.has(goalId + why));
+        if (reached.length) result.goalReached = reached;
+      }
     } else if (Object.hasOwn(savers, name)) {
       result = savers[name](next, args);
     } else if (name === 'restore_backup') {
@@ -278,7 +283,8 @@ async function callTool(dataDir, { name, arguments: args = {} }) {
     }
     if (name === 'get_coach_context' && Object.keys(args).length === 0) {
       const { state } = readData(dataDir);
-      return toolResult({ ...coachingContext(state), ...logContext(state), checkIn: checkInStatus(state), backup: backupStatus(dataDir) });
+      const closing = goalsToClose(state);
+      return toolResult({ ...coachingContext(state), ...logContext(state), ...(closing.length ? { goalsToClose: closing } : {}), checkIn: checkInStatus(state), backup: backupStatus(dataDir) });
     }
     if (name === 'set_backup') {
       return toolResult(await withDataLock(dataDir, () => setBackup(dataDir, readData(dataDir).state, args, dataVersion)));
