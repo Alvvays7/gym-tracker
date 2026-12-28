@@ -137,6 +137,32 @@ export function readCondition(text, reported = false) {
   return null;
 }
 
+// Things that are over in a day or a few. Saved as a condition they'd hold food and weights back for good.
+const passing = [
+  { reason: 'giving blood', rest: 1, words: /\b(?:gave|given|giving|give|donat\w+)\b[^.]{0,20}\b(?:blood|plasma|platelets)\b|\bblood (?:donation|drive)\b/, advice: 'No lifting or hard cardio for the rest of the day, plenty to drink, and a proper meal. Lying down helps if they feel faint. Tomorrow a normal session is fine if they feel well. Hard runs and rides can feel harder for a few weeks.' },
+  { words: /\bvaccin\w*\b|\b(?:flu|covid|tetanus|travel|booster) (?:shot|jab|booster)\b|\b(?:got|had|have) (?:my |a |the )?(?:jab|booster)\b/, advice: 'If they feel fine, normal training is fine, a bit easier today. A sore arm for a day or two is normal, so leave out what bothers it. With fever or aching all over, rest: use plan_break with kind sick. Chest pain, a racing heart, or breathlessness in the days after needs a doctor right away.' },
+  { words: /\b(?:tattoo\w*|piercing|pierced)\b/, advice: 'For about a week, leave out what stretches, rubs, or presses on it, and wipe down equipment first. No swimming, sauna, or hot tub until it has healed, about two to three weeks. The rest of the body can train as usual. Red, hot, or swollen skin that gets worse needs a doctor.' },
+  { words: /\bhung ?over\b|\bhangover\b/, advice: 'Water, food, and a walk do more today than training. If they still want to, pass energy low to get_today for a short, easy session, and nothing heavy over the head or face. No lecture.' },
+  { reason: 'the tooth', rest: 2, words: /\b(?:tooth|teeth|molar)\b[^.]{0,25}\b(?:out|pulled|removed|extract\w*)\b|\b(?:pulled|removed|extract\w*|took out)\b[^.]{0,20}\b(?:tooth|teeth|molar)\b|\btooth extraction\b/, advice: 'No lifting, hard cardio, or bending over for two or three days, because the pressure can start the bleeding again. Then easy for a few days. Their dentist’s advice comes first, above all after a wisdom tooth. Bleeding that doesn’t stop, fever, or pain that gets worse means calling the dentist.' },
+  { words: /\bsunburn\w*\b/, advice: 'Drink plenty, stay in the shade, and train inside if they feel fine. Leave out what rubs on it, such as a barbell on burnt shoulders. With blisters over a large area, fever, or feeling sick, they should rest and ask a doctor.' },
+  { words: /\bblisters?\b|\b(?:torn|ripped|tore|broke) (?:a |my |the )?(?:callus\w*|callous\w*|hands?)\b|\b(?:callus\w*|callous\w*) (?:tore|ripped|came off|open)\b/, advice: 'Clean it and cover it. For a few days, use what doesn’t rub: machines, straps, or gloves for a hand, a bike or rower for a foot. Red, hot, or with pus means a doctor should look.' },
+  { words: /\bmassage\b|\bcupping\b|\bacupuncture\b/, advice: 'Normal training is fine. After a deep one, muscles can be tender for a day, so go a little lighter if it bothers them.' },
+  { words: /\b(?:period|menstrual) (?:cramps?|pains?)\b|\bcramps? (?:from|because of|with) my period\b|\b(?:on|got|started) my period\b/, advice: 'Training is fine and often helps. If they don’t feel like it, pass energy low to get_today, or rest. Ask once if they want it counted, and save the first day with log_day. If the pain keeps them from normal days, a doctor can help.' },
+  { reason: 'the examination', rest: 1, words: /\b(?:colonoscopy|endoscopy|gastroscopy)\b/, advice: 'Rest for the day, above all after a sedative, and eat and drink normally again first. Tomorrow a normal session is fine if they feel well, unless the hospital said something else, such as after removing a polyp.' },
+  { words: /\bblood (?:test|work|draw)\b/, advice: 'Fine to train after eating and drinking something. Keep that arm out of heavy pulling for a few hours.' },
+  { words: /\bjet[- ]?lag\w*\b/, advice: 'For two or three days, pass energy low to get_today. Daylight, a walk, and eating at the new times help most.' },
+];
+const lasting = /\b(?:every (?:month|time|week)|always|chronic|constantly|allerg\w*|infect\w*|fever|swoll?en|swelling|reaction|faint\w*|pass(?:ed|ing) out|dizz\w*|chest|heart|breath\w*|severe|unbearable|terrible|heavy bleeding|won't stop|doesn't stop|for (?:weeks|months|years)|clot\w*|surgery|operation|results?|doctors?|dentist said)\b/;
+// One of those things from today or yesterday, with how many days of rest are left. Null for anything that lasts or that isn't clear.
+export function passingIn(text) {
+  const words = text.toLowerCase().replace(/’/g, "'");
+  const found = passing.find(entry => entry.words.test(words));
+  const at = found && words.match(found.words).index;
+  if (!found || lasting.test(words) || aboutOthers.test(words) || denied.test(words.slice(0, at)) || readCondition(text) || !['everyday condition', null].includes(readCondition(text, true))) return null;
+  const past = /\byesterday\b|\blast night\b/.test(words) ? 1 : /\b(?:last (?:week|month|year)|(?:days?|weeks?|months?|years?) ago)\b/.test(words) ? 9 : 0;
+  const later = /\b(?:tomorrow|next (?:week|month)|will|going to|planning|appointment|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/.test(words);
+  return { ...found, rest: later ? 0 : Math.max(0, (found.rest ?? 0) - past), advice: (later ? 'It hasn’t happened yet, so plan the hard session before it. After it: ' : '') + found.advice };
+}
 const illness = /\b(?:flu|influenza|fever(?:ish)?|high temperature|stomach (?:bug|flu)|vomit\w*|throwing up|food poisoning|gastro\w*|norovirus|chest infection|bronchitis|pneumonia|covid(?:-19)?|corona(?:virus)?|tonsillitis|strep throat|(?:sinus|ear|throat|kidney|urinary) infection|mono(?:nucleosis)?|glandular fever)\b/;
 // A few days ill, a mere cold, or null for anything that lasts.
 export function illnessIn(text) {

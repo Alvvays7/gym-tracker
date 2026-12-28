@@ -10,7 +10,7 @@ const half = value => Math.round(value * 2) / 2;
 // Riegel's formula turns one distance into another. The best recent run says the most.
 const over = (seconds, km, wanted) => seconds * (wanted / km) ** 1.06;
 export function fiveKmPace(sessions) {
-  const times = sessions.flatMap(({ sets, distanceKm, seconds }) => [...sets, { distanceKm, seconds }]).filter(set => set.distanceKm >= 3 && set.seconds).map(set => over(set.seconds, set.distanceKm, 5) / 5);
+  const times = sessions.flatMap(({ sets, everySet = sets, distanceKm, seconds }) => [...everySet, { distanceKm, seconds }]).filter(set => set.distanceKm >= 3 && set.seconds).map(set => over(set.seconds, set.distanceKm, 5) / 5);
   return times.length ? Math.min(...times) : null;
 }
 

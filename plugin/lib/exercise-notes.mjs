@@ -1,15 +1,16 @@
 // Small things to remember for one exercise, such as the seat height or a narrow grip.
-import { currentKit } from './equipment.mjs';
+import { currentKit, needs } from './equipment.mjs';
 import { exerciseKey } from './planner.js';
 import { convert } from './progress.js';
 import { choice, date, flag, list, number, object, problem, text, tool } from './schema.mjs';
 
 const note = text(200);
+const pickLimit = ({ heaviest, step, unit, place } = {}) => (heaviest || step ? { ...(heaviest ? { heaviest } : {}), ...(step ? { step } : {}), unit, ...(place ? { place } : {}) } : {});
 export const noteTools = [
-  tool('save_exercise_note', 'Save what to remember for one exercise, such as “seat 4”, “narrow grip”, or a form cue that helped. It comes back whenever that exercise is planned. A new note replaces the old one, so include what still counts. Use remove to delete it. heaviest is for a machine or cable that stops at a weight, such as the last plate of the stack, so nobody is asked for more.',
-    object({ exercise: text(80), note, heaviest: number(1, 1000), unit: choice(['kg', 'lb']), remove: flag }, ['exercise'])),
+  tool('save_exercise_note', 'Save what to remember for one exercise, such as “seat 4”, “narrow grip”, or a form cue that helped. It comes back whenever that exercise is planned. A new note replaces the old one, so include what still counts. Use remove to delete it. step is for a machine or cable that goes up by more than usual, such as 5 or 7 kg a plate, so weights are ones it has. heaviest is for a machine or cable that stops at a weight, such as the last plate of the stack, so nobody is asked for more.',
+    object({ exercise: text(80), note, heaviest: number(1, 1000), step: number(0.5, 50), unit: choice(['kg', 'lb']), remove: flag }, ['exercise'])),
 ];
-export const storedNotes = list(object({ exercise: text(80), note, heaviest: number(1, 1000), unit: choice(['kg', 'lb']), place: text(60), savedOn: date }, ['exercise', 'savedOn']), 0, Infinity);
+export const storedNotes = list(object({ exercise: text(80), note, heaviest: number(1, 1000), step: number(0.5, 50), unit: choice(['kg', 'lb']), place: text(60), savedOn: date }, ['exercise', 'savedOn']), 0, Infinity);
 
 export const noteFor = (state, name) => state.log.notes.find(entry => exerciseKey(entry.exercise) === exerciseKey(name))?.note ?? null;
 
@@ -22,19 +23,35 @@ export function topOf(state, name, unit, kit) {
   return beaten ? Infinity : Math.floor(top * 10 + 0.01) / 10;
 }
 
+export const canStack = (state, name) => (needs(name) ?? []).some(item => ['machines', 'cables'].includes(item)) || state.log.notes.some(({ exercise, step }) => step && exerciseKey(exercise) === exerciseKey(name));
+
+// How far apart the weights on a machine or stack are: what they said, or what their own sets show. Null when the usual steps are fine.
+export function stepOf(state, name, unit, kit, logged) {
+  const entry = state.log.notes.find(({ exercise, step }) => step && exerciseKey(exercise) === exerciseKey(name));
+  if (entry && !(entry.place && kit?.place && entry.place !== kit.place)) return Math.round(convert(entry.step, entry.unit, unit) * 100) / 100;
+  const weights = [...new Set(logged.filter(weight => weight > 0))].sort((first, second) => first - second);
+  if (weights.length < 2) return null;
+  const usual = unit === 'kg' ? 2.5 : 5;
+  const step = Math.min(...weights.slice(1).map((weight, index) => weight - weights[index]));
+  const whole = value => Math.abs(value / step - Math.round(value / step)) < 0.02;
+  if (step < usual * 1.4 || step > usual * 5 || !weights.every(weight => whole(weight - weights[0]))) return null;
+  // Two weights 5 kg apart can be anyone's choice. Two that are 7 kg apart can't be, on a stack in steps of 2.5.
+  return weights.length >= 3 || step <= usual * 3 && Math.abs(step / usual - Math.round(step / usual)) > 0.1 ? Math.round(step * 100) / 100 : null;
+}
+
 export function keepNote(state, exercise, words, day, limit) {
   const before = state.log.notes.find(entry => exerciseKey(entry.exercise) === exerciseKey(exercise));
-  const { heaviest, unit, place } = limit ?? before ?? {};
-  const kept = { exercise: exercise.trim(), ...(words ? { note: words.trim() } : words === undefined && before?.note ? { note: before.note } : {}), ...(heaviest ? { heaviest, unit, ...(place ? { place } : {}) } : {}), savedOn: heaviest && !limit ? before.savedOn : day };
-  state.log.notes = [...state.log.notes.filter(entry => entry !== before), ...(words !== null && (kept.note || kept.heaviest) ? [kept] : [])];
+  const { heaviest, step, unit, place } = { ...(limit?.unit && before?.unit !== limit.unit ? {} : pickLimit(before)), ...limit };
+  const kept = { exercise: exercise.trim(), ...(words ? { note: words.trim() } : words === undefined && before?.note ? { note: before.note } : {}), ...(heaviest || step ? { ...(heaviest ? { heaviest } : {}), ...(step ? { step } : {}), unit, ...(place ? { place } : {}) } : {}), savedOn: heaviest && !limit ? before.savedOn : day };
+  state.log.notes = [...state.log.notes.filter(entry => entry !== before), ...(words !== null && (kept.note || kept.heaviest || kept.step) ? [kept] : [])];
 }
 
 export function saveExerciseNote(state, args, day) {
   const found = problem(noteTools[0].inputSchema, args);
   if (found) throw new Error(found);
-  if (Boolean(args.note || args.heaviest) === Boolean(args.remove)) throw new Error('Give a note or the heaviest weight, or use remove.');
+  if (Boolean(args.note || args.heaviest || args.step) === Boolean(args.remove)) throw new Error('Give a note, the step, or the heaviest weight, or use remove.');
   const regular = state.log.equipment.filter(({ until }) => !until);
-  const limit = args.heaviest ? { heaviest: args.heaviest, unit: args.unit ?? state.log.workouts.at(-1)?.exercises.at(-1)?.unit ?? 'kg', ...(regular.length > 1 || currentKit(state, day)?.until ? { place: currentKit(state, day).place } : {}) } : undefined;
+  const limit = args.heaviest || args.step ? { ...(args.heaviest ? { heaviest: args.heaviest } : {}), ...(args.step ? { step: args.step } : {}), unit: args.unit ?? state.log.workouts.at(-1)?.exercises.at(-1)?.unit ?? 'kg', ...(regular.length > 1 || currentKit(state, day)?.until ? { place: currentKit(state, day).place } : {}) } : undefined;
   const before = noteFor(state, args.exercise);
   keepNote(state, args.exercise, args.remove ? null : args.note, day, limit);
   return { saved: !args.remove, ...(args.remove ? { removed: Boolean(before) } : { exercise: args.exercise, ...(args.note ? { note: args.note.trim() } : {}), ...(limit ?? {}) }), ...(before && args.note ? { replaced: before } : {}) };

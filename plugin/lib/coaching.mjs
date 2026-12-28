@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { dietBreakOn, sickFor } from './breaks.mjs';
+import { dietBreakOn, restFor, sickFor } from './breaks.mjs';
 import { coachNow } from './clock.mjs';
 import { dietBreakNote } from './diet-break.mjs';
 import { fastingField, fastingNotices, validFasting } from './fasting.mjs';
 import { countsFood, foodGuide } from './food-guide.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { dietTypes } from './allergies.mjs';
-import { bodyIn, bodyTypes, canBeCleared, conditionOf, conditionTypes, illnessIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
+import { bodyIn, bodyTypes, canBeCleared, conditionOf, conditionTypes, illnessIn, passingIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, jointGroups, movementGroups as broadGroups, proteinTarget } from './planner.js';
@@ -16,6 +16,7 @@ import { needsShare } from './real-needs.mjs';
 import { saveHealed, storedHealed } from './healed.mjs';
 import { bodyAreas, choice, date, flag, integer, list, isRecord as record, number, object, problem, string, text, tool } from './schema.mjs';
 import { convert, dayFromNumber, dayNumber, weekdayOf, weekdays } from './progress.js';
+import { datePassed, doneWords, weightGoalDone } from './goal-weight.mjs';
 import { unlikely } from './first-weights.mjs';
 
 const activities = { seated: '1.2', light: '1.4', active: '1.6', 'very active': '1.75' };
@@ -64,7 +65,7 @@ const planFields = {
   focus: { type: 'array', items: string }, equipment: string, experience: string, track: string,
   habits: { type: 'array', items: string }, by: { type: ['string', 'null'], description: 'Target date, like 2027-06-01. Milestones are only kept when there is one.' },
   milestones: { type: 'array', items: string },
-  cardio: { type: ['object', 'null'], description: 'For goals like running 5 km. The activity, with the distance or time they want to reach.',
+  cardio: { type: ['object', 'null'], description: 'For goals like running 5 km. The activity, with the distance or time they want to reach. When any machine or activity will do, use Cardio with minutes.',
     properties: { activity: string, distanceKm: { type: 'number' }, distanceMiles: { type: 'number' }, minutes: { type: 'number' }, days: { type: 'number', description: 'Days a week for it, only if they said so. The rest of workoutDays goes to strength.' }, climbM: { type: 'number', description: 'For hikes: metres of climbing on the hardest day.' }, packKg: { type: 'number', description: 'For hikes: the backpack in kg.' } }, required: ['activity'] },
   targetLift: { ...liftGoal, type: ['object', 'null'], description: 'For goals like benching 100 kg. reps is 1 unless they say otherwise. For bodyweight goals, such as a first pull-up or 20 push-ups, weight is 0 and reps is the goal. The sessions then train it.' },
   moreLifts: { type: 'array', items: liftGoal, description: 'More lifts for the same goal, such as bench and deadlift next to the squat for a powerlifting meet.' },
@@ -270,6 +271,9 @@ export function coachProfile(state) {
   if ((feeding || lean) && plan?.calories < -10) plan.calories = -10;
   const least = plan?.calories < 0 && isLean(details, 19);
   if (least) plan.calories = 0;
+  // Clearly past the weight they wanted, the diet stops by itself until they say what's next.
+  const done = hidesNumbers(state) ? null : weightGoalDone(goal, state.log?.weights, coachNow());
+  if (done?.past && plan.calories) plan.calories = 0;
   const days = Math.min(7, details.workoutDays ?? 3);
   const average = numbers?.calories && numbers.restDayCalories ? Math.round((numbers.calories * days + numbers.restDayCalories * (7 - days)) / 7) : numbers?.calories;
   const off = plan?.calories < 0 ? dietBreakOn(state, today) : null;
@@ -282,7 +286,7 @@ export function coachProfile(state) {
     ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan, cardioIsMain: Boolean(goal?.plan.cardio),
     workoutDays: Math.min(practiceDays(state) ?? details.workoutDays ?? 3, Math.max(1, gymDays(details).length)), equation: details.sex, activity: activities[details.activity],
     // A break from the diet means eating at maintenance, whatever number they diet with.
-    calorieOverride: (off && !numbers?.prescribed ? '' : average) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]) + feeding, ...(feeding ? { feeding, leastCalories: 1800 } : {}), ...(feeding || lean ? { smallDiet: true } : {}), ...(least ? { dietDone: true } : {}),
+    calorieOverride: (off && !numbers?.prescribed ? '' : average) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]) + feeding, ...(feeding ? { feeding, leastCalories: 1800 } : {}), ...(feeding || lean ? { smallDiet: true } : {}), ...(least ? { dietDone: true } : {}), ...(done ? { goalWeight: done } : {}),
     ...(needsShare(state) === 1 ? {} : { needsShare: needsShare(state) }), foodHold: limits.foodHold, foodSince: [goal?.foodSince ?? '', ...turns].sort().at(-1), paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
   };
 }
@@ -336,6 +340,8 @@ export function coachingContext(state) {
     const { height, weight } = details;
     notices.push('They’re already close to the lowest healthy weight for their height, which is about ' + Math.ceil(18.5 * (height / 100) ** 2) + ' kg, and they weigh ' + weight + ' kg. So ' + (profile.dietDone ? 'the diet is done, and the target is now what they use.' : 'the target is never more than 10% under what they use, and losing should stop well before that line.') + ' Say it once, kindly: keeping this weight, eating enough protein, and lifting changes how they look more than losing more. If food or weight is on their mind a lot, a doctor is the right person to talk to.');
   }
+  if (profile.goalWeight && !limits.foodHold && !limits.underweight) notices.push(doneWords(profile.goalWeight));
+  if (!limits.trainingPaused) notices.push(...datePassed(liveGoals(state), coachNow()));
   if (limits.underweight) notices.push('The calorie plan excludes a deficit because your weight is below the screening range or you reported being underweight.');
   const care = trainingCare(state.limits);
   if (care.stopped.length) notices.push(waitForDoctor(care));
@@ -652,6 +658,8 @@ export function changeCoaching(state, name, args) {
       // Being ill for a few days is time off, not something to train around for good.
       const ill = ['health', 'condition'].includes(kind) && !args.condition ? illnessIn(text) : null;
       if (ill && state.log) return ill === 'cold' ? { limitIds: [], notSaved: 'A cold isn’t saved as a condition. With only a runny nose or a mild sore throat, a shorter, easier session is fine: pass energy low to get_today. With fever, a cough from the chest, or aching all over, rest: use plan_break with kind sick.' } : { limitIds: [], ...sickFor(state, ill === 'long' ? 7 : 4) };
+      const passing = ['health', 'condition', 'movement'].includes(kind) && (!args.condition || args.condition === 'other') ? passingIn(text) : null;
+      if (passing && state.log) return { limitIds: [], notSaved: 'This passes by itself, so it isn’t saved as a health condition, and food and weights stay as they are.', ...(passing.rest ? { rest: restFor(state, passing) } : {}), next: passing.advice };
       const sore = soreFrom(state, text, kind, args.area);
       if (sore) saveSore(state, sore, dayKey(coachNow()), randomUUID());
       if (sore) return { limitIds: [], savedAsSoreness: soreNote(sore) };

@@ -204,7 +204,17 @@ const singular = (word) => (/(?:ss|sh|ch|x)es$/.test(word) ? word.slice(0, -2) :
 export const nameWords = (name) => splitName(name).map(singular);
 
 // "DB Bench Press" and "Bench press, dumbbells" are the same exercise.
+const keys = new Map();
 export function exerciseKey(name) {
+  // A long log asks about the same few names thousands of times.
+  if (!keys.has(name)) {
+    if (keys.size > 5000) keys.clear();
+    keys.set(name, keyOf(name));
+  }
+  return keys.get(name);
+}
+
+function keyOf(name) {
   const kind = cardioKind(name);
   if (kind) return kind;
   const words = splitName(name);

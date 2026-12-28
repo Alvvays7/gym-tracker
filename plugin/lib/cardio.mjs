@@ -45,19 +45,70 @@ export function clock(seconds) {
   return (parts[0] ? parts : parts.slice(1)).map((part, index) => (index ? String(part).padStart(2, '0') : part)).join(':');
 }
 
-// One entry per day, adding up intervals. The longest part is the furthest they went without stopping.
+// Faster than nearly anyone, in minutes per km.
+export const quickest = { running: 2.7, walking: 6, cycling: 1, swimming: 9, 'rowing machine': 2.6, elliptical: 2 };
+const tooFast = (kind, { distanceKm, seconds }) => distanceKm >= 0.4 && seconds && seconds / 60 / distanceKm < quickest[kind];
+// 55 km from someone who runs 5 is most likely a missing point. A second one like it, or their word, settles it.
+const timesFurther = { cycling: 10, walking: 8 };
+function oddOnes(sessions, kind) {
+  return sessions.filter((session, index) => {
+    if (session.sure || !session.distanceKm) return false;
+    const earlier = sessions.slice(0, index).filter(({ day, distanceKm }) => distanceKm && dayNumber(session.day) - dayNumber(day) <= 56).map(({ distanceKm }) => distanceKm);
+    const most = Math.max(...earlier);
+    return earlier.length >= 3 && session.distanceKm >= 8 && session.distanceKm >= most * (timesFurther[kind] ?? 6) && !sessions.slice(index + 1).some(({ distanceKm }) => distanceKm >= session.distanceKm * 0.5);
+  });
+}
+// The distance of a day that doesn't fit, for a question about it.
+export function oddDistance(workouts, name, day) {
+  const all = cardioDays(workouts, name, '9999');
+  const found = oddOnes(all, cardioKind(name)).find(session => session.day === day);
+  if (!found) return null;
+  const most = Math.max(...all.filter(session => session.day < day && dayNumber(day) - dayNumber(session.day) <= 56).map(({ distanceKm }) => distanceKm));
+  return { km: found.distanceKm, times: Math.round(found.distanceKm / most) };
+}
+// The newest day that was left out because its numbers can't be right.
+function leftOutDay(state, name, today) {
+  const { workouts } = state.log;
+  const kind = cardioKind(name);
+  const fast = workouts.findLast(({ day, sure, exercises }) => day <= today && !sure && exercises.some(exercise => exerciseKey(exercise.name) === exerciseKey(name) && exercise.sets.some(set => tooFast(kind, set))));
+  const odd = oddOnes(cardioDays(workouts, name, today), kind).at(-1);
+  const day = [fast?.day, odd?.day].filter(Boolean).sort().at(-1);
+  if (!day || dayNumber(today) - dayNumber(day) > 21) return null;
+  return 'The distance or time saved for ' + day + (day === fast?.day ? ' would be faster than the best in the world' : ' is many times their usual one') + ', so this doesn’t go by it. Ask what it really was and correct that workout. If it’s right, correct it with just sure.';
+}
+// One entry per day with what they really did. Numbers that can't be right wait for an answer.
 export function cardioHistory(workouts, name, until = '9999') {
+  const days = cardioDays(workouts, name, until);
+  const odd = oddOnes(days, cardioKind(name));
+  return odd.length ? days.filter(session => !odd.includes(session)) : days;
+}
+
+// “Half an hour of cardio” on whatever machine is free: the minutes count, whichever it was.
+export const anyCardio = name => !cardioKind(name) && /\b(?:cardio|endurance|aerobics?|conditioning)\b/i.test(name);
+export const isMachineCardio = name => Boolean(cardioKind(name)) && (cardioKind(name) !== 'walking' || /\b(?:treadmill|incline|brisk|power)\b/i.test(name));
+const asMinutes = (workouts, goal) => workouts.map(workout => ({
+  ...workout, exercises: workout.exercises.map(exercise => (isMachineCardio(exercise.name) || exerciseKey(exercise.name) === exerciseKey(goal)
+    ? { ...exercise, name: goal, sets: exercise.sets.filter(set => !tooFast(cardioKind(exercise.name), set)).map(({ seconds, distanceKm }) => ({ seconds: seconds ?? (distanceKm ?? 0) * kindOf(exercise.name).pace * 60 })) } : exercise)),
+}));
+
+// Intervals are added up. The longest part is the furthest they went without stopping.
+function cardioDays(workouts, name, until) {
+  if (anyCardio(name)) workouts = asMinutes(workouts, name);
   const key = exerciseKey(name);
+  const kind = cardioKind(name);
   const days = new Map();
   for (const workout of workouts) {
     if (workout.day > until) continue;
     const sets = workout.exercises.filter(exercise => exerciseKey(exercise.name) === key).flatMap(exercise => exercise.sets.map(set => (exercise.run ? { ...set, run: exercise.run } : set)))
-      .filter(set => set.distanceKm || set.seconds);
+      .filter(set => (set.distanceKm || set.seconds) && (workout.sure || !tooFast(kind, set)));
     if (!sets.length) continue;
     const before = days.get(workout.day);
-    const all = [...(before?.sets ?? []), ...sets];
+    // To work and home again are two runs. Only the longer one says how far they get, and both count for the week.
+    const size = part => sum(part.map(({ distanceKm, seconds }) => distanceKm ?? (seconds ?? 0) / 60 / kindOf(name).pace));
+    const all = before && size(before.sets) >= size(sets) ? before.sets : sets;
+    const everySet = [...(before?.everySet ?? []), ...sets];
     days.set(workout.day, {
-      day: workout.day, sets: all, ...(all.some(({ run }) => run) ? { run: all.find(({ run }) => run).run } : {}), off: isOffDay(workout) && (before?.off ?? true), felt: workout.felt ?? before?.felt,
+      day: workout.day, sets: all, everySet, ...(workout.sure || before?.sure ? { sure: true } : {}), dayKm: sum(everySet.map(set => set.distanceKm ?? 0)), daySeconds: sum(everySet.map(set => set.seconds ?? 0)), ...(all.some(({ run }) => run) ? { run: all.find(({ run }) => run).run } : {}), off: isOffDay(workout) && (before?.off ?? true), felt: workout.felt ?? before?.felt,
       // One length of a pool is 25 metres.
       distanceKm: (cardioKind(name) === 'swimming' ? value => Math.round(value * 1000) / 1000 : hundredths)(sum(all.map(set => set.distanceKm ?? 0))), seconds: sum(all.map(set => set.seconds ?? 0)),
       longestKm: Math.max(...all.map(set => set.distanceKm ?? 0)), longestSeconds: Math.max(...all.map(set => set.seconds ?? 0)),
@@ -176,8 +227,8 @@ function nextSwim(state, name, sessions, goal, how, today) {
 }
 
 // How long the distance took. A warm-up saved in the same session doesn't count, so a set that covers it by itself says it best.
-export const timeFor = ({ sets, seconds, distanceKm: done }, km) => {
-  const times = [...sets, { seconds, distanceKm: done }].filter(set => set.seconds && set.distanceKm >= km * 0.99).map(set => set.seconds / set.distanceKm * km);
+export const timeFor = ({ sets, everySet = sets, seconds, distanceKm: done }, km) => {
+  const times = [...everySet, { seconds, distanceKm: done }].filter(set => set.seconds && set.distanceKm >= km * 0.99).map(set => set.seconds / set.distanceKm * km);
   return times.length ? Math.min(...times) : null;
 };
 const goalMet = ({ distanceKm, minutes }, sessions) => sessions.some(session => session.longestKm >= distanceKm && (!minutes || (timeFor(session, distanceKm) ?? Infinity) <= minutes * 60));
@@ -447,7 +498,8 @@ export function nextCardio(state, name, options = {}) {
   const first = options.asked?.distanceKm || options.asked?.minutes ? null : walkFirst(state, name, today);
   if (first) return { ...planCardio(state, 'Walking', options), insteadOf: name, walkFirst: first.why };
   const running = cardioKind(name) === 'walking' && !cardioGoal(state, name) && goalCardios(state).find(({ activity }) => walkFirst(state, activity, today));
-  const load = withHill(state, name, planCardio(state, name, options), today);
+  const check = leftOutDay(state, name, today);
+  const load = { ...withHill(state, name, planCardio(state, name, options), today), ...(check ? { check } : {}) };
   if (running) return { ...load, walkFirst: walkFirst(state, running.activity, today).why };
   return ['swimming', 'rowing machine'].includes(cardioKind(name)) && load.distanceKm ? { ...load, metres: Math.round(load.distanceKm * 1000) } : load;
 }
@@ -466,7 +518,7 @@ export function cardioProgress(state, workouts, exercise) {
         activity: name, sessions: sessions.length, from: describeCardio(sessions[0], name), now: describeCardio(sessions.at(-1), name),
         longest: describeCardio(sessions.reduce((best, session) => (session[far] > best[far] ? session : best)), name),
         ...(paced.length > 1 ? { fastest: describeCardio(quickest, name) } : {}),
-        ...(sessions.some(({ distanceKm }) => distanceKm) ? { totalKm: hundredths(sum(sessions.map(({ distanceKm }) => distanceKm))) } : {}),
+        ...(sessions.some(({ distanceKm }) => distanceKm) ? { totalKm: hundredths(sum(sessions.map(({ dayKm }) => dayKm))) } : {}),
         ...(exercise ? { history: sessions.slice(-30).map(session => describeCardio(session, name)) } : {}),
       };
     });
@@ -475,7 +527,7 @@ export function cardioProgress(state, workouts, exercise) {
 // This week's distance or time against last week's.
 export function cardioWeeks(state, monday, before) {
   const range = (name, from, to) => cardioHistory(state.log.workouts, name).filter(({ day }) => day >= from && (!to || day < to));
-  const add = sessions => ({ sessions: sessions.length, km: hundredths(sum(sessions.map(({ distanceKm }) => distanceKm))), minutes: Math.round(sum(sessions.map(({ seconds }) => seconds)) / 60) });
+  const add = sessions => ({ sessions: sessions.length, km: hundredths(sum(sessions.map(({ dayKm }) => dayKm))), minutes: Math.round(sum(sessions.map(({ daySeconds }) => daySeconds)) / 60) });
   return names(state.log.workouts.filter(({ day }) => day >= before)).filter(name => isCardio(state, name))
     .map(name => ({ activity: name, thisWeek: add(range(name, monday)), lastWeek: add(range(name, before, monday)) }));
 }

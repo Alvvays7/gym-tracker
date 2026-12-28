@@ -2,7 +2,7 @@ import { coachNow } from './clock.mjs';
 import { liveGoals, ownTargets } from './coaching.mjs';
 import { dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
-import { choice, date, flag, list, object, problem, tool } from './schema.mjs';
+import { choice, date, flag, list, object, problem, text, tool } from './schema.mjs';
 
 const kinds = ['easy', 'sick', 'away', 'diet'];
 const fields = { kind: choice(kinds), from: date, until: date };
@@ -12,7 +12,7 @@ export const breakTools = [
     + 'For sickness without a known end, use a few days and extend it later. diet means one or two weeks of eating at maintenance in the middle of a long diet, with normal training; it lasts 14 days unless they give an end. cancel ends the current or next one.',
   object({ ...fields, cancel: flag })),
 ];
-export const storedBreaks = list(object(fields, ['kind', 'from', 'until']), 0, Infinity);
+export const storedBreaks = list(object({ ...fields, reason: text(80) }, ['kind', 'from', 'until']), 0, Infinity);
 
 // A break from the diet doesn't touch the training.
 export const breakOn = (state, day) => state.log.breaks.find(({ kind, from, until }) => kind !== 'diet' && from <= day && until >= day) ?? null;
@@ -25,6 +25,17 @@ export function sickFor(state, days, now = coachNow()) {
   const already = state.log.breaks.find(({ kind, from, until }) => kind === 'sick' && from <= today && until >= today);
   const { break: entry } = already ? { break: already } : planBreak(state, { kind: 'sick', until: dayFromNumber(dayNumber(today) + days - 1) }, now);
   return { savedAsSick: entry, next: 'No training until ' + entry.until + '. Rest, drink, and eat what they can. Wait until the fever has been gone for a full day without medicine, and then start with an easy session. Change the end with plan_break when they feel better sooner or need longer.' + (days > 5 ? ' With this one, a doctor should say when training is fine again.' : '') + ' Trouble breathing, chest pain, or confusion needs urgent help.' };
+}
+
+// A day or two without training after giving blood or losing a tooth. It isn't being ill, so nothing has to be eased back in.
+export function restFor(state, { reason, rest }, now = coachNow()) {
+  const today = dayKey(now);
+  const until = dayFromNumber(dayNumber(today) + rest - 1);
+  const already = breakOn(state, today);
+  if (already && (isOff(already) || until === today && already.reason)) return already;
+  const { break: entry } = planBreak(state, { kind: 'away', until }, now);
+  entry.reason = reason;
+  return { ...entry };
 }
 
 export function planBreak(state, args, now = coachNow()) {

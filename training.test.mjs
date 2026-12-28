@@ -105,7 +105,7 @@ test('tired days, time off, pain, and pregnancy never raise a weight', () => {
   expects(weight(away, 'Bench press'), 'down', 47.5, 8, /4 weeks/);
   expects(weight(away, 'Overhead press'), 'same', 20, 9, /already the lightest/);
   workout(away, 2, { 'Bench press': [40, 8] }, { shortened: true });
-  expects(weight(away, 'Bench press'), 'down', 47.5, 8, /lifted about this much/);
+  expects(weight(away, 'Bench press'), 'up', 45, 8, /before the break they did 60 kg/);
   const steady = person();
   for (const day of [16, 12, 8, 4]) workout(steady, day, { 'Bench press': [60, 9, 9] }, day < 16 ? { shortened: true } : {});
   assert.equal(weight(steady, 'Bench press').weight, 60);
@@ -149,9 +149,12 @@ test('a bad day gives a shorter, lighter session that fits, and says how to log 
   assert.ok(bad.minutes <= 25 && bad.exercises.length < normal.exercises.length);
   assert.ok(normal.exercises.find(({ exercise }) => exercise === 'Leg press').weight > 100);
   assert.ok(bad.exercises.find(({ exercise }) => exercise === 'Leg press').weight < 100);
-  assert.deepEqual(bad.logWith, { shortened: true, sleepHours: 4 });
+  assert.deepEqual(bad.logWith, { title: 'Full-body session', shortened: true, sleepHours: 4 });
   assert.ok(bad.restIsFine && bad.cutForTime.length);
-  assert.deepEqual(getToday(state, { minutes: 120 }, now).logWith, {});
+  // They row with a bar every time, so that's in the plan now instead of the machine.
+  const long = getToday(state, { minutes: 120 }, now);
+  assert.deepEqual(long.theirChoice.map(({ exercise, insteadOf }) => [exercise, insteadOf]), [['Row', 'Chest-supported row']]);
+  assert.deepEqual(long.logWith, { title: 'Full-body session' });
   for (const minutes of [5, 10, 15, 20, 40]) assert.ok(getToday(state, { minutes }, now).minutes <= Math.max(minutes, 8));
 });
 

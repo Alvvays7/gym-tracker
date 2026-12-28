@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { allergensIn, mealNames } from './allergies.mjs';
 import { breakOn, storedBreaks } from './breaks.mjs';
-import { cardioImprovements } from './cardio.mjs';
+import { cardioImprovements, oddDistance, quickest } from './cardio.mjs';
 import { coachingContext, coachProfile, painGroups, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom, storedInjuries } from './coaching.mjs';
 import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
@@ -42,6 +42,7 @@ const workoutFields = {
   title: text(80), felt: choice(['easy', 'right', 'hard']), minutes: integer(1, 1440), shortened: flag,
   sleepHours: number(0, 24), energy: choice(['low', 'normal', 'high']), note: text(600),
   finishedIn: integer(1, 86_400), rounds: number(0.1, 500),
+  sure: { ...flag, description: 'Only after a check, when they confirm that the numbers are right.' },
   place: { ...text(60), description: 'Which saved place it was at, only when it isn’t the usual one for that day. The same machine can feel different in another gym.' },
 };
 const nutrition = {
@@ -154,8 +155,8 @@ function addSets(exercises, entry) {
 
 const heaviest = sets => Math.max(0, ...sets.map(set => convert(set.weight, set.unit, 'kg')));
 
-// Faster than nearly anyone, in minutes per km, or further than a day allows.
-const quickest = { running: 2.7, walking: 6, cycling: 1, swimming: 9, 'rowing machine': 2.6, elliptical: 2 };
+// Slower than strolling, in minutes per km, or further than a day allows.
+const slowest = { running: 20, walking: 45, swimming: 120 };
 const furthest = { running: 100, walking: 80, cycling: 350, swimming: 20, 'rowing machine': 60, elliptical: 60 };
 function numberChecks(name, unit, sets, details) {
   const kind = cardioKind(name);
@@ -163,15 +164,19 @@ function numberChecks(name, unit, sets, details) {
   const top = sets.filter(({ weight, reps }) => weight > 0 && reps).map(set => ({ ...set, kg: convert(estimatedMax(set), unit, 'kg') })).sort((first, second) => second.kg - first.kg)[0];
   const many = Math.max(0, ...sets.map(({ reps }) => reps ?? 0));
   return [
-    top && unlikely(name, top.kg, details) && name + ' at ' + top.weight + ' ' + unit + ' for ' + top.reps + ' is more than nearly anyone lifts. Ask if the number and the unit are right, and correct it if not.',
+    top && unlikely(name, top.kg, details) && name + ' at ' + top.weight + ' ' + unit + ' for ' + top.reps + ' is more than nearly anyone lifts. ' + askFirst + ' are the number and the unit right? Correct it if not.',
     many > (sets.some(({ weight }) => weight > 0) ? 100 : 300) && name + ' has ' + many + ' reps in one set. Ask if that’s right.',
-    kind && far.some(({ distanceKm, seconds }) => distanceKm >= 0.4 && seconds && seconds / 60 / distanceKm < quickest[kind]) && name + ' would be faster than the best in the world. Ask for the distance and the time again.',
+    kind && far.some(({ distanceKm, seconds }) => distanceKm >= 0.4 && seconds && seconds / 60 / distanceKm < quickest[kind]) && name + ' would be faster than the best in the world, so the plan doesn’t go by it. ' + askFirst + ' what were the distance and the time really?',
+    ['running', 'walking', 'swimming'].includes(kind) && far.some(({ distanceKm, seconds }) => distanceKm >= 0.4 && seconds / 60 / distanceKm > slowest[kind]) && name + ' would be slower than strolling. Ask for the distance and the time again.',
     kind && far.reduce((all, { distanceKm }) => all + distanceKm, 0) > furthest[kind] && name + ' is a very long way for one day. Ask if the distance is right.',
     sets.some(({ seconds }) => seconds > 12 * 3600) && name + ' lasted more than twelve hours. Ask if the time is right.',
   ];
 }
 
+// Lines with this are about numbers nobody should cheer for yet.
+const askFirst = 'Ask before celebrating:';
 function workoutChecks(workout, earlier, details) {
+  if (workout.sure) return [];
   return workout.exercises.flatMap(({ name, unit, sets }) => {
     const known = sets.filter(set => set.reps && set.weight !== null).map(set => ({ ...set, unit }));
     const before = heaviest(lastSets(earlier, name));
@@ -179,7 +184,9 @@ function workoutChecks(workout, earlier, details) {
     return [
       ...numberChecks(name, unit, sets, details),
       sets.some(set => set.weight === null && !set.setting) && 'No weight was given for ' + name + '. Ask, then correct it.',
-      before && now && (now > before * 1.4 && now - before > 10 || now < before * 0.4)
+      before && now > before * 1.8 && now - before > 10 && !isAssisted(name) && !known.some(set => unlikely(name, convert(estimatedMax(set), unit, 'kg'), details))
+        ? name + ' is about ' + (Math.round(now / before * 10) / 10) + ' times last time (' + Math.round(convert(before, 'kg', unit)) + ' to ' + Math.round(convert(now, 'kg', unit)) + ' ' + unit + '). ' + askFirst + ' was it pounds instead of kilos, or both dumbbells added up? If it’s right, correct this workout with just sure.'
+        : before && now && (now > before * 1.4 && now - before > 10 || now < before * 0.4)
         && name + ' is very different from last time (' + Math.round(convert(before, 'kg', unit)) + ' to ' + Math.round(convert(now, 'kg', unit)) + ' ' + unit + '). Make sure it’s right.',
     ].filter(Boolean);
   });
@@ -214,7 +221,7 @@ function logWorkout(state, args, now) {
   const { equipment } = state.log;
   if (args.place && !equipment.some(({ place }) => plain(place) === plain(args.place))) delete entry.place;
   else if (args.place) entry.place = equipment.find(({ place }) => plain(place) === plain(args.place)).place;
-  else if (!saved && equipment.length > 1 && currentKit(state, day)) entry.place = currentKit(state, day).place;
+  else if (!saved && (equipment.length > 1 || equipment[0]?.until) && currentKit(state, day)) entry.place = currentKit(state, day).place;
   const repeat = !saved && !again && isRepeat(workouts, entry);
   if (repeat) return { saved: false, alreadySaved: repeat.id, hint: 'The same workout is already saved for that day. If they really did it twice, use again.' };
 
@@ -234,13 +241,16 @@ function logWorkout(state, args, now) {
   const past = workouts.filter(workout => workout.day < day);
   const timed = timedResult(entry, workouts.filter(workout => workout.day <= day));
   const earlier = repSets(past, state.details.weight);
-  const records = newRecords(state, entry, past);
+  const bests = newRecords(state, entry, past);
   const finished = !saved && programSummary(state, now)?.finished === day;
   const { limits, notices } = coachingContext(state);
+  const checks = [...workoutChecks(entry, earlier, state.details), ...entry.exercises.flatMap(({ name }) => { const odd = !entry.sure && oddDistance(workouts, name, day); return odd ? [name + ' is ' + odd.km + ' km, about ' + odd.times + ' times their longest lately. ' + askFirst + ' is the distance right? A missing point makes 5.5 into 55. Until then the plan doesn’t go by it. If it’s right, correct this workout with just sure.'] : []; })];
+  const doubted = line => entry.exercises.some(({ name }) => line.startsWith(name) && checks.some(check => check.startsWith(name) && check.includes(askFirst)));
   const avoided = allowedMoves(entry.exercises, limits.blockedGroups).removed.map(({ name }) => name);
+  const records = bests.filter(line => !doubted(line));
   return {
-    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)], ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
-    check: [...workoutChecks(entry, earlier, state.details), ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
+    saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)].filter(line => !doubted(line)), ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
+    check: [...checks, ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}), ...(silent(entry, past, now) ? { ask: 'Nobody knows how hard these were. Ask how many more reps they had in their main lifts, and save it as repsLeft by correcting this workout with its workoutId. With plenty left, the weights go up much faster.' } : {}),
   };
 }

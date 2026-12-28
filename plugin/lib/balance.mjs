@@ -13,7 +13,8 @@ const areas = {
 };
 const others = /\b(?:curls?|triceps?|push ?downs?|raises?|press|shrugs?|planks?|crunch\w*|sit[- ]?ups?|core|abs?|calf|calves|face pulls?|delts?|dead bugs?|bird dogs?|skull ?crushers?|kickbacks?|extensions?|carry|carries|walks?)\b/i;
 
-export const areaOf = name => Object.keys(areas).filter(area => areas[area].pattern.test(name));
+// A chest-supported or incline row is for the back. The chest only leans on the bench.
+export const areaOf = name => Object.keys(areas).filter(area => areas[area].pattern.test(name) && !(area === 'chest' && areas.back.pattern.test(name)));
 export const ideasFor = area => areas[area].ideas;
 
 // Areas with next to no work in four weeks, while others got plenty.
