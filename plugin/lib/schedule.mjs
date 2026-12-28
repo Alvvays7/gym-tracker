@@ -1,5 +1,6 @@
 import { cardioKind, exerciseKey, nameWords } from './planner.js';
 import { dayFromNumber, dayNumber, weekdayOf } from './progress.js';
+import { bodyweightMoves } from './workout-log.js';
 import { areaOf } from './balance.mjs';
 import { gymDays, liveGoals } from './coaching.mjs';
 
@@ -27,15 +28,29 @@ export const generatedTitles = ['Full-body session', 'Modified session', 'Push s
 const gentleClass = /\b(?:yoga|pilates|stretch(?:ing|es)?|mobility|tai chi|qi ?gong|foam roll\w*|barre|meditation|breathing)\b/i;
 
 // Daily life and resting. It's good to move, but it's no session.
-const daily = /\b(?:garden(?:ing|ed)?|yard ?work|lawn|house ?work|chores?|clean(?:ing|ed) (?:the |my )?(?:house|home|flat|apartment|garage|car|kitchen|bathroom)|house ?cleaning|spring cleaning|vacuuming|hoovering|mopping|(?:shovel\w*|clear\w*) snow|snow shovel\w*|mov(?:ing|ed) (?:house|home|flat|furniture|boxes)|diy|shopping|errands|play(?:ing|ed) with (?:the |my |our )?(?:kids?|children|dog|son|daughter|grandchildren|grandkids)|sauna|steam room|hot tub|jacuzzi|(?:ice|cold) (?:bath|plunge|shower)s?|cryo\w*|massage(?: gun)?|physio(?:therapy)? (?:appointment|visit)|sex|golf|bowling|darts|fishing|kegels?|pelvic floor\b.*|nap)\b|^\W*(?:warm[- ]?up|cool[- ]?down)\W*$/i;
+const daily = /\b(?:garden(?:ing|ed)?|yard ?work|lawn|house ?work|chores?|clean(?:ing|ed) (?:the |my )?(?:house|home|flat|apartment|garage|car|kitchen|bathroom)|house ?cleaning|spring cleaning|vacuuming|hoovering|mopping|(?:shovel\w*|clear\w*) snow|snow shovel\w*|mov(?:ing|ed) (?:house|home|flat|furniture|boxes)|diy|shopping|errands|play(?:ing|ed) with (?:the |my |our )?(?:kids?|children|dog|son|daughter|grandchildren|grandkids)|sauna|steam room|hot tub|jacuzzi|(?:ice|cold) (?:bath|plunge|shower)s?|cryo\w*|massage(?: gun)?|physio(?:therapy)? (?:appointment|visit)|sex|golf|bowling|darts|fishing|hand ?grippers?|grip (?:trainer|strengthener)s?|kegels?|pelvic floor\b.*|nap)\b|^\W*(?:warm[- ]?up|cool[- ]?down)\W*$/i;
 
 // Riding or walking there is part of the day, not a session. Running to work is training.
 const commute = /\bcommut\w*\b|\b(?:bik(?:e|ed|ing)|cycl\w+|rid(?:e|ing)|rode|walk\w*|scoot\w*|e-?bike)\b[^.]{0,12}\b(?:to|from|and from) (?:the |my )?(?:work|school|uni\w*|college|office|station|job|gym)\b/i;
 const isStrength = ({ name, sets }) => !cardioKind(name) && sets.some(({ reps }) => reps);
 // Short rides on three or more weekdays of a week, from someone who lifts, are how they get around. Gives the workouts.
-function rides(workouts) {
+function rides(workouts, plannedRides = 0) {
   const short = workouts.filter(({ day, title, exercises }) => !generatedTitles.includes(title) && !['Saturday', 'Sunday'].includes(weekdayOf(day)) && exercises.every(({ name, sets }) => cardioKind(name) === 'cycling' && sets.reduce((all, set) => all + (set.seconds ?? (set.distanceKm ?? 0) * 210), 0) <= 45 * 60));
   if (new Set(short.map(({ day }) => day)).size < 3) return new Set();
+  // With a cycling goal, short rides are also how they train. Twice a day, or on more days than planned and always about as long, is the way to work.
+  if (plannedRides) {
+    const amount = ({ exercises }) => exercises.reduce((all, { sets }) => all + sets.reduce((sum, set) => sum + (set.seconds ?? (set.distanceKm ?? 0) * 210), 0), 0);
+    const found = new Set();
+    for (const { day: first } of short) {
+      const week = short.filter(({ day }) => day >= first && dayNumber(day) < dayNumber(first) + 7);
+      const middle = week.map(amount).sort((one, two) => one - two)[week.length >> 1];
+      const alike = week.filter(ride => Math.abs(amount(ride) - middle) <= middle * 0.25);
+      const days = [...new Set(alike.map(({ day }) => day))];
+      const twice = days.filter(day => alike.filter(ride => ride.day === day).length > 1).length;
+      if (twice >= 2 || (days.length >= 4 && days.length > plannedRides)) alike.forEach(ride => found.add(ride));
+    }
+    return found;
+  }
   const lifted = workouts.filter(({ exercises }) => exercises.some(isStrength)).map(({ day }) => dayNumber(day));
   const days = [...new Set(short.map(({ day }) => dayNumber(day)))];
   const often = days.filter(day => lifted.some(other => Math.abs(day - other) <= 10) && days.some(first => first <= day && first > day - 7 && days.filter(other => other >= first && other < first + 7).length >= 3));
@@ -43,21 +58,52 @@ function rides(workouts) {
 }
 
 // The log without matches, classes, and practice, so ten minutes of stretching doesn't use up a gym day.
-export function gymOnly(state) {
+// Hard work, but it trains something else than a gym session does.
+export const fitnessClass = /\b(?:hiit|tabata|aerobics?|step class|spin(?:ning)?(?: class)?|boot ?camp|body ?(?:combat|attack)|danc(?:e|ing)|zumba|ballet)\b/i;
+// For someone who also lifts, classes come on top. For everyone else they are the training.
+function classes(state) {
+  const { workouts } = state.log;
+  const found = workouts.filter(({ exercises }) => exercises.every(({ name }) => fitnessClass.test(name)));
+  if (!found.length) return [];
+  const lifted = workouts.filter(workout => workout.exercises.some(isStrength) && !isSmall(state, workout)).map(({ day }) => dayNumber(day));
+  return found.filter(({ day }) => lifted.some(other => Math.abs(dayNumber(day) - other) <= 10));
+}
+
+// A few unloaded exercises for a sore knee, a daily plank, or a push-up challenge. Good for them, but it isn't the session of the day.
+const smallMove = /\b(?:planks?|crunch(?:es)?|sit[- ]?ups?|clam ?shells?|glute bridges?|bird[- ]?dogs?|dead ?bugs?|(?:calf|heel|toe|leg|knee|straight[- ]leg) raises?|pull[- ]?aparts?|(?:external|internal) rotations?|rotator cuff|wall (?:slides?|angels?|sits?)|chin tucks?|scapula\w*|shoulder blades?|hip (?:abductions?|circles?|openers?)|monster walks?|(?:lateral|side) band walks?|quad sets?|heel slides?|ankle circles?|nordic curls?|eccentric (?:heel|calf)\w*|hollow|superman\w*|cat[- ]cow|neck (?:curls?|exercises?|isometrics?)|wrist curls?|finger extensions?|towel (?:curls?|scrunches))\b/i;
+const unloaded = ({ sets }) => sets.every(({ weight }) => !weight);
+function isSmall(state, { title, exercises }) {
+  if (generatedTitles.includes(title) || exercises.length > 3 || !exercises.every(unloaded) || exercises.some(({ name }) => cardioKind(name))) return false;
+  if (!exercises.every(({ name }) => smallMove.test(name)) && !(exercises.length === 1 && bodyweightMoves.test(exercises[0].name))) return false;
+  const keys = new Set(exercises.map(({ name }) => exerciseKey(name)));
+  // Unless it's what their own program or their goal is about.
+  if (liveGoals(state).some(({ plan }) => [plan.targetLift, ...(plan.moreLifts ?? [])].some(lift => lift && keys.has(exerciseKey(lift.exercise))))) return false;
+  return !(state.log.program[0]?.sessions ?? []).some(session => session.name === title || session.exercises.filter(({ name }) => keys.has(exerciseKey(name))).length * 2 >= session.exercises.length);
+}
+
+// With small, those exercises stay in, for counting how much each muscle did.
+export function gymOnly(state, { small = false } = {}) {
   const practice = practiceKeys(state);
   const goals = liveGoals(state).flatMap(({ plan }) => (plan.cardio ? [exerciseKey(plan.cardio.activity)] : []));
   const walks = liveGoals(state).some(({ plan }) => /walk|hik|run|jog|step/i.test(plan.cardio?.activity ?? ''));
   const goalKinds = liveGoals(state).map(({ plan }) => plan.cardio).filter(Boolean);
   const inTheirProgram = (state.log.program[0]?.sessions ?? []).some(({ exercises }) => exercises.some(({ name }) => cardioKind(name) === 'cycling'));
-  const commutes = goalKinds.length || inTheirProgram ? new Set() : rides(state.log.workouts);
+  const cycling = goalKinds.filter(({ activity }) => cardioKind(activity) === 'cycling');
+  const plannedRides = Math.max(0, ...cycling.map(({ days }) => days ?? state.details.workoutDays ?? 3));
+  const commutes = inTheirProgram ? new Set() : rides(state.log.workouts, plannedRides);
+  const wanted = name => goals.includes(exerciseKey(name));
+  // The ride to work isn't one of the rides for their goal, however they called the exercise.
+  const byTitle = ({ title, exercises }) => Boolean(title) && (commute.test(title) || /^\W*(?:to|from|back from|to and from) (?:the |my )?(?:work|school|uni\w*|college|office)\b/i.test(title))
+    && exercises.every(({ name }) => cardioKind(name) === 'cycling' || (cardioKind(name) === 'walking' && !goals.length));
+  const little = new Set([...(small ? [] : state.log.workouts.filter(workout => isSmall(state, workout))), ...classes(state).filter(({ exercises }) => !exercises.some(({ name }) => wanted(name)))]);
   const side = name => !goals.includes(exerciseKey(name)) && (gentleClass.test(name) || daily.test(name) || commute.test(name) || (!walks && cardioKind(name) === 'walking'));
-  if (!practice.size && !sports(state).length && !state.log.workouts.some(({ title, exercises }) => exercises.some(({ name }) => side(name)) || (title && commute.test(title)) || commutes.size)) return state;
+  if (!practice.size && !sports(state).length && !state.log.workouts.some(workout => byTitle(workout) || workout.exercises.some(({ name }) => side(name)) || commutes.size || little.size)) return state;
   const extra = ({ name }) => side(name) || practice.has(exerciseKey(name)) || (!goals.includes(exerciseKey(name)) && Boolean(sportNamed(state, name)));
   // A run in their own program is part of that session, even when running is also their sport.
   const sessions = state.log.program[0]?.sessions ?? [];
   const inProgram = ({ title }, { name }) => Boolean(title) && sessions.some(session => session.name === title && session.exercises.some(entry => exerciseKey(entry.name) === exerciseKey(name)));
   const workouts = state.log.workouts.flatMap(workout => {
-    if (commutes.has(workout) || (workout.title && commute.test(workout.title) && !goals.length && workout.exercises.every(({ name }) => ['cycling', 'walking'].includes(cardioKind(name))))) return [];
+    if (little.has(workout) || commutes.has(workout) || byTitle(workout)) return [];
     const exercises = workout.exercises.filter(exercise => !extra(exercise) || inProgram(workout, exercise));
     // Saved as a session, it was one, even if pull-ups are also something they practise.
     if (!exercises.length && generatedTitles.includes(workout.title)) return [workout];
@@ -100,6 +146,11 @@ export function clearDay(state, day) {
   const phase = eventPhase(state, day);
   const program = state.log.program[0];
   if (phase?.kind === 'event') {
+    const sick = (state.log.breaks ?? []).findLast(({ kind, until }) => kind === 'sick' && until < day && dayNumber(day) - dayNumber(until) <= 10);
+    const ago = sick && dayNumber(day) - dayNumber(sick.until);
+    if (sick) {
+      return { type: 'event', event: phase.event, afterSick: sick.until, why: 'Today is the day: “' + phase.event.goal + '”. But they were sick until ' + (ago === 1 ? 'yesterday' : ago + ' days ago') + ', so ask first how they feel. With any fever, cough, chest pain, racing pulse, or aching left, or a fever in the last week, they shouldn’t start: racing on a virus can harm the heart. If it’s all gone and an easy session felt normal, they can start without a target time, clearly slower than planned, and stop for chest pain, dizziness, or a pounding heart. Not starting is a good decision, and there will be another one.' };
+    }
     return { type: 'event', event: phase.event, why: 'Today is the day: “' + phase.event.goal + '”. No other training. Eat and warm up the way they usually do, start easier than feels right, and use nothing new.' };
   }
   if (phase?.kind === 'taper' && phase.left === 1 && !program) {

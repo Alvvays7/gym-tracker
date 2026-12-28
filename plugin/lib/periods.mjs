@@ -9,7 +9,7 @@ const usualLength = 28;
 export function cycleOn(state, day) {
   const starts = (state.log.periods ?? []).filter(start => start <= day);
   const last = starts.at(-1);
-  if (!last || state.limits.some(({ condition }) => condition === 'pregnancy' || condition === 'after birth')) return null;
+  if (!last || state.limits.some(({ condition }) => ['pregnancy', 'after birth', 'pregnancy loss', 'fertility treatment'].includes(condition))) return null;
   const gaps = starts.slice(-7).map((start, index, all) => (index ? dayNumber(start) - dayNumber(all[index - 1]) : 0)).filter(gap => gap >= 20 && gap <= 45).sort((first, second) => first - second);
   const length = gaps.length ? gaps[Math.floor(gaps.length / 2)] : usualLength;
   const on = dayNumber(day) - dayNumber(last) + 1;

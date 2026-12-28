@@ -25,17 +25,21 @@ export function topOf(state, name, unit, kit) {
 
 export const canStack = (state, name) => (needs(name) ?? []).some(item => ['machines', 'cables'].includes(item)) || state.log.notes.some(({ exercise, step }) => step && exerciseKey(exercise) === exerciseKey(name));
 
-// How far apart the weights on a machine or stack are: what they said, or what their own sets show. Null when the usual steps are fine.
-export function stepOf(state, name, unit, kit, logged) {
+// How far apart the weights on a machine or stack are: what they said, or what their own sets show, oldest first. Null when the usual steps are fine.
+export function stepOf(state, name, unit, kit, logged, farTooLight = false) {
   const entry = state.log.notes.find(({ exercise, step }) => step && exerciseKey(exercise) === exerciseKey(name));
   if (entry && !(entry.place && kit?.place && entry.place !== kit.place)) return Math.round(convert(entry.step, entry.unit, unit) * 100) / 100;
-  const weights = [...new Set(logged.filter(weight => weight > 0))].sort((first, second) => first - second);
+  const seen = [...new Set(logged.filter(weight => weight > 0))];
+  const weights = [...seen].sort((first, second) => first - second);
   if (weights.length < 2) return null;
   const usual = unit === 'kg' ? 2.5 : 5;
   const step = Math.min(...weights.slice(1).map((weight, index) => weight - weights[index]));
   const whole = value => Math.abs(value / step - Math.round(value / step)) < 0.02;
   if (step < usual * 1.4 || step > usual * 5 || !weights.every(weight => whole(weight - weights[0]))) return null;
   // Two weights 5 kg apart can be anyone's choice. Two that are 7 kg apart can't be, on a stack in steps of 2.5.
+  // Going from 29 to 32.5 because the coach said so isn't a step on their machine. Its advice is always a round number,
+  // and never more than one step unless a set was far too light.
+  if ((farTooLight || step < usual * 2.6) && Math.abs(step / usual - Math.round(step / usual)) > 0.1 && !seen.slice(1).some(weight => Math.abs(weight / usual - Math.round(weight / usual)) > 0.02)) return null;
   return weights.length >= 3 || step <= usual * 3 && Math.abs(step / usual - Math.round(step / usual)) > 0.1 ? Math.round(step * 100) / 100 : null;
 }
 

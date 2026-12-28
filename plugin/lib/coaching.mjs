@@ -6,7 +6,7 @@ import { fastingField, fastingNotices, validFasting } from './fasting.mjs';
 import { countsFood, foodGuide } from './food-guide.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { dietTypes } from './allergies.mjs';
-import { bodyIn, bodyTypes, canBeCleared, conditionOf, conditionTypes, illnessIn, passingIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
+import { adviceFirst, bodyIn, bodyTypes, bumpIn, canBeCleared, conditionOf, conditionTypes, illnessIn, isSeriousInjury, isUrgentNeck, passingIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, jointGroups, movementGroups as broadGroups, proteinTarget } from './planner.js';
@@ -91,7 +91,7 @@ export const coachingTools = [
     object({ goalIds: list(string, 1, 3) }, ['goalIds'])),
   tool('finish_goal', 'Close a goal once the user agrees: reached, or stopped if they no longer want it. It stays in their history. goalId is the main goal unless given. Then ask what’s next.',
     object({ goalId: string, result: choice(['reached', 'stopped']), note: text(300) }, ['result'])),
-  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training. health also holds food, for pregnancy, eating disorders, diabetes, or kidney or heart disease. condition is for anything else that affects training only, such as high blood pressure, a past heart attack, fainting, recent surgery, weak bones, a hernia, asthma, or weight-loss medicine. For both, name the condition. movement is for something to train around, such as a sore elbow; the area alone is enough. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
+  tool('report_limit', 'Record a limit immediately with the user’s exact words. Injury pauses training, and is right for anything broken, dislocated, or torn. health also holds food, for pregnancy, a miscarriage, fertility treatment, eating disorders, diabetes, or kidney or heart disease. condition is for anything else that affects training only, such as high blood pressure, a past heart attack, fainting, recent surgery, weak bones, a hernia, asthma, or weight-loss medicine. For both, name the condition. movement is for something to train around, such as a sore elbow; the area alone is enough. Supply any affected movement groups, and for pain the body area and the exercise that caused it, if known.',
     object({
       text: string, kind: choice(limitTypes), blockedGroups: { type: 'array', items: choice(groups) }, area: choice(bodyAreas), exercise: string, condition: choice(conditionTypes),
     }, ['text', 'kind'])),
@@ -411,18 +411,21 @@ const pastWords = /\b(?:years? ago|in (?:19|20)\d\d|(?:fully|completely) (?:heal
 // Legs that ache after leg day aren’t an injury, whatever tool the words came in with.
 export const soreFrom = (state, text, kind, area) => (state.log && !['health', 'condition', 'movement', 'underweight'].includes(kind) ? soreMuscles(text, area) : null);
 
+// Food stays at maintenance with these, whichever kind they were reported as.
+const aboutBaby = ['pregnancy', 'after birth', 'pregnancy loss', 'fertility treatment'];
+
 export function recordLimits(state, text, kind, blockedGroups = [], named = null, area) {
   const sore = soreFrom(state, text, kind, area);
   if (sore) { saveSore(state, sore, dayKey(coachNow()), randomUUID()); return []; }
   const care = needsCare(text);
-  const condition = named && named !== 'other' ? named : readCondition(text, kind === 'condition') ?? (kind === 'condition' ? 'other' : null);
-  const food = kind === 'health' || care || ['pregnancy', 'after birth'].includes(condition);
+  const condition = named && named !== 'other' ? named : readCondition(text, kind === 'condition') ?? (kind === 'health' && readCondition(text, true) === 'numbness or weakness' ? 'numbness or weakness' : null) ?? (kind === 'condition' ? 'other' : null);
+  const food = kind === 'health' || care || aboutBaby.includes(condition);
   const ids = [];
-  // The pregnancy is over once the baby is there.
-  if (condition === 'after birth') state.limits = state.limits.filter(limit => conditionOf(limit) !== 'pregnancy');
+  // The pregnancy is over once the baby is there, or lost.
+  if (['after birth', 'pregnancy loss'].includes(condition)) state.limits = state.limits.filter(limit => conditionOf(limit) !== 'pregnancy');
   if (kind === 'injury' || (injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups, null, null, area));
   else if (blockedGroups.length) ids.push(addLimit(state, 'movement', text, blockedGroups, null, null, area));
-  if (food) ids.push(addLimit(state, 'health', text, [], care ?? (condition === 'pregnancy' || condition === 'after birth' ? 'medical' : null), condition));
+  if (food) ids.push(addLimit(state, 'health', text, [], care ?? (aboutBaby.includes(condition) ? 'medical' : null), condition));
   else if (condition) ids.push(addLimit(state, 'condition', text, [], null, condition));
   if (kind === 'underweight' || underweightWords.test(text)) ids.push(addLimit(state, 'underweight', text));
   return ids;
@@ -528,7 +531,7 @@ function trainsAround(text) {
 const namedInjury = /\b(?:(?:tennis|golfer\S*|climber\S*) elbow|(?:runner|jumper)\S* knee|(?:bi|tri)ceps? tend\w*|frozen shoulder|rotator cuff|labr(?:um|al)|carpal tunnel|de quervain\S*|shin splints?|plantar|achilles|heel spurs?|turf toe|menisc\w*|patell\w*|[ampl]cl|it band|iliotibial|tend[io]n\w*|bursitis|impingement|sprain\w*|strain\w*)\b/i;
 const spots = [
   [/\b(?:tennis|golfer\S*|climber\S*) elbow\b/i, ['elbows']], [/\b(?:rotator cuff|biceps? tend\w*)\b/i, ['shoulders']], [/\btriceps? tend\w*/i, ['elbows']], [/\b(?:carpal tunnel|de quervain\S*)/i, ['wrists']], [/\b(?:menisc\w*|patell\w*|[ampl]cl|it band|iliotibial)\b/i, ['knees', 'impact']], [/\b(?:ankle|foot|feet|toe|calf|shin|achilles|heel|plantar)s?\b/i, ['feet', 'impact']], [/\b(?:knee|quad)s?\b/i, ['knees', 'impact']], [/\b(?:hip|groin)s?\b/i, ['hips', 'impact']], [/\b(?:leg|hamstring)s?\b/i, ['knees', 'back', 'hips', 'impact']],
-  [/\bback\b/i, ['back', 'impact']], [/\b(?:shoulder|chest|rib)s?\b/i, ['shoulders']], [/\belbows?\b/i, ['elbows']], [/\bwrists?\b/i, ['wrists']], [/\b(?:hand|finger|thumb|forearm)s?\b/i, ['wrists', 'elbows']], [/\bneck\b/i, ['shoulders', 'back']], [/\barms?\b/i, ['shoulders', 'back', 'elbows', 'wrists']],
+  [/\bback\b/i, ['back', 'impact']], [/\b(?:shoulder|chest|rib|collar ?bone|clavicle)s?\b/i, ['shoulders']], [/\belbows?\b/i, ['elbows']], [/\bwrists?\b/i, ['wrists']], [/\b(?:hand|finger|thumb|forearm)s?\b/i, ['wrists', 'elbows']], [/\bneck\b/i, ['shoulders', 'back']], [/\barms?\b/i, ['shoulders', 'back', 'elbows', 'wrists']],
 ];
 // What was saved in the log about healed injuries.
 export const storedInjuries = storedHealed(groups);
@@ -645,6 +648,13 @@ export function changeCoaching(state, name, args) {
       // A sore elbow is enough to know what to leave out.
       const around = kind === 'movement' && !blockedGroups.length ? groupsAround({ area: args.area, text }) : blockedGroups;
       if (kind === 'movement' && !around.length) throw new Error('Nothing saved: it isn’t clear which exercises to leave out. Add the body area, or blockedGroups with one or more of ' + groups.join(', ') + '.');
+      if (isUrgentNeck(text)) {
+        return { limitIds: recordLimits(state, text.trim(), 'injury'), savedAs: 'injury', next: 'A stiff neck with fever or a bad headache can be meningitis. Tell them to get medical help now, not tomorrow. Training is paused.' };
+      }
+      // A broken rib reported as a health condition is still a broken rib.
+      if (['health', 'condition'].includes(kind) && (!args.condition || args.condition === 'other') && isSeriousInjury(text)) {
+        return { limitIds: recordLimits(state, text.trim(), 'injury', [...new Set([...blockedGroups, ...groupsAround({ area: args.area, text })])], null, args.area), savedAs: 'injury', next: 'Training is paused. Ask if a doctor has seen it and what they said, and if nobody has, that comes first. When the doctor is fine with it and they want to train the rest of the body, clear this with their words, and what loads the spot stays left out.' };
+      }
       // Tennis elbow is something to train around, whichever kind it came in as. What healed long ago isn't.
       const spot = kind === 'condition' && (!args.condition || args.condition === 'other') && !blockedGroups.length && namedInjury.test(text) && !pastWords.test(text) && !/\b(?:healed|recovered|no longer|gone|fine now|not? (?:pain|problems?|trouble))\b/i.test(text) && [null, 'other'].includes(readCondition(text, true) ?? null)
         ? groupsAround({ area: args.area, text }) : [];
@@ -655,6 +665,9 @@ export function changeCoaching(state, name, args) {
         state.details.cannotUse = [...new Set([...(state.details.cannotUse ?? []), part])];
         return { limitIds: [], savedAs: 'cannotUse', cannotUse: state.details.cannotUse, next: 'Sessions now leave out what needs ' + (part === 'legs' ? 'their legs' : 'both ' + part.split(' ')[1] + 's') + '. Ask what they can do well, and correct it with cannotUse in save_details if it’s different' + (part === 'one leg' ? ', such as when they train on both legs with a prosthesis (send an empty list)' : part === 'legs' ? ', such as when they can use their legs but not stand' : '') + '.' };
       }
+      // A stubbed toe isn't a reason to stop training.
+      const bump = ['injury', 'health', 'condition'].includes(kind) && !args.exercise && !args.condition && !blockedGroups.length && state.log ? bumpIn(text) : null;
+      if (bump) return { limitIds: [], notSaved: 'This is small and passes by itself, so training isn’t paused and nothing is saved.', next: bump };
       // Being ill for a few days is time off, not something to train around for good.
       const ill = ['health', 'condition'].includes(kind) && !args.condition ? illnessIn(text) : null;
       if (ill && state.log) return ill === 'cold' ? { limitIds: [], notSaved: 'A cold isn’t saved as a condition. With only a runny nose or a mild sore throat, a shorter, easier session is fine: pass energy low to get_today. With fever, a cough from the chest, or aching all over, rest: use plan_break with kind sick.' } : { limitIds: [], ...sickFor(state, ill === 'long' ? 7 : 4) };
@@ -663,7 +676,9 @@ export function changeCoaching(state, name, args) {
       const sore = soreFrom(state, text, kind, args.area);
       if (sore) saveSore(state, sore, dayKey(coachNow()), randomUUID());
       if (sore) return { limitIds: [], savedAsSoreness: soreNote(sore) };
-      return { limitIds: recordLimits(state, text.trim(), kind, [...around, ...(kind === 'injury' ? painGroups(args) : [])], args.condition, args.area) };
+      const limitIds = recordLimits(state, text.trim(), kind, [...around, ...(kind === 'injury' ? painGroups(args) : [])], args.condition, args.area);
+      const first = adviceFirst(state.limits.filter(({ id }) => limitIds.includes(id)));
+      return { limitIds, ...(first ? { next: first } : {}) };
     }
     case 'clear_limit': {
       if (!only(args, ['limitId', 'text']) || !nonempty(args.limitId) || !nonempty(args.text)) throw invalidArguments();

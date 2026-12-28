@@ -173,6 +173,18 @@ function numberChecks(name, unit, sets, details) {
   ];
 }
 
+// One set far heavier than all the others, for about as many reps: 60, 160, 60. Not even the first time is that how anyone trains.
+export function strangeSet(unit, sets) {
+  const done = sets.filter(({ weight, reps }) => weight > 0 && reps).map(set => ({ set, reps: set.reps, kg: convert(set.weight, unit, 'kg') }));
+  if (done.length < 3) return null;
+  const top = done.reduce((best, entry) => (entry.kg > best.kg ? entry : best));
+  const others = done.filter(entry => entry !== top);
+  const next = Math.max(...others.map(({ kg }) => kg));
+  const usual = others.map(({ reps }) => reps).sort((first, second) => first - second)[others.length >> 1];
+  // After warming up, the heavy set comes last and has fewer reps.
+  return top.kg >= next * 1.8 && top.kg - next >= 8 && top.reps >= usual * (top === done.at(-1) ? 0.9 : 0.6) ? top.set : null;
+}
+
 // Lines with this are about numbers nobody should cheer for yet.
 const askFirst = 'Ask before celebrating:';
 function workoutChecks(workout, earlier, details) {
@@ -181,6 +193,12 @@ function workoutChecks(workout, earlier, details) {
     const known = sets.filter(set => set.reps && set.weight !== null).map(set => ({ ...set, unit }));
     const before = heaviest(lastSets(earlier, name));
     const now = heaviest(known);
+    const strange = isAssisted(name) ? null : strangeSet(unit, sets);
+    // What they've lifted before says whether it can be right.
+    const odd = strange && !(before * 1.4 >= convert(strange.weight, unit, 'kg')) && !unlikely(name, convert(estimatedMax(strange), unit, 'kg'), details) ? strange : null;
+    if (odd) {
+      return [...numberChecks(name, unit, sets, details), name + ' has one set at ' + odd.weight + ' ' + unit + ', far heavier than the others. ' + askFirst + ' is that a typo? Correct it, or if it’s right, correct this workout with just sure. Until then the plan goes by the other sets.'].filter(Boolean);
+    }
     return [
       ...numberChecks(name, unit, sets, details),
       sets.some(set => set.weight === null && !set.setting) && 'No weight was given for ' + name + '. Ask, then correct it.',

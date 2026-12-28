@@ -7,13 +7,14 @@ import { choice, date, flag, integer, list, number, object, problem, string, tex
 const oneSet = object({ reps: integer(1, 50), percent: number(20, 110), more: flag }, ['reps']);
 const exercise = object({
   setPlan: list(oneSet, 1, 10), max: number(1, 1000), maxUnit: choice(['kg', 'lb']), superset: text(10),
-  name: text(80), sets: integer(1, 10), reps: list(integer(1, 50), 2, 2), minutes: number(1, 1440), distanceKm: number(0.05, 500), distanceMiles: number(0.03, 310),
+  name: text(80), sets: integer(1, 10), reps: list(integer(1, 50), 2, 2), minutes: number(1, 1440), distanceKm: number(0.005, 500), distanceMiles: number(0.003, 310),
+  seconds: integer(1, 3600), restSeconds: integer(10, 900), note: text(200),
 }, ['name']);
 const sessions = minimum => list(object({ name: text(60), weekday: choice(weekdays), exercises: list(exercise, 1, 15) }, ['name', 'exercises']), minimum, 84);
 
 export const programTools = [
   tool('save_program', 'Save the training program they follow, or one you wrote together, after they confirm it. Sessions repeat in order. Give weekday only when they train on fixed days, then for every session. '
-    + 'List a session twice if it comes twice. For sets that differ, such as 5/3/1, use setPlan: one entry per set, with percent of their max if the program uses it and more for “as many as possible”. Give max if they know it; otherwise it’s estimated from the log. To raise a max later, pass only maxes, without sessions; the rest stays the same. Exercises with the same superset letter are done back to back. For a cycle of several weeks, list every session in order without weekdays. This replaces the whole saved program; an empty list stops following it. Weights aren’t part of it, because they are worked out each day.',
+    + 'List a session twice if it comes twice. For sets that differ, such as 5/3/1, use setPlan: one entry per set, with percent of their max if the program uses it and more for “as many as possible”. Give max if they know it; otherwise it’s estimated from the log. To raise a max later, pass only maxes, without sessions; the rest stays the same. Exercises with the same superset letter are done back to back. Give seconds for what they hold or do for time, such as a 45-second plank, distanceKm for carries and sleds (0.03 is 30 m), restSeconds when the program says how long to rest, and note for what it says about an exercise, such as a slow lowering. For a cycle of several weeks, list every session in order without weekdays. This replaces the whole saved program; an empty list stops following it. Weights aren’t part of it, because they are worked out each day.',
   object({ sessions: sessions(0), maxes: { ...list(object({ exercise: text(80), max: number(1, 1000), unit: choice(['kg', 'lb']) }, ['exercise', 'max', 'unit']), 1, 15), description: 'New maxes for lifts in the saved program, after a yes.' }, once: { ...flag, description: 'True for a program with an end, such as eight weeks that change every week. List every session in order, from the one they do next. When the last one is done, the coach asks what’s next instead of starting over. For the same few sessions again and again, leave it out.' } })),
 ];
 export const storedProgram = list(object({ savedOn: date, sessions: sessions(1), once: flag, after: string, maxesOn: date }, ['savedOn', 'sessions']), 0, 1);
@@ -132,8 +133,8 @@ export function programSummary(state, now = coachNow()) {
     savedOn: program.savedOn, ...(finished ? { finished } : of ? { progress: 'session ' + place + ' of ' + of + ' comes next' } : {}), next: finished ? null : session?.name ?? next.name + ' on ' + next.weekday,
     sessions: program.sessions.map(({ name, weekday, exercises }) => ({
       name, ...(weekday ? { weekday } : {}),
-      exercises: exercises.map(({ name: move, sets, reps, minutes, distanceKm, setPlan, superset }) => [move, setPlan ? setPlan.map(set => set.reps + (set.more ? '+' : '') + (set.percent ? ' at ' + set.percent + '%' : '')).join(' / ') : sets && reps ? sets + ' x ' + (reps[0] === reps[1] ? reps[0] : reps.join('–')) : sets ? sets + ' sets' : reps ? reps.join('–') + ' reps' : '',
-        distanceKm ? distanceKm + ' km' : '', minutes ? minutes + ' min' : '', superset ? 'superset ' + superset : ''].filter(Boolean).join(', ')),
+      exercises: exercises.map(({ name: move, sets, reps, minutes, distanceKm, setPlan, superset, seconds, restSeconds, note }) => [move, setPlan ? setPlan.map(set => set.reps + (set.more ? '+' : '') + (set.percent ? ' at ' + set.percent + '%' : '')).join(' / ') : sets && reps ? sets + ' x ' + (reps[0] === reps[1] ? reps[0] : reps.join('–')) : sets ? sets + ' sets' : reps ? reps.join('–') + ' reps' : '',
+        distanceKm ? (distanceKm < 1 ? Math.round(distanceKm * 1000) + ' m' : distanceKm + ' km') : '', seconds ? seconds + ' seconds' : '', restSeconds ? 'rest ' + restSeconds + ' s' : '', note ? 'note: ' + note : '', minutes ? minutes + ' min' : '', superset ? 'superset ' + superset : ''].filter(Boolean).join(', ')),
     })),
   };
 }

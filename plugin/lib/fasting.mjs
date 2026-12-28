@@ -19,7 +19,7 @@ export function canEat({ eatFrom, eatUntil }, now) {
   return from < until ? at >= from && at < until : at >= from || at < until;
 }
 
-const risky = ['diabetes', 'pregnancy', 'after birth', 'heart condition', 'heart attack or stroke', 'weight-loss medicine'];
+const risky = ['diabetes', 'pregnancy', 'after birth', 'pregnancy loss', 'fertility treatment', 'heart condition', 'heart attack or stroke', 'weight-loss medicine'];
 export function fastingNotices(state, day) {
   if (!fastingOn(state, day)) return [];
   const found = [...new Set(state.limits.map(limit => conditionOf(limit) ?? (limit.kind === 'health' ? 'a health condition' : null)).filter(name => name && (risky.includes(name) || name === 'a health condition')))];

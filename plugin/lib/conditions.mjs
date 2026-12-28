@@ -8,15 +8,20 @@ const operation = '(?:surgery|operation|operated on|c-section|c section|caesarea
 // How to train with each one follows NHS advice and the American Heart Association's 2023 update on resistance training.
 const conditions = {
   'heart attack or stroke': { stop: true, words: /\bheart attacks?\b|\bcardiac arrest\b|\b(?:had|have had|survived|after|since) (?:a|my|two) (?:mini[- ]?|small |minor )?strokes?\b|\bstroke survivor\b/, tip: 'heart' },
-  'chest pain or fainting': { stop: true, words: /\b(?:pain|tightness|pressure) in my chest\b|\bchest (?:pains?|tightness)\b|\bfaint(?:ed|ing)?\b(?! (?:line|smell|pulse))|\b(?:black(?:ed|ing)? ?out|pass(?:ed|ing)? out)\b[^.]*\b(?:train\w*|exercis\w*|work\w*|squat\w*|gym|lift\w*|run\w*)\b/, tip: 'heart' },
+  'chest pain or fainting': { stop: true, words: /\b(?:pain|tightness|pressure) in my chest\b|\bchest (?:pains?|tightness)\b|\btight chest\b|\bchest (?:is|feels|felt) (?:\w+ )?tight\b|\bfaint(?:ed|ing)?\b(?! (?:line|smell|pulse))|\b(?:black(?:ed|ing)? ?out|pass(?:ed|ing)? out)\b[^.]*\b(?:train\w*|exercis\w*|work\w*|squat\w*|gym|lift\w*|run\w*)\b/, tip: 'heart' },
   'recent surgery': { stop: true, words: new RegExp('\\b' + operation + '\\b[^.]{0,25}\\b' + recent + '\\b|\\b(?:just had|recovering from|' + recent + ')\\b[^.]{0,25}\\b' + operation + '\\b'), tip: 'surgery' },
+  'detached retina': { stop: true, words: /\b(?:detached|torn) retinas?\b|\bretinal (?:detachment|tears?)\b|\bretina (?:is |has |was )?(?:detached|torn?|coming off)\b/, tip: 'retina' },
+  aneurysm: { stop: true, always: true, words: /\baneurysms?\b/, tip: 'aneurysm' },
   concussion: { stop: true, words: /\bconcuss\w*\b|\b(?:hit|banged|bumped|knocked) my head\b[^.]*\b(?:dizz\w*|headaches?|nause\w*|sick|vomit\w*|threw up|blurr\w*|foggy|confused|memory|light hurts)\b/, tip: 'concussion' },
   'blood clot': { stop: true, words: /\bblood clots?\b|\bdvt\b|\bthrombosis\b|\bpulmonary embolism\b|\bclot in my (?:leg|lung|arm)s?\b/, tip: 'clot' },
   'cancer treatment': { stop: true, words: /\bchemo(?:therapy)?\b|\bradiotherapy\b|\bradiation (?:therapy|treatment)\b|\b(?:cancer treatment|treatment for \w* ?cancer|immunotherapy)\b|\b(?:have|got|with|fighting) (?:\w+ ){0,2}(?:cancer|leuk(?:a)?emia|lymphoma)\b/, tip: 'cancer' },
   'long covid or ME': { pace: true, words: /\b(?:long|post)[- ]?(?:covid|haul\w*)\b|\bchronic fatigue\b|\bme ?\/ ?cfs\b|\bcfs\b|\bmyalgic\b|\bpost-?exertional\b|\bpostviral fatigue\b|\bpost-viral fatigue\b/, tip: 'pace' },
+  'pregnancy loss': { words: /\bmiscarr\w*\b|\bstill ?(?:birth|born)\b|\blost (?:the|my|our) (?:baby|pregnancy)\b|\bpregnancy loss\b|\bectopic\b|\b(?:had|having|after) an abortion\b/, tip: 'loss' },
   pregnancy: { words: /\bpregnan\w*\b/, tip: 'pregnancy' },
   'after birth': { gentle: true, words: /\bpost-?partum\b|\bgave birth\b|\bgiven birth\b|\bhad (?:a|my|our) (?:\w+ )?baby\b/, tip: 'birth' },
-  'heart condition': { words: /\bheart (?:disease|condition|problems?|failure|surgery|murmur)\b|\b(?:angina|arrhythmia|a-?fib|atrial fibrillation|cardiomyopathy|aneurysm|pacemaker|heart stents?|beta[- ]?blockers?)\b/, tip: 'heart' },
+  'fertility treatment': { words: /\bivf\b|\bicsi\b|\bfertility (?:treatments?|drugs?|medicines?|medications?|clinic|injections?)\b|\bembryo transfer\b|\begg (?:retrieval|collection|freezing)\b|\bfreez\w* my eggs\b|\bovarian stimulation\b/, tip: 'fertility',
+    not: /\b(?:jump\w*|hops?|hopping|skipping|burpees?|sprints?|running|run|jog\w*|trampoline?\w*|russian twists?|wood ?chops?|kipping)\b/i, why: 'jolts and twists the ovaries while they’re larger than usual', until: true },
+  'heart condition': { words: /\bheart (?:disease|condition|problems?|failure|surgery|murmur)\b|\b(?:angina|arrhythmia|a-?fib|atrial fibrillation|cardiomyopathy|pacemaker|heart stents?|beta[- ]?blockers?)\b/, tip: 'heart' },
   'high blood pressure': { words: /\bhigh blood pressure\b|\bblood pressure is (?:too |very |really )?high\b|\bhypertensi(?:on|ve)\b/, tip: 'pressure' },
   'weak bones': { words: /\bosteo(?:porosis|penia)\b/, tip: 'bones', not: /\b(?:sit[- ]?ups?|crunch(?:es)?|russian twists?|v[- ]?ups?|jefferson\w*|toe touches)\b/i, why: 'bends or twists the spine under load' },
   'joint replacement': { words: /\b(?:hip|knee|shoulder|joint) replacement\b|\breplaced my (?:hip|knee|shoulder)\b|\b(?:new|artificial|prosthetic) (?:hip|knee|shoulder)\b/, tip: 'joint', always: true, until: true,
@@ -30,7 +35,7 @@ const conditions = {
   epilepsy: { light: true, words: /\bepilep\w*\b|\bseizures?\b/, tip: 'epilepsy', until: true, not: /\b(?:bench press|incline\b.*\bpress|floor press|skull ?crushers?|lying triceps|(?:overhead|military) press|dumbbell fl(?:y|ye|yes|ies)|swimming|treadmill)\b/i, unless: /\bmachine\b/i, why: 'no weight over the face or head, and no swimming alone, until seizures are well controlled' },
   POTS: { light: true, words: /\bpots\b(?! (?:and|of|with))|\bpostural (?:orthostatic )?tachycardia\b|\borthostatic (?:hypotension|intolerance)\b/, tip: 'upright' },
   'lung disease': { light: true, words: /\bcopd\b|\bemphysema\b|\bchronic bronchitis\b|\b(?:lung|pulmonary) (?:disease|fibrosis)\b|\bcystic fibrosis\b|\bbronchiectasis\b/, tip: 'lungs' },
-  glaucoma: { light: true, words: /\bglaucoma\b|\bhigh eye pressure\b|\bdetached retina\b|\bretinal detachment\b/, tip: 'eyes', not: /\b(?:handstands?|headstands?|shoulder stands?|inver(?:ted|sion)s?(?! rows?)|decline|pike|downward dog)\b/i, why: 'head below the heart raises the pressure in the eyes' },
+  glaucoma: { light: true, words: /\bglaucoma\b|\bhigh eye pressure\b/, tip: 'eyes', not: /\b(?:handstands?|headstands?|shoulder stands?|inver(?:ted|sion)s?(?! rows?)|decline|pike|downward dog)\b/i, why: 'head below the heart raises the pressure in the eyes' },
   arthritis: { light: true, words: /\barthriti\w*\b|\bosteoarthriti\w*\b|\blupus\b|\bankylosing\b|\bspondyl\w*\b|\bgout\b/, tip: 'arthritis' },
   hypermobility: { light: true, words: /\bhypermobil\w*\b|\behlers\b|\beds\b/, tip: 'bendy' },
   'nerve condition': { light: true, words: /\bmultiple sclerosis\b|^\W*(?:i have |i've got )?ms\W*$|\bparkinson\w*\b|\bneuropathy\b|\bcerebral palsy\b|\bmyasthenia\b|\bmuscular dystrophy\b/, tip: 'nerves' },
@@ -52,6 +57,9 @@ const conditions = {
   'weight-loss medicine': { light: true, words: /\b(?:ozempic|wegovy|mounjaro|zepbound|semaglutide|tirzepatide|liraglutide|saxenda|glp-?1)\b/, tip: 'medicine' },
   'performance drugs': { light: true, words: /\b(?:anabolic|steroid cycle|on steroids|take steroids|taking steroids|trenbolone|tren|dianabol|dbol|winstrol|anavar|deca|sarms?|clenbuterol|clen|dnp|growth hormone|hgh)\b/, tip: 'drugs' },
   // These don't get in the way of training. Only read when someone reports them, not from a goal.
+  // New numbness can be a nerve or a stroke, and neither is for a coach to judge.
+  'numbness or weakness': { stop: true, reported: true, tip: 'numb',
+    words: /^(?!.*\b(?:carpal|sciatica|multiple sclerosis|ms|neuropath\w*|diabet\w*|slipped|herniated|asleep|sleep\w*|cycl\w*|bik\w*|handlebars?|gloves|cold|dentist|injection)\b).*(?:\bnumb(?:ness)?\b|\bpins and needles\b|\btingl\w*\b|\b(?:no|lost|losing) (?:feeling|strength|power) in\b|\b(?:can't|cannot|can not) (?:feel|move) my\b|\b(?:arm|leg|hand|foot|face|side) (?:\w+ ){0,2}(?:drooping|gave way|gives way|went weak)\b)/ },
   'everyday condition': { light: true, reported: true, words: /\bmenopaus\w*\b|\bperimenopaus\w*\b|\bpcos\b|\bpolycystic\b|\bendometriosis\b|\bthyroid\w*\b|\bhypothyroid\w*\b|\bhashimoto\w*\b|\bcholesterol\b|\badhd\b|\bautis\w*\b|\b(?:anti-?)?depress\w*\b|\bdeaf\w*\b|\bhard of hearing\b|\bhearing (?:loss|aids?)\b|\banxiety\b|\bpanic attacks?\b|\bbipolar\b|\bptsd\b|\bmigraines?\b|\bscoliosis\b|\bibs\b|\birritable bowel\b|\bcrohn\w*\b|\bcolitis\b|\bibd\b|\breflux\b|\bgerd\b|\bintoleran\w*\b|\bcoeliac\b|\bceliac\b|\becze?ma\b|\bpsoriasis\b|\bflat feet\b|\blow blood pressure\b|\binsomnia\b|\bsleep apno?ea\b|\bhay ?fever\b|\bsickle[- ]cell trait\b|\ballerg\w*\b/, tip: 'everyday' },
   other: { light: true, tip: 'other' },
 };
@@ -67,6 +75,11 @@ const tips = {
   clot: 'Exercise can move a clot, so nothing until their doctor says what’s safe. Sudden breathlessness, chest pain, or coughing blood is an emergency. On blood thinners, avoid anything with a risk of falls or knocks.',
   cancer: 'Moving gently often helps during treatment, but their cancer team decides what and when. On bad days, a short walk or nothing is right. With low blood counts they should stay out of crowded gyms, and with a line in the arm or chest, ask before any lifting with that side. Never suggest eating less.',
   pace: 'Doing too much can make them worse a day or two later, so this isn’t about pushing through or adding a little each week. Stop while there’s still energy left, keep days off between, and ask how the next two days were. After a crash, do clearly less or nothing. On a bad day, rest is the plan. Their doctor should know if it’s getting worse.',
+  retina: 'This is about their sight, so an eye doctor comes first, today if it’s new: flashes, new floaters, or a shadow in the view. No lifting, running, jumping, or bending over until that doctor says what’s fine.',
+  aneurysm: 'Heavy lifting and holding the breath push the blood pressure far up. The doctor who follows it says whether, what, and how heavy. A sudden, terrible headache, or sudden pain in the chest, belly, or back, is an emergency.',
+  numb: 'A doctor should see new numbness, tingling, or weakness before they train. If it came on suddenly, above all on one side, or with a drooping face, trouble speaking, chest pain, or trouble holding urine, they need to call the emergency number now.',
+  loss: 'Say you’re sorry first, and leave goals and numbers alone for now. A walk is fine as soon as they feel like it. Normal training can start again when the bleeding has stopped and they feel ready, and after an operation or a later loss when their doctor says so. Offer time off with plan_break, for as long as they want. Heavy bleeding, fever, or strong pain needs a doctor the same day.',
+  fertility: 'The clinic’s rules come first. Walking, easy cardio on a machine, and light to moderate weights are usually fine. From the hormone injections until about two weeks after the eggs are taken out, no jumping, running, twisting, or heavy lifting, because the larger ovaries can twist. Sudden strong belly pain means calling the clinic right away.',
   pregnancy: 'Nothing flat on the back for long, especially after 16 weeks, and nothing with a risk of falling or a knock to the bump. They should always be able to talk. Stop for bleeding, dizziness, strong pain, or feeling unwell, and call the midwife or doctor.',
   birth: 'Start with walking, breathing, and pelvic floor work. Heavier training usually waits for the postnatal check. Stop for bleeding, pain, or a heavy feeling in the pelvis.',
   pressure: 'If it isn’t under control, ask them to see a doctor before lifting. ' + breathe,
@@ -150,9 +163,19 @@ const passing = [
   { words: /\b(?:period|menstrual) (?:cramps?|pains?)\b|\bcramps? (?:from|because of|with) my period\b|\b(?:on|got|started) my period\b/, advice: 'Training is fine and often helps. If they don’t feel like it, pass energy low to get_today, or rest. Ask once if they want it counted, and save the first day with log_day. If the pain keeps them from normal days, a doctor can help.' },
   { reason: 'the examination', rest: 1, words: /\b(?:colonoscopy|endoscopy|gastroscopy)\b/, advice: 'Rest for the day, above all after a sedative, and eat and drink normally again first. Tomorrow a normal session is fine if they feel well, unless the hospital said something else, such as after removing a polyp.' },
   { words: /\bblood (?:test|work|draw)\b/, advice: 'Fine to train after eating and drinking something. Keep that arm out of heavy pulling for a few hours.' },
+  { reason: 'the migraine', rest: 1, words: /\b(?:have|having|got|woke up with|fighting|feel) (?:a|another|this) (?:\w+ )?migraine\b|\bmigraine (?:attack|today|right now|now|this morning|tonight|coming)\b/, advice: 'No training during it: rest somewhere dark and quiet, and drink. Tomorrow start easy if it’s gone. A sudden, worst-ever headache, or one with weakness, trouble speaking, or a stiff neck and fever, is an emergency.' },
+  { reason: 'the nosebleed', rest: 1, words: /\bnose ?bleeds?\b|\bnose (?:is |was |started |keeps )?bleeding\b/, advice: 'Sit, lean forward, and pinch the soft part of the nose for 10 to 15 minutes. No lifting, hard cardio, or hanging upside down for the rest of the day, because it can start again. If it doesn’t stop, is very heavy, or came after a blow to the head, they need medical help. If it keeps coming back, above all while lifting, have the blood pressure checked.' },
+  { words: /\bconstipat\w*\b/, advice: 'Training is fine, and a walk often helps. Breathe out on the effort instead of holding the breath, and drink enough. More fibre from fruit, oats, beans, and vegetables, step by step. If it lasts more than two or three weeks, or there’s blood or strong pain, a doctor should look.' },
+  { words: /\b(?:slept|sleep|got|had|only)\b[^.]{0,25}\b(?:[0-5]|one|two|three|four|five)(?:[.,]5| and a half)? ?(?:h|hrs?|hours?)\b|\b(?:bad|short|awful|rough) night\b|\bslept (?:badly|terribly|poorly|awfully)\b|\b(?:didn't|couldn't|did not|could not) sleep\b|\bno sleep\b/, advice: 'Pass sleepHours to get_today, and today’s session gets shorter and lighter. Resting is fine too. If most nights are like this, save the usual hours with log_day and talk about sleep first.' },
+  { words: /\b(?:exams?|finals|deadlines?|work|wedding|moving|school|uni\w*)\b[^.]{0,15}\bstress\w*|\bstress\w*\b[^.]{0,25}\b(?:exams?|finals|deadlines?|work|wedding|moving|school|uni\w*)\b|\b(?:so|very|really|too|pretty) stressed\b|\bstressful (?:day|week|time|month)\b/, advice: 'Training helps with stress, as long as it doesn’t become one more thing to manage. Offer shorter sessions with minutes, or an easy week with plan_break, and leave the diet and any big changes for later. If it doesn’t pass or they feel hopeless, someone to talk to matters more than training.' },
+  { words: /\bdentists?\b|\bdental (?:appointment|check\w*|cleaning)\b|\b(?:tooth )?filling\b/, advice: 'A check, a cleaning, or a filling changes nothing. After an injection, wait until the numb feeling is gone. If a tooth comes out, tell the coach, because that needs two or three quiet days.' },
+  { words: /(?<!side )\b(?:stitches|sutures)\b/, advice: 'Until the stitches are out and it has closed, usually one to two weeks, leave out what pulls on it, rubs it, or presses on it. Save that with report_limit, kind movement, with the area. No swimming or sauna. The rest of the body can train. Red, hot, pus, or a wound that opens needs a doctor. What the doctor said about lifting comes first.' },
+  { words: /\bcontact lens(?:es)?\b|\bnew (?:glasses|lenses)\b/, advice: 'It changes nothing about training. Glasses can slip when sweating, and a strap helps. No contact lenses while swimming without goggles.' },
+  { words: /\b(?:got|have|getting|new|my|wear) (?:\w+ )?braces\b|\b(?:invisalign|retainer)\b/, advice: 'Training is fine. Contact sports need a mouthguard made for braces. For the first days, soft food is easier: yoghurt, eggs, oats, soup, fish, lentils. Offer get_meal_ideas with that.' },
+  { words: /\b(?:a|bad|slight|mild|dull) headache\b/, advice: 'Water, something to eat, and fresh air first. If it’s mild, pass energy low to get_today for an easy session, and stop if it gets worse. No training after a blow to the head. A sudden, worst-ever headache, or one with fever and a stiff neck, is an emergency.' },
   { words: /\bjet[- ]?lag\w*\b/, advice: 'For two or three days, pass energy low to get_today. Daylight, a walk, and eating at the new times help most.' },
 ];
-const lasting = /\b(?:every (?:month|time|week)|always|chronic|constantly|allerg\w*|infect\w*|fever|swoll?en|swelling|reaction|faint\w*|pass(?:ed|ing) out|dizz\w*|chest|heart|breath\w*|severe|unbearable|terrible|heavy bleeding|won't stop|doesn't stop|for (?:weeks|months|years)|clot\w*|surgery|operation|results?|doctors?|dentist said)\b/;
+const lasting = /\b(?:every (?:month|time|week)|always|chronic|constantly|allerg\w*|infect\w*|fever|swoll?en|swelling|reaction|faint\w*|pass(?:ed|ing) out|dizz\w*|chest|heart|breath\w*|severe|unbearable|terrible|heavy bleeding|often|keeps? (?:getting|having|coming)|panic|anxiety|depress\w*|burn(?:ed|t)? ?out|won't stop|doesn't stop|for (?:weeks|months|years)|clot\w*|surgery|operation|results?|doctors?|dentist said)\b/;
 // One of those things from today or yesterday, with how many days of rest are left. Null for anything that lasts or that isn't clear.
 export function passingIn(text) {
   const words = text.toLowerCase().replace(/’/g, "'");
@@ -163,6 +186,45 @@ export function passingIn(text) {
   const later = /\b(?:tomorrow|next (?:week|month)|will|going to|planning|appointment|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/.test(words);
   return { ...found, rest: later ? 0 : Math.max(0, (found.rest ?? 0) - past), advice: (later ? 'It hasn’t happened yet, so plan the hard session before it. After it: ' : '') + found.advice };
 }
+// Small things that hurt or feel odd for a few days. Pausing all training for them helps nobody.
+const bumps = [
+  { words: /\b(?:stub|bang|bump|knock)\w*\b[^.]{0,20}\btoes?\b|\btoes?\b[^.]{0,20}\bstubbed\b/, advice: 'Everything that doesn’t press on the toe is fine: upper body, seated machines, a bike if it doesn’t hurt. If it’s crooked, very swollen, or still hurts to walk on after two or three days, have it checked for a break.' },
+  { words: /\bbruis\w*\b|\bblack and blue\b/, advice: 'Training is fine. Leave out what presses on it, such as a bar on a bruised shin or hip. Big bruises that come without a reason are one for a doctor.' },
+  { words: /\bpaper ?cut\b|\bsplinter\b|\b(?:cut|nicked|sliced|scraped|grazed|scratched|burnt|burned|burn on|cut on|scrape on)\b[^.]{0,25}\b(?:fingers?|thumb|hand|palm|toe|foot|knees?|elbow|shin|arm|leg|skin)\b/, advice: 'Clean it, cover it, and train. For a hand, machines, straps, or a glove keep the grip off it for a few days. If it won’t stop bleeding, gapes, or turns red and hot, a doctor should look.' },
+  { ache: true, words: /\bstiff neck\b|\bneck\b[^.]{0,15}\b(?:stiff|tight)\b|\btight neck\b|\bcrick in (?:my|the) neck\b/, advice: 'Usually gone in a few days. Keep moving it gently, keep it warm, and leave out overhead presses, shrugs, and a bar on the back until it turns freely. The rest is fine. If it follows a fall or a crash, or comes with numb arms, fever, or a bad headache, they need a doctor.' },
+  { ache: true, words: /\b(?:tight|stiff)\b[^.]{0,15}\b(?:back|hips?|hip flexors?|hamstrings?|calf|calves|quads?|glutes?|shoulders?|ankles?)\b|\b(?:back|hips?|hip flexors?|hamstrings?|calf|calves|quads?|glutes?|shoulders?|ankles?)\b[^.]{0,20}\b(?:tight|stiff)\b/, advice: 'Tight isn’t injured. Moving helps more than resting: warm up longer, start the first exercise lighter, and leave out only what makes it worse today. If it turns into real pain, or it’s in the back and pulls down a leg, report it again.' },
+  { painless: true, words: /\b(?:click(?:s|ing|y)?|crack(?:s|ing|ly)|pop(?:s|ping)|crunch(?:es|ing|y)|creak\w*|grinding|snapping)\b[^.]{0,30}\b(?:knees?|shoulders?|hips?|elbows?|ankles?|wrists?|neck|back|joints?)\b|\b(?:knees?|shoulders?|hips?|elbows?|ankles?|wrists?|neck|back|joints?)\b[^.]{0,20}\b(?:click(?:s|ing|y)?|crack(?:s|ing|ly)|pop(?:s|ping)?|crunch(?:es|ing|y)|creak\w*|grinds?|grinding|snap(?:s|ping))\b/, advice: 'Joints that click without pain or swelling are normal and nothing to train around. If it starts to hurt, swell, lock, or give way, report it again.' },
+];
+const alarm = /\b(?:can't|cannot|can not|couldn't|could not|unable|limp\w*|numb\w*|tingl\w*|shoot\w*|radiat\w*|down my (?:leg|arm)s?|severe\w*|sharp|unbearable|terrible|excruciating|swoll?en|swelling|infect\w*|pus|fever|headaches?|deep|stitches|bones?|brok\w*|fractur\w*|sprain\w*|strain\w*|torn|tore|pulled|dislocat\w*|accident|crash\w*|fell|fall|hit my head|head|ribs?|eyes?|weeks|months|years|worse|always|chronic|lock(?:s|ed|ing)|gives? way|gave way|surgery|operation|blood thinners?)\b/;
+const hurting = /\b(?:pain\w*|hurt\w*|ach(?:e|es|ing|y)|sore)\b/;
+const painFree = /\b(?:no|without(?: any)?|zero) (?:\w+ )?pain\b|\b(?:doesn't|does not|don't|didn't|isn't|not) (?:really |actually |even )?(?:hurt\w*|pain\w*|ache|sore)\b|\bpain-?(?:less|free)\b/g;
+export function bumpIn(text) {
+  const words = text.toLowerCase().replace(/’/g, "'");
+  const found = bumps.find(entry => entry.words.test(words));
+  if (!found || alarm.test(words) || aboutOthers.test(words) || denied.test(words.slice(0, words.match(found.words).index)) || readCondition(text)) return null;
+  const hurts = hurting.test(words.replace(painFree, ''));
+  return hurts && (found.ache || found.painless) ? null : found.advice;
+}
+
+// Meningitis starts like a stiff neck with the flu.
+export const isUrgentNeck = text => /\bstiff neck\b|\bneck (?:\w+ ){0,2}stiff\b/i.test(text) && /\b(?:fever\w*|high temperature|(?:bad|terrible|worst|severe|awful) headache|light hurts|confus\w*|rash)\b/i.test(text) && !aboutOthers.test(text.toLowerCase());
+
+// Broken, out of the joint, or torn through. Whatever it was reported as, a doctor comes before the next session.
+const part = '(?:bones?|arm|forearm|wrist|hand|finger|thumb|knuckle|leg|shin|ankle|foot|heel|toe|ribs?|collar ?bone|clavicle|shoulder|elbow|hip|pelvis|vertebrae?|spine|back|neck|nose|jaw|knee ?cap|patella|femur|tibia|fibula|scaphoid|metatarsal|tail ?bone|sternum|skull)';
+const tissue = '(?:[apm]cl|lcl|ligaments?|tendons?|achilles|pec\\w*|bi?ceps|triceps|hamstrings?|quad\\w*|calf|muscles?)';
+const serious = new RegExp([
+  `\\b(?:broke|broken|fractured?|cracked|dislocat\\w*|subluxat\\w*)\\b[^.]{0,25}\\b${part}\\b`,
+  `\\b${part}\\b[^.]{0,20}\\b(?:is|was|got|are)\\b[^.]{0,12}\\b(?:broken|fractured|cracked|dislocated|out of (?:the |its )?(?:joint|socket))\\b`,
+  `\\b${part}\\b[^.]{0,12}\\b(?:popped|came|slipped|went) out\\b`,
+  `\\b(?:stress|hairline) fractures?\\b`, `\\b${part} (?:stress )?fractures?\\b`,
+  `\\b(?:torn?|tore|ruptured?|snapped)\\b[^.]{0,20}\\b${tissue}\\b`, `\\b${tissue}\\b[^.]{0,20}\\b(?:tears?|torn|ruptur\\w*|snapped)\\b`,
+].join('|'));
+export function isSeriousInjury(text) {
+  const words = text.toLowerCase().replace(/’/g, "'");
+  const found = words.match(serious);
+  return Boolean(found) && !denied.test(words.slice(0, found.index)) && !aboutOthers.test(words) && !longAgo.test(words) && !/\b(?:healed|recovered|no longer|fine now|years ago|last year|old (?:injury|fracture|break|tear))\b/.test(words) && !readCondition(text);
+}
+
 const illness = /\b(?:flu|influenza|fever(?:ish)?|high temperature|stomach (?:bug|flu)|vomit\w*|throwing up|food poisoning|gastro\w*|norovirus|chest infection|bronchitis|pneumonia|covid(?:-19)?|corona(?:virus)?|tonsillitis|strep throat|(?:sinus|ear|throat|kidney|urinary) infection|mono(?:nucleosis)?|glandular fever)\b/;
 // A few days ill, a mere cold, or null for anything that lasts.
 export function illnessIn(text) {
@@ -174,7 +236,9 @@ export function illnessIn(text) {
 
 export const conditionOf = ({ kind, condition, text }) => (['health', 'condition'].includes(kind) ? condition ?? readCondition(text) ?? (kind === 'condition' ? readCondition(text, true) ?? 'other' : null) : null);
 // A doctor's OK to train normally ends the held weights, but not the advice.
-export const canBeCleared = limit => { const name = conditionOf(limit); return Boolean(name) && !conditions[name].stop && (isCareful(limit) || conditions[name].until) && !limit.cleared && (limit.kind === 'condition' || ['pregnancy', 'after birth'].includes(name)); };
+export const canBeCleared = limit => { const name = conditionOf(limit); return Boolean(name) && !conditions[name].stop && (isCareful(limit) || conditions[name].until) && !limit.cleared && (limit.kind === 'condition' || ['pregnancy', 'after birth', 'pregnancy loss', 'fertility treatment'].includes(name)); };
+// For some, what they need to hear can't wait until the next session.
+export const adviceFirst = limits => { const said = limits.map(conditionOf).find(name => ['detached retina', 'aneurysm', 'numbness or weakness', 'pregnancy loss', 'fertility treatment'].includes(name)); return said ? tips[conditions[said].tip] : null; };
 export const stopsTraining = limit => Boolean(conditions[conditionOf(limit)]?.stop) && !limit.cleared;
 
 const healed = limit => conditionOf(limit) === 'joint replacement' && /\byears? ago\b|\bin (?:19|20)\d\d\b/i.test(limit.text);

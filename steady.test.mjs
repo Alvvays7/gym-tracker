@@ -266,7 +266,9 @@ test('short races get a long, a fast, and an easy day', () => {
   const test3 = person({}, 'Get faster', { cardio: { activity: 'Rowing machine', distanceKm: 2, minutes: 7.5, days: 3 } });
   test3.goals[0].startedOn = key(-21);
   for (const day of [-6, -4, 0]) log(test3, day, [{ name: 'Rowing machine', sets: [{ distanceKm: 2, seconds: 500 }] }]);
-  assert.match(getToday(test3, {}, at(1)).exercises[0].why, /Test day/);
+  // The day after a row is a day off, and the test comes when they're fresh.
+  assert.equal(getToday(test3, {}, at(1)).type, 'rest');
+  assert.match(getToday(test3, {}, at(2)).exercises[0].why, /Test day/);
 });
 
 test('short names belong to the full ones', () => {

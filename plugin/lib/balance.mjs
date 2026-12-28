@@ -20,7 +20,7 @@ export const ideasFor = area => areas[area].ideas;
 // Areas with next to no work in four weeks, while others got plenty.
 export function neglectedAreas(state, blockedGroups, now = coachNow()) {
   const today = dayNumber(dayKey(now));
-  const workouts = gymOnly(state).log.workouts.filter(({ day }) => today - dayNumber(day) < 28 && today >= dayNumber(day));
+  const workouts = gymOnly(state, { small: true }).log.workouts.filter(({ day }) => today - dayNumber(day) < 28 && today >= dayNumber(day));
   const days = [...new Set(workouts.map(({ day }) => day))];
   if (days.length < 6 || today - dayNumber(days[0]) < 20) return [];
   const sets = Object.fromEntries(Object.keys(areas).map(area => [area, 0]));

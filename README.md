@@ -135,6 +135,12 @@ weeks stay short until your legs are ready, a sore shin gets the bike instead, a
 get real sprint days. The weekly check-in tells water from fat, notices when meals are missing
 from the log, and gives one small step when protein or sleep is short.
 
+Ask it every day and it still spreads your sessions over the week, with a day between that you
+can always skip. Physio exercises, a daily plank, a dance class, or the ride to work come on
+top and don't use up a gym day. If you missed Wednesday, it offers that session on Thursday.
+Your own program can hold rest times, seconds, notes, and short carries. A stubbed toe doesn't
+stop your training, a broken rib does, and a race right after the flu gets an honest talk.
+
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can

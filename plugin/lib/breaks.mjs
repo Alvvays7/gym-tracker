@@ -20,11 +20,22 @@ export const dietBreakOn = (state, day) => state.log?.breaks?.find(({ kind, from
 export const isOff = entry => entry?.kind === 'sick' || entry?.kind === 'away';
 
 // Reported as ill without a date. A few days to start with, and longer once they know.
+// A race in the days after being ill. Racing on a virus is the one thing that can harm the heart.
+export function raceAfterSick(state, until, today) {
+  const race = liveGoals(state).filter(({ plan }) => plan.event && plan.by >= today && dayNumber(plan.by) - dayNumber(until) <= 10).sort((first, second) => first.plan.by.localeCompare(second.plan.by))[0];
+  if (!race) return null;
+  const after = dayNumber(race.plan.by) - dayNumber(until);
+  const rule = 'Starting is only sensible when every sign has been gone for at least a day or two without medicine, a week after a fever or anything in the chest, and one or two easy sessions felt normal.';
+  return { goal: race.text, day: race.plan.by, why: after <= 0 ? 'Their race is on ' + race.plan.by + ', while they’re still off sick. Racing ill can harm the heart, so talk now about skipping it, moving to a later one, or a shorter distance.'
+    : 'Their race is on ' + race.plan.by + ', ' + (after === 1 ? 'one day' : after + ' days') + ' after they’re due to be well. ' + rule + ' Then without a target time, starting slower than planned. Nobody loses fitness in a week, so there’s nothing to catch up on. A later race is a good choice too.' };
+}
+
 export function sickFor(state, days, now = coachNow()) {
   const today = dayKey(now);
   const already = state.log.breaks.find(({ kind, from, until }) => kind === 'sick' && from <= today && until >= today);
   const { break: entry } = already ? { break: already } : planBreak(state, { kind: 'sick', until: dayFromNumber(dayNumber(today) + days - 1) }, now);
-  return { savedAsSick: entry, next: 'No training until ' + entry.until + '. Rest, drink, and eat what they can. Wait until the fever has been gone for a full day without medicine, and then start with an easy session. Change the end with plan_break when they feel better sooner or need longer.' + (days > 5 ? ' With this one, a doctor should say when training is fine again.' : '') + ' Trouble breathing, chest pain, or confusion needs urgent help.' };
+  const race = raceAfterSick(state, entry.until, today);
+  return { savedAsSick: entry, ...(race ? { race } : {}), next: 'No training until ' + entry.until + '. Rest, drink, and eat what they can. Wait until the fever has been gone for a full day without medicine, and then start with an easy session. Change the end with plan_break when they feel better sooner or need longer.' + (days > 5 ? ' With this one, a doctor should say when training is fine again.' : '') + ' Trouble breathing, chest pain, or confusion needs urgent help.' };
 }
 
 // A day or two without training after giving blood or losing a tooth. It isn't being ill, so nothing has to be eased back in.
@@ -73,7 +84,8 @@ export function planBreak(state, args, now = coachNow()) {
     ];
   });
   state.log.breaks = [...kept, entry].sort((first, second) => first.from.localeCompare(second.from));
-  return { saved: true, break: entry, days: length };
+  const race = kind === 'sick' ? raceAfterSick(state, until, today) : null;
+  return { saved: true, break: entry, days: length, ...(race ? { race } : {}) };
 }
 
 // The first two sessions after three or more sick days are gentler ones.

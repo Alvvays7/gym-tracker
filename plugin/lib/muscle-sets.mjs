@@ -31,7 +31,7 @@ const hardSets = sets => {
 export function setsPerMuscle(state, now = coachNow(), weeks = 1) {
   const today = dayNumber(dayKey(now));
   const from = dayFromNumber(today - weeks * 7 + 1);
-  const done = gymOnly(state).log.workouts.filter(({ day }) => day >= from && day <= dayFromNumber(today)).flatMap(({ exercises }) => exercises);
+  const done = gymOnly(state, { small: true }).log.workouts.filter(({ day }) => day >= from && day <= dayFromNumber(today)).flatMap(({ exercises }) => exercises);
   if (!done.length) return null;
   const list = muscles.map(entry => ({ muscle: entry[0], sets: Math.round(done.reduce((all, { name, sets }) => all + share(name, entry) * hardSets(sets), 0) / weeks * 2) / 2 }));
   const unknown = [...new Set(done.filter(({ name, sets }) => sets.some(({ reps }) => reps) && !muscles.some(entry => share(name, entry))).map(({ name }) => name))];
