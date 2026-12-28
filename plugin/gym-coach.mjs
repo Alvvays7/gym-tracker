@@ -37,8 +37,8 @@ import { getProgress, progressTools } from './lib/progress-report.mjs';
 import { getToday, getWeek, getWeight, trainingTools } from './lib/training.mjs';
 import { checkInStatus, getReview, saveCheckIn, weeklyTools } from './lib/weekly.mjs';
 
-const dataVersion = 17;
-const pluginVersion = '0.17.0';
+const dataVersion = 18;
+const pluginVersion = '0.18.0';
 const lockWaitMs = 2000;
 const lockOwnerPattern = /^([1-9]\d{0,8})-[0-9a-f-]{36}$/;
 const protocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -232,7 +232,7 @@ const isFact = name => name === 'remember_fact' || name === 'forget_fact';
 
 // Keep the pain history and weigh-ins in step when they arrive through another tool.
 function followUp(state, before, name, args) {
-  if (name === 'save_details' && args.weight >= 20 && args.weight <= 400) recordWeight(state, args.weight);
+  if (name === 'save_details' && args.weight >= 20 && args.weight <= 400) recordWeight(state, args.weight, undefined, undefined, true);
   const known = new Set(before.limits.map(({ id }) => id));
   const reported = name === 'report_limit' && args.kind === 'injury' && soreFrom(state, args.text, 'injury', args.area) ? [] : name === 'report_limit' && args.kind === 'injury'
     ? [{ text: args.text, exercise: args.exercise, area: bodyAreas.includes(args.area) ? args.area : args.area && 'other' }]

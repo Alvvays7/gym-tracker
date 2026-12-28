@@ -13,7 +13,7 @@ import { countsFood } from './food-guide.mjs';
 import { timedProgress } from './timed.mjs';
 import { resultChanges } from './results.mjs';
 import { calorieTarget, dayKey, exerciseKey, proteinTarget } from './planner.js';
-import { between, calorieAverage, calorieDays, convert, dayFromNumber, dayNumber, isAssisted, strengthHistory, weightTrend } from './progress.js';
+import { believable, between, calorieAverage, calorieDays, convert, dayFromNumber, dayNumber, isAssisted, strengthHistory, weightTrend } from './progress.js';
 import { integer, object, problem, text, tool } from './schema.mjs';
 
 export const progressTools = [
@@ -46,7 +46,8 @@ export function getProgress(state, args, now = coachNow()) {
   if (found) throw new Error(found);
   const { weeks = 12, exercise } = args;
   const today = dayKey(now);
-  const { workouts, meals, weights, ticks } = state.log;
+  const { workouts, meals, ticks } = state.log;
+  const weights = believable(state.log.weights);
   const start = dayFromNumber(dayNumber(today) - weeks * 7 + 1);
   const inRange = ({ day }) => day >= start && day <= today;
   // Bad days count as training, but not as a sign of strength.

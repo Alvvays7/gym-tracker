@@ -2,7 +2,7 @@
 import { dietBreakOn } from './breaks.mjs';
 import { coachingContext, coachProfile, hidesNumbers, liveGoals } from './coaching.mjs';
 import { dayKey } from './planner.js';
-import { dayFromNumber, dayNumber } from './progress.js';
+import { believable, dayFromNumber, dayNumber } from './progress.js';
 
 // Weigh-ins right after a break mostly show water and food, so food suggestions wait.
 export const nearDietBreak = (state, day) => state.log.breaks.some(({ kind, from, until }) => kind === 'diet' && from <= day && dayNumber(day) - dayNumber(until) <= 14);
@@ -40,7 +40,7 @@ export function bulkCheck(state, now) {
   const today = dayNumber(dayKey(now));
   const since = dayNumber(goal.revisions.every(revision => revision.plan.calories > 0) ? goal.startedOn : goal.foodSince ?? goal.startedOn);
   const weeks = Math.floor((today - since) / 7);
-  const mean = (from, to) => { const kilos = state.log.weights.filter(({ day }) => dayNumber(day) >= from && dayNumber(day) <= to).map(({ kg }) => kg); return kilos.length ? kilos.reduce((sum, kg) => sum + kg, 0) / kilos.length : null; };
+  const mean = (from, to) => { const kilos = believable(state.log.weights).filter(({ day }) => dayNumber(day) >= from && dayNumber(day) <= to).map(({ kg }) => kg); return kilos.length ? kilos.reduce((sum, kg) => sum + kg, 0) / kilos.length : null; };
   const [first, last] = [mean(since - 7, since + 13), mean(today - 13, today)];
   if (weeks < 16 || !first || !last) return null;
   const share = last / first - 1;

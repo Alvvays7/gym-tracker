@@ -94,6 +94,17 @@ export const isBodyWeight = (kg) => Number.isFinite(kg) && kg >= 40 && kg <= 250
 
 // Daily weight jumps around with water and food, so the trend is a seven-day average.
 // A straight line through every weigh-in, and how far off it could be just from water going up and down from day to day.
+// Weigh-ins that can't be right, such as pounds typed as kilos: far from the ones before, and no other one near that day agrees.
+// sure is there when the person confirmed it.
+export function believable(entries) {
+  return entries.filter(({ kg, sure, day }, index) => {
+    if (sure) return true;
+    const near = list => list.filter(other => Math.abs(dayNumber(other.day) - dayNumber(day)) <= 14);
+    const [before, after] = [near(entries.slice(Math.max(0, index - 5), index)), near(entries.slice(index + 1, index + 6))];
+    return !(before.length || after.length > 1) || [...before, ...after].some(other => Math.abs(other.kg - kg) / other.kg <= 0.05);
+  });
+}
+
 export function weightLine(entries) {
   if (entries.length < 4) return null;
   const days = entries.map(({ day }) => dayNumber(day));

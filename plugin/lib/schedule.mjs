@@ -26,12 +26,15 @@ export const generatedTitles = ['Full-body session', 'Modified session', 'Push s
 // Good for them, but not what builds the strength their sessions are for.
 const gentleClass = /\b(?:yoga|pilates|stretch(?:ing|es)?|mobility|tai chi|qi ?gong|foam roll\w*|barre|meditation|breathing)\b/i;
 
+// Daily life and resting. It's good to move, but it's no session.
+const daily = /\b(?:garden(?:ing|ed)?|yard ?work|lawn|house ?work|chores?|clean(?:ing|ed) (?:the |my )?(?:house|home|flat|apartment|garage|car|kitchen|bathroom)|house ?cleaning|spring cleaning|vacuuming|hoovering|mopping|(?:shovel\w*|clear\w*) snow|snow shovel\w*|mov(?:ing|ed) (?:house|home|flat|furniture|boxes)|diy|shopping|errands|play(?:ing|ed) with (?:the |my |our )?(?:kids?|children|dog|son|daughter|grandchildren|grandkids)|sauna|steam room|hot tub|jacuzzi|(?:ice|cold) (?:bath|plunge|shower)s?|cryo\w*|massage(?: gun)?|physio(?:therapy)? (?:appointment|visit)|sex|golf|bowling|darts|fishing|kegels?|pelvic floor\b.*|nap)\b|^\W*(?:warm[- ]?up|cool[- ]?down)\W*$/i;
+
 // The log without matches, classes, and practice, so ten minutes of stretching doesn't use up a gym day.
 export function gymOnly(state) {
   const practice = practiceKeys(state);
   const goals = liveGoals(state).flatMap(({ plan }) => (plan.cardio ? [exerciseKey(plan.cardio.activity)] : []));
   const walks = liveGoals(state).some(({ plan }) => /walk|hik|run|jog|step/i.test(plan.cardio?.activity ?? ''));
-  const side = name => !goals.includes(exerciseKey(name)) && (gentleClass.test(name) || (!walks && cardioKind(name) === 'walking'));
+  const side = name => !goals.includes(exerciseKey(name)) && (gentleClass.test(name) || daily.test(name) || (!walks && cardioKind(name) === 'walking'));
   if (!practice.size && !sports(state).length && !state.log.workouts.some(({ exercises }) => exercises.some(({ name }) => side(name)))) return state;
   const extra = ({ name }) => side(name) || practice.has(exerciseKey(name)) || (!goals.includes(exerciseKey(name)) && Boolean(sportNamed(state, name)));
   // A run in their own program is part of that session, even when running is also their sport.

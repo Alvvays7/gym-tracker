@@ -16,7 +16,7 @@ import { measurementChanges } from './measurements.mjs';
 import { cycleToday, sameTimeLastCycle } from './periods.mjs';
 import { realNeeds } from './real-needs.mjs';
 import { calorieTarget, dayKey } from './planner.js';
-import { calorieDays, dayFromNumber, dayNumber, weekdayOf } from './progress.js';
+import { believable, calorieDays, dayFromNumber, dayNumber, weekdayOf } from './progress.js';
 import { choice, flag, list, number, object, problem, text, tool } from './schema.mjs';
 import { daysInARow, stuckLifts } from './training.mjs';
 
@@ -49,6 +49,46 @@ function waterJump(entries, today) {
 }
 
 // The same jump one or two weeks later still makes the whole month look flat.
+// A weekly average hides that the week is fine and two days undo it.
+function weekendFood(meals, profile, { rate, target, halfLogged }, today) {
+  const cut = profile.plan?.calories;
+  if (!(cut < 0) || !target || halfLogged || profile.foodHold || profile.notCounting || (rate !== null && rate <= cut * 0.03 * 0.7)) return null;
+  const days = calorieDays(meals, dayFromNumber(today)).filter(({ day, complete }) => complete && today - dayNumber(day) <= 28);
+  const mean = list => list.reduce((all, { calories }) => all + calories, 0) / list.length;
+  const pairs = [['Saturday', 'Sunday'], ['Friday', 'Saturday'], ['Thursday', 'Friday']].flatMap(names => {
+    const on = days.filter(({ day }) => names.includes(weekdayOf(day)));
+    const off = days.filter(({ day }) => !names.includes(weekdayOf(day)));
+    return on.length >= 5 && off.length >= 8 ? [{ names, on, more: mean(on) - mean(off), rest: mean(off), high: mean(on) }] : [];
+  });
+  const most = pairs.sort((first, second) => second.more - first.more)[0];
+  // One party isn't a habit.
+  if (!most || most.more < Math.max(350, target * 0.15) || most.rest > target * 1.05 || mean(days) < target * 1.03 || most.on.filter(({ calories }) => calories > target * 1.1).length < most.on.length * 0.6) return null;
+  const round = value => Math.round(value / 50) * 50;
+  return 'Most days fit the food target, at about ' + round(most.rest) + ' kcal. ' + most.names.join('s and ') + 's come to about ' + round(most.high) + ', and that takes back much of what the other days save. Nothing is wrong with the other days, so don’t make them stricter without asking. Let them pick: plan the one meal or evening that matters most and keep the rest of those days normal, watch the drinks and snacks, or eat about ' + Math.min(200, round((mean(days) - target) * 7 / 5)) + ' kcal less on the other five and keep the weekends freer. No blame, and no skipped meals to make up for it.';
+}
+
+// Water that came on in a holiday goes again in the two or three weeks after it, and then it looks like losing far too fast.
+// It is water when they're now about where they would be without the jump.
+function waterLeaving(entries, today) {
+  const points = entries.map(({ day, kg }) => ({ ago: today - dayNumber(day), kg }));
+  const mean = values => values.reduce((all, value) => all + value, 0) / values.length;
+  const latest = points.filter(({ ago }) => ago >= 0 && ago < 7);
+  if (!latest.length) return null;
+  for (const back of [11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33]) {
+    const then = points.filter(({ ago }) => ago >= back && ago < back + 7);
+    const before = points.filter(({ ago }) => ago >= back + 7 && ago <= back + 45);
+    if (!then.length || before.length < 4) continue;
+    const [x, y] = [mean(before.map(({ ago }) => ago)), mean(before.map(({ kg }) => kg))];
+    if (Math.max(...before.map(({ ago }) => ago)) - Math.min(...before.map(({ ago }) => ago)) < 10) continue;
+    const spread = before.reduce((all, { ago }) => all + (ago - x) ** 2, 0);
+    // The pace before, but never faster than 1% a week, and never upwards.
+    const daily = Math.max(0, Math.min(y * 0.01 / 7, before.reduce((all, { ago, kg }) => all + (ago - x) * (kg - y), 0) / spread));
+    const expected = ago => y - daily * (x - ago);
+    const jump = mean(then.map(({ kg, ago }) => kg - expected(ago)));
+    if (jump >= Math.max(0.7, y * 0.009) && mean(latest.map(({ kg, ago }) => kg - expected(ago))) >= -y * 0.006) return { jump };
+  }
+  return null;
+}
 function recentWaterJump(entries, today, rate) {
   for (const back of [0, 4, 7, 11, 14]) {
     const found = waterJump(entries, today - back);
@@ -118,7 +158,8 @@ function unloggedFood(meals, today) {
 
 function reviewed(state, feeling, now) {
   // Matches and stretching are welcome, but they aren't the sessions the plan is about.
-  const { log } = practiceOnly(state) ? state : gymOnly(state);
+  const { log: all } = practiceOnly(state) ? state : gymOnly(state);
+  const log = { ...all, weights: believable(all.weights) };
   const profile = coachProfile(state);
   const quiet = hidesNumbers(state);
   // Without a weight or calorie focus, the review has no reason to ask for weigh-ins or meals.
@@ -143,6 +184,8 @@ function reviewed(state, feeling, now) {
   }, now);
   const today = dayNumber(dayKey(now));
   // Up to about 1.7% a week can still be water until there's a whole cycle to compare.
+  const leaving = !quiet && !sameTime && review.rate < -0.8 ? waterLeaving(log.weights, today) : null;
+  if (leaving) review.missing = review.missing.filter(line => !/losing more than 1%/.test(line)).map(line => line.replace(' That’s why your weight is dropping so fast.', ''));
   const tooEarly = Boolean(cycle?.length && !sameTime && (review.rate === null ? settles : Math.abs(review.rate) <= 1.7));
   if (tooEarly) {
     review.rate = null;
@@ -158,26 +201,44 @@ function reviewed(state, feeling, now) {
   const waist = measurementChanges(state, dayFromNumber(today - 42)).find(({ part }) => part === 'waist');
   const shrinking = waist?.trend === 'down' && dayNumber(waist.day) - dayNumber(waist.since) >= 13;
   if (shrinking) review.facts.push('Their waist went from ' + waist.from + ' to ' + waist.now + ' ' + waist.unit + ' since ' + waist.since + '.');
-  if (settles && review.rate === null && log.weights.filter(({ day }) => dayNumber(day) >= dayNumber(settles) - 8).length > 1) {
+  if (settles && review.rate === null && dayNumber(settles) + 13 > today && log.weights.filter(({ day }) => dayNumber(day) >= dayNumber(settles) - 8).length > 1) {
     const heavier = profile.plan.calories > 0;
     review.facts.push('It’s too early to judge the scale. In the first week or so of eating ' + (heavier ? 'more, a kilo or so comes on' : 'less, a kilo or two goes') + ' quickly, and most of that is water and food still in the gut. Say so, so ' + (heavier ? 'it doesn’t worry them' : 'they aren’t disappointed when it slows down') + ', keep the target, and judge it from about ' + dayFromNumber(dayNumber(settles) + 13) + '.');
   }
-  const water = quiet || !(profile.plan?.calories < 0) ? null : recentWaterJump(settles ? log.weights.filter(({ day }) => day >= settles) : log.weights, today, review.rate);
+  // Too few weigh-ins for a trend. The first and the last one still say something, but only roughly.
+  const start = [state.goals.find(({ id }) => id === state.activeGoalId)?.startedOn, profile.foodSince, dayFromNumber(today - 120)].filter(Boolean).sort().at(-1);
+  const rare = quiet || tooEarly || review.rate !== null || !profile.plan?.calories ? [] : log.weights.filter(({ day }) => day >= start && day <= dayKey(now));
+  const between = rare.length > 1 ? dayNumber(rare.at(-1).day) - dayNumber(rare[0].day) : 0;
+  if (between >= 21 && today - dayNumber(rare.at(-1).day) < 21) {
+    const { unit } = rare.at(-1);
+    const kilos = ({ kg }) => Math.round((unit === 'lb' ? kg / 0.45359237 : kg) * 10) / 10;
+    const pace = Math.round((kilos(rare.at(-1)) - kilos(rare[0])) / between * 70) / 10;
+    review.facts.push('Only ' + rare.length + ' weigh-ins since ' + rare[0].day + ', so this is rough: from ' + kilos(rare[0]) + ' to ' + kilos(rare.at(-1)) + ' ' + unit + ', ' + (Math.abs(pace) < 0.1 ? 'about the same' : 'about ' + Math.abs(pace) + ' ' + unit + ' a week ' + (pace < 0 ? 'down' : 'up')) + '. One weigh-in can be a kilo or two off, so change no food because of it.');
+    review.missing = review.missing.filter(line => !/^Weigh in a few times/.test(line));
+    review.missing.push('Two or three weigh-ins a week, in the morning before breakfast, would show whether the food plan works. If they don’t like the scale, a tape around the waist every two weeks works too.');
+  }
+  const water = quiet || leaving || !(profile.plan?.calories < 0) ? null : recentWaterJump(settles ? log.weights.filter(({ day }) => day >= settles) : log.weights, today, review.rate);
   if (water) {
     const shown = kg => Math.round((log.weights.at(-1).unit === 'lb' ? kg / 0.45359237 : kg) * 10) / 10 + ' ' + log.weights.at(-1).unit;
     review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days' + (water.back ? ', about ' + (water.back < 7 ? 'a week' : water.back < 14 ? 'two weeks' : 'three weeks') + ' ago' : '') + '. That’s almost surely water, ' + (cycle?.water ? 'because their period is close' : 'from salty food, creatine, hard training, travel, or a period') + ', and not fat. ' + (water.back ? 'It makes the whole month look flat. Judge the weigh-ins since then, and keep the plan for now.' : 'Keep the plan and look again next week.'));
   }
+  if (leaving) review.facts.push('That drop is mostly water going again. About ' + Math.round(leaving.jump * (log.weights.at(-1).unit === 'lb' ? 1 / 0.45359237 : 1) * 10) / 10 + ' ' + log.weights.at(-1).unit + ' had come on within days a few weeks ago, such as on a holiday or before a period, and now they’re about where they would be without it. It isn’t losing too fast, so change no food for it, and judge the pace again in two weeks.');
+  // Water and a shrinking waist explain a scale that stands still.
+  if (review.wrongWay && (water || leaving || tooEarly || shrinking)) review.missing = review.missing.filter(line => !/^Your weight has .* for weeks, and the plan/.test(line));
+  const weekend = quiet || !['calories', 'both'].includes(review.focus ?? 'both') ? null : weekendFood(log.meals, profile, review, today);
+  if (weekend) review.facts.push(weekend);
   const nights = dailyAverages(state, dayFromNumber(today - 13), dayFromNumber(today)).sleepHours;
   const shortNights = nights?.days >= 4 && nights.average < 6;
   const advice = weekAdvice(state, { profile, review, nights: shortNights ? nights : null, quiet, today });
   review.missing.push(...advice);
   // Two quiet weeks on the scale with meals missing says more about the missing days than about the target.
   const gaps = profile.notCounting ? null : unloggedFood(log.meals, today);
-  const needs = quiet || gaps ? null : realNeeds(state, profile, now);
+  const needs = quiet || gaps || leaving ? null : realNeeds(state, profile, now);
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !((practiceOnly(state) || foodOnly(state)) && ['workoutDays', 'sets', 'rest'].includes(key))
     && !(gaps && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && ['calories', 'calorieOverride'].includes(key) && to < from)
+    && !((leaving || weekend) && ['calories', 'calorieOverride'].includes(key))
     && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
     // Near the bottom of the healthy range, or feeding a baby, the diet stays small.
     && !(profile.smallDiet && ['calories', 'calorieOverride'].includes(key) && to < from)
@@ -190,13 +251,16 @@ function reviewed(state, feeling, now) {
     && !(key === 'calorieOverride' && profile.prescribed)
     // With a health condition, more training is their doctor's call.
     && !(coachingContext(state).limits.careful && ['workoutDays', 'sets'].includes(key) && to > from));
+  // An easy week comes first when lifts are stuck. More sets on top of tired legs only add to it.
+  const sets = suggested.findIndex(({ key, from, to }) => key === 'sets' && to > from);
+  if (sets !== -1 && !practiceOnly(state) && easyWeekDue(state, stuckLifts(state, now).length, now, feeling)) suggested.splice(sets, 1);
   if (gaps && !quiet && profile.plan?.calories < 0 && review.rate !== null && review.rate > -0.1) {
     review.missing = review.missing.filter(line => !/^Log meals/.test(line));
     review.missing.push(gaps === 'weekends' ? 'Their weight holds steady, and no full weekend day is logged in the last two weeks. Weekends are where most of it usually is, so ask kindly what they looked like, and log the next two weekends before changing the target. Don’t suggest eating less yet.'
       : 'Their weight holds steady, but ' + gaps + ' of the last 14 days have no full food log, so nobody knows whether the target works. Ask what those days looked like, and log them for two weeks before changing the target. Don’t suggest eating less yet.');
   }
   if (foodOnly(state)) review.facts = review.facts.filter(fact => !/^You trained/.test(fact));
-  if (profile.prescribed && Math.abs(review.rate ?? 0) > 1) review.facts.push('Their weight is changing by more than 1% a week. Their food numbers come from a professional, so ask them to say so there soon.');
+  if (profile.prescribed && !leaving && Math.abs(review.rate ?? 0) > 1) review.facts.push('Their weight is changing by more than 1% a week. Their food numbers come from a professional, so ask them to say so there soon.');
   const least = calorieTarget(profile)?.lowest;
   if (least && profile.plan?.calories < 0 && Math.abs(review.rate ?? 1) < 0.1) review.facts.push('Their calorie target is already as low as it should go, so more steps and training are what’s left to change, not less food.');
   if (profile.notCounting) {

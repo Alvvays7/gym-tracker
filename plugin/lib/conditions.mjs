@@ -38,12 +38,21 @@ const conditions = {
   anaemia: { light: true, words: /\banaemi[ac]\b|\banemi[ac]\b|\biron deficien\w*\b|\blow iron\b/, tip: 'iron' },
   'kidney or liver disease': { light: true, words: /\b(?:kidney|renal|liver) (?:disease|failure|problems?|stones?|transplant)\b|\bdialysis\b|\bcirrhosis\b|\bfatty liver\b|\bhepatitis\b/, tip: 'organs' },
   hernia: { words: /\bhernia\b/, tip: 'hernia' },
+  'belly separation': { light: true, words: /\bdiastasis\b|\b(?:belly|abdominal|ab|abs|stomach) (?:muscle )?(?:separation|gap)\b|\bseparated (?:abs|abdominals|stomach muscles)\b/, tip: 'belly', until: true,
+    not: /\b(?:sit[- ]?ups?|crunch(?:es)?|leg raises?|v[- ]?ups?|russian twists?|toes[- ]to[- ]bar)\b/i, why: 'pushes the belly apart' },
   asthma: { light: true, words: /\basthma(?:tic)?\b/, tip: 'asthma' },
-  diabetes: { light: true, words: /\bdiabet\w*\b/, tip: 'sugar' },
+  diabetes: { light: true, words: /\bdiabet\w*\b|\b(?:take|taking|use|using|need|inject\w*|on) (?:my )?insulin\b|\binsulin pump\b/, tip: 'sugar' },
+  'blood thinners or a bleeding disorder': { light: true, words: /\bblood[- ]thinn\w*\b|\banti-?coagula\w*\b|\b(?:warfarin|coumadin|apixaban|eliquis|rivaroxaban|xarelto|dabigatran|pradaxa|edoxaban)\b|\bha?emophil\w*\b|\bbleeding disorder\b|\bvon willebrand\w*\b/, tip: 'bleeding',
+    not: /\b(?:box jumps?|depth jumps?|boxing|sparring|mma|wrestling|rugby|tackl\w*)\b/i, why: 'a fall or a hard knock can cause bleeding inside' },
+  'spinal fusion': { light: true, always: true, until: true, words: /\bspinal fusion\b|\bfused (?:spine|vertebra\w*|discs?|disks?|back)\b|\b(?:spine|vertebra\w*|back) (?:is |are |was |were )?fused\b|\b(?:screws?|rods?|metal|plates?)\b[^.]{0,15}\bin my (?:lower |upper )?(?:back|spine|neck)\b|\bback surgery with (?:screws?|rods?)\b/, tip: 'fusion',
+    not: /\b(?:dead ?lifts?|good mornings?|rdls?|romanian|bent[- ]over|barbell rows?|sit[- ]?ups?|crunch(?:es)?|russian twists?|jefferson\w*|barbell squats?|back squats?|kettlebell swings?|jump\w*|burpees?)\b/i, unless: /\b(?:single-leg|one-leg)\b/i, why: 'bends, twists, or loads the fused part of the back a lot' },
+  'spinal cord injury': { always: true, words: /\bspinal cord (?:injur\w*|damage)\b|\b(?:tetra|quadri)pleg\w*\b|\bspina bifida\b/, tip: 'cord', until: true, not: /\b(?:leg|legs|squats?|lunges?|step[- ]?ups?|dead ?lifts?|rdls?|romanian|calf|hip thrusts?|glute bridges?|jump\w*|burpees?|running)\b/i, why: 'not until they’ve said what their legs can do' },
+  'low vision': { light: true, always: true, words: /(?<!colou?r[- ])\bblind\b(?! (?:spots?|date))|\b(?:visually impaired|low vision|partially sighted|lost my (?:sight|vision))\b/, tip: 'sight', not: /\b(?:box jumps?|depth jumps?|jump rope|skipping)\b/i, why: 'hard to do safely without seeing' },
+  'vertigo or dizziness': { light: true, words: /\bvertigo\b|\bmeni[eè]re\w*\b|\bbppv\b|\bbalance disorder\b/, tip: 'dizzy', not: /\b(?:box jumps?|depth jumps?|handstands?|headstands?|burpees?)\b/i, why: 'fast changes of the head’s position can bring the dizziness on' },
   'weight-loss medicine': { light: true, words: /\b(?:ozempic|wegovy|mounjaro|zepbound|semaglutide|tirzepatide|liraglutide|saxenda|glp-?1)\b/, tip: 'medicine' },
   'performance drugs': { light: true, words: /\b(?:anabolic|steroid cycle|on steroids|take steroids|taking steroids|trenbolone|tren|dianabol|dbol|winstrol|anavar|deca|sarms?|clenbuterol|clen|dnp|growth hormone|hgh)\b/, tip: 'drugs' },
   // These don't get in the way of training. Only read when someone reports them, not from a goal.
-  'everyday condition': { light: true, reported: true, words: /\bmenopaus\w*\b|\bperimenopaus\w*\b|\bpcos\b|\bpolycystic\b|\bendometriosis\b|\bthyroid\w*\b|\bhypothyroid\w*\b|\bhashimoto\w*\b|\bcholesterol\b|\badhd\b|\bautis\w*\b|\bdepress\w*\b|\banxiety\b|\bpanic attacks?\b|\bbipolar\b|\bptsd\b|\bmigraines?\b|\bscoliosis\b|\bibs\b|\birritable bowel\b|\bcrohn\w*\b|\bcolitis\b|\bibd\b|\breflux\b|\bgerd\b|\bintoleran\w*\b|\bcoeliac\b|\bceliac\b|\becze?ma\b|\bpsoriasis\b|\bflat feet\b|\blow blood pressure\b|\binsomnia\b|\bsleep apno?ea\b|\bhay ?fever\b|\bsickle[- ]cell trait\b|\ballerg\w*\b/, tip: 'everyday' },
+  'everyday condition': { light: true, reported: true, words: /\bmenopaus\w*\b|\bperimenopaus\w*\b|\bpcos\b|\bpolycystic\b|\bendometriosis\b|\bthyroid\w*\b|\bhypothyroid\w*\b|\bhashimoto\w*\b|\bcholesterol\b|\badhd\b|\bautis\w*\b|\b(?:anti-?)?depress\w*\b|\bdeaf\w*\b|\bhard of hearing\b|\bhearing (?:loss|aids?)\b|\banxiety\b|\bpanic attacks?\b|\bbipolar\b|\bptsd\b|\bmigraines?\b|\bscoliosis\b|\bibs\b|\birritable bowel\b|\bcrohn\w*\b|\bcolitis\b|\bibd\b|\breflux\b|\bgerd\b|\bintoleran\w*\b|\bcoeliac\b|\bceliac\b|\becze?ma\b|\bpsoriasis\b|\bflat feet\b|\blow blood pressure\b|\binsomnia\b|\bsleep apno?ea\b|\bhay ?fever\b|\bsickle[- ]cell trait\b|\ballerg\w*\b/, tip: 'everyday' },
   other: { light: true, tip: 'other' },
 };
 // A condition nobody here knows only holds training back when a doctor has said something about it.
@@ -62,6 +71,7 @@ const tips = {
   birth: 'Start with walking, breathing, and pelvic floor work. Heavier training usually waits for the postnatal check. Stop for bleeding, pain, or a heavy feeling in the pelvis.',
   pressure: 'If it isn’t under control, ask them to see a doctor before lifting. ' + breathe,
   bones: 'Good for them, but no bending forward or twisting under load, such as sit-ups or Jefferson curls, and nothing with a risk of falling.',
+  belly: 'Breathe out on the effort, and leave out anything that makes a ridge or dome down the middle of the belly. Gentle core work helps. A physio, best one for after birth, can check how wide it is and what comes next.',
   hernia: 'Ask what their doctor said about lifting. No straining or breath-holding, and stop if it bulges or hurts.',
   asthma: 'Warm up slowly and for longer, and keep the reliever inhaler within reach. Stop if they wheeze or can’t speak in sentences.',
   sugar: 'Training can lower blood sugar for hours. If they use insulin or tablets that lower it, ask what their care team said about checking it and about eating around training, and keep something sweet nearby.',
@@ -84,7 +94,12 @@ const tips = {
   organs: 'Training usually helps, and heavy fatigue on some days is normal. How much protein, salt, and fluid is for their care team to say, so never set those.',
   everyday: 'It doesn’t change the training plan.',
   held: 'Weights stay where they are, and sessions are a little shorter, until a doctor or physio says they can train normally. Ask exactly what they were told to avoid, and save those movements with report_limit.',
-  other: 'It doesn’t change the training by itself. Ask once whether a doctor told them to hold back with anything, and follow that.',
+  bleeding: 'Lifting and cardio are usually fine, and good for them. What matters is falls and knocks, so no contact sports and nothing they could fall from. A blow to the head needs a hospital check even if they feel fine. A swollen, hot joint, a big bruise without a reason, or bleeding that doesn’t stop is one for the doctor. With haemophilia, ask what their care team said about heavy lifting.',
+  fusion: 'Ask when it was and what the surgeon or physio allows now. The fused part doesn’t bend, so the hips and the parts next to it do more. Keep the back still and supported: machines, chest-supported rows, leg press with the lower back flat, walking. New numbness, a weak leg, or trouble peeing is an emergency.',
+  cord: 'Ask what they can move and feel, how steady they sit, and what their rehab team allows, and save what they can’t use as cannotUse in save_details. Watch the skin for sores, keep cool, and look after the shoulders, because they do everything. With an injury at chest height or above, a sudden pounding headache with sweating or a red face is an emergency.',
+  sight: 'All the usual training works. Machines and cables are easiest to learn, and the same place and order every time helps. Describe movements by touch and feel, never by “look at the picture”, and say weights and settings out loud. Running works with a guide or on a treadmill with a rail.',
+  dizzy: 'Seated and supported exercises first, and hold on to something for standing ones. Move the head slowly, and get up from the floor or bench in steps. Stop when it spins. New or sudden dizziness with a headache, double vision, or weakness is an emergency.',
+  other: 'This coach doesn’t know what it means for training, so never tell them it changes nothing. Ask once what it stops them from doing and what a doctor or physio said about exercise. Save exercises to leave out with report_limit, and what they can’t use for good as cannotUse in save_details. Until they’ve answered, keep it easy.',
 };
 // A line for the common ones, picked by their own words.
 const everyday = [
@@ -93,6 +108,7 @@ const everyday = [
   [/thyroid|hashimoto/i, 'With treated thyroid problems, training works normally. Unusual tiredness or weight change is a reason to have the levels checked.'],
   [/cholesterol/i, 'Regular cardio, lifting, oats, beans, and less saturated fat all help cholesterol. Muscle pain all over while on statins is one for the doctor.'],
   [/depress|anxiety|panic|bipolar|ptsd/i, 'Moving helps, and so does making it small: ten minutes counts. Never use guilt, celebrate showing up, and ask kindly how they are. If they talk about not wanting to live, put training aside and help them reach someone now.'],
+  [/deaf|hearing/i, 'Being deaf or hard of hearing doesn’t change what they can do. Write cues down, and never rely on sounds such as a timer.'],
   [/adhd|autis/i, 'Keep it simple: one clear next step, the same routine, and short sessions when focus is low.'],
   [/migraine/i, 'Drink and eat before training, warm up slowly, and skip it during an attack. A sudden, worst-ever headache is an emergency.'],
   [/scoliosis/i, 'With scoliosis, all the usual exercises are fine. One-sided work helps when sides differ in strength.'],
@@ -175,7 +191,19 @@ const bodies = {
 };
 export const bodyTypes = Object.keys(bodies);
 const inWheelchair = /\b(?:i'm|i am|i've been|i use|i'm using) (?:always |permanently )?(?:in )?a (?:manual |power |electric )?wheelchair\b|\b(?:i'm|i am) (?:a )?(?:paraplegic|wheelchair user)\b|\bmy legs (?:do not|don't|no longer) work\b|\bparaly[sz]ed (?:from the waist|legs)\b/;
-export const bodyOf = ({ details, facts }) => [...new Set([...(details.cannotUse ?? []), ...(details.cannotUse ? [] : facts.some(fact => inWheelchair.test(fact.toLowerCase().replace(/’/g, "'")) && !/\buntil\b/i.test(fact)) ? ['legs'] : [])])];
+// A broken leg heals. These are for good.
+const forNow = /\b(?:until|for (?:a|the next|\w+) (?:few )?(?:days?|weeks?|months?)|broken|broke|fractur\w*|cast|crutches|sprain\w*|temporar\w*|surgery)\b/;
+const lost = part => new RegExp('\\b(?:lost|missing|without) (?:my |a |an |one |the )?(?:left |right |lower )?' + part + '\\b(?! (?:day|strength|power|muscle|size|weight|grip|speed))|\\b(?:only |just )?(?:have |got |with )(?:only |just )?one (?:good |working )?' + part + '\\b(?! (?:is |that is |that\'s )?(?:a (?:bit|little) )?(?:shorter|longer|weaker|stronger|smaller|bigger|thinner|free|day|workout|session))|\\b(?:prosthetic|artificial|amputated|paraly[sz]ed) (?:left |right |lower )?' + part + '\\b|\\b(?:left |right )?' + part + ' (?:is |was |has been |got )?(?:amputated|missing|paraly[sz]ed)\\b|\\bone[- ](?:' + part + 'ged|' + part + 'ed)\\b');
+const lostParts = { 'one leg': [lost('leg'), lost('foot'), /\b(?:below|above)[- ](?:the[- ])?knee amput\w*\b|\bleg amput\w*\b|\bamput\w* (?:of |at |below |above )?(?:the |my )?(?:left |right )?(?:leg|knee|foot)\b/], 'one arm': [lost('arm'), lost('hand'), /\b(?:arm|hand) amput\w*\b|\bamput\w* (?:of |at |below |above )?(?:the |my )?(?:left |right )?(?:arm|elbow|hand)\b/] };
+// What someone said about their body, as something they can't use for good. Null when it heals, or is about someone else.
+export function bodyIn(words) {
+  const text = words.toLowerCase().replace(/’/g, "'");
+  // “As a kid” is about them, and “my kid” isn’t.
+  if (forNow.test(text) || aboutOthers.test(text.replace(/\b(?:as|when i was) an? (?:\w+ )?(?:kid|child|baby|boy|girl|teenager)\b/g, ''))) return null;
+  if (inWheelchair.test(text) || /\b(?:paraplegi\w*|(?:tetra|quadri)plegi\w*|wheelchair[- ](?:user|bound))\b|\b(?:both|no) legs\b[^.]*\bamput\w*|\bamput\w*[^.]*\bboth legs\b|\b(?:double|bilateral) (?:leg )?amput\w*\b/.test(text)) return 'legs';
+  return Object.keys(lostParts).find(part => lostParts[part].some(pattern => { const found = text.match(pattern); return found && !denied.test(text.slice(0, found.index)); })) ?? null;
+}
+export const bodyOf = ({ details, facts, limits = [] }) => [...new Set(details.cannotUse ?? [...facts.map(fact => (bodyIn(fact) === 'legs' ? 'legs' : null)), ...limits.filter(({ kind }) => ['health', 'condition'].includes(kind)).map(({ text }) => bodyIn(text))].filter(Boolean))];
 
 // Why an exercise isn't for this person, or null when it's fine.
 export function unfit(state, name) {

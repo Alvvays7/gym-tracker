@@ -130,6 +130,9 @@ export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, 
   // The target can't work while they eat well past it, or well under it when they want to gain.
   const notDown = Boolean(!farOver && !profile.foodHold && target && profile.plan?.calories < 0 && rate !== null && rate > -0.1 && eaten.days >= 4 && eaten.average > target * 1.1);
   const notUp = Boolean(!farUnder && !profile.foodHold && target && profile.plan?.calories > 0 && rate !== null && rate < 0.05 && eaten.days >= 8 && eaten.average < target * 0.93);
+  // Without a food log nobody knows why, but the scale going the wrong way for weeks is still worth saying.
+  const wrongWay = Boolean(!profile.foodHold && !profile.notCounting && target && profile.plan?.calories && rate !== null && eaten.days < 4
+    && (profile.plan.calories < 0 ? rate > -0.1 : rate < 0.05) && (!trend || Math.abs(trend.rate - profile.plan.calories * 0.03) >= trend.wobble));
   const missing = [
     halfLogged ? 'The log shows about ' + Math.round(eaten.average) + ' kcal a day, ' + (byLog !== null ? 'but the scale says they eat clearly more than that' : 'which is hardly a whole day of food') + ', so meals are missing from it. Ask kindly which ones, and don’t tell them to eat more or less because of this number. If logging everything is too much, offer to go by portions instead.' : '',
     notDown ? 'Your weight isn’t going down because you eat about ' + Math.round((eaten.average - target) / 50) * 50 + ' kcal a day more than your target of ' + target + '. The target itself is fine. Pick one or two things to change, such as drinks, snacks, or portions, or make the goal slower if this one is too hard to keep.' : '',
@@ -140,11 +143,13 @@ export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, 
       + (rate < -1 ? ' That’s why your weight is dropping so fast.' : '') + ' Eat up to the target. Going far under costs muscle, energy, and sleep, and it doesn’t last.' : '',
     rate < -1 && (profile.foodHold || !target) ? 'You’re losing more than 1% of your weight a week, which is fast. Eat a little more, and talk to a doctor if you weren’t trying to lose weight.' : '',
     rate == null && !settles && profile.plan?.track === 'weight' ? 'Weigh in a few times a week so I can judge your weight trend.' : '',
-    eaten.days < 8 && !halfLogged && profile.plan?.calories ? 'Log meals on more days so I can tell whether the calorie target fits.' : '',
+    wrongWay ? 'Your weight ' + (Math.abs(rate) < 0.15 ? 'has hardly moved' : 'has gone ' + (weekly < 0 ? 'down' : 'up')) + ' for weeks, and the plan is to ' + (profile.plan.calories < 0 ? 'lose' : 'gain') + '. Nearly no food is logged, so nobody can say why. Pick one: log everything for two weeks, go by portions instead, or change one thing now, such as '
+      + (profile.plan.calories < 0 ? 'one sugary drink, snack, or spoon of oil less a day.' : 'one extra snack or glass of milk a day.') : '',
+    eaten.days < 8 && !halfLogged && !wrongWay && profile.plan?.calories ? 'Log meals on more days so I can tell whether the calorie target fits.' : '',
   ].filter(Boolean);
   const changed = (days) => checkIns.log.some(({ keys, day }) => day > ago(days) && keys.some((key) => ['sets', 'rest', 'workoutDays'].includes(key)));
   return {
-    today, thisWeek, lastWeek, hadLastWeek, lifts, up: up.length, rate, facts, missing, target, farUnder, halfLogged, trend,
+    today, thisWeek, lastWeek, hadLastWeek, lifts, up: up.length, rate, facts, missing, target, farUnder, halfLogged, wrongWay, trend,
     eaten: eaten.days ? { average: eaten.average, days: eaten.days } : null,
     // Give a change time to show before making training harder, and never ease off twice in one week.
     changedLately: changed(13), changedThisWeek: changed(5),

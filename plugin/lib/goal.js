@@ -214,7 +214,7 @@ export function needsCare(text) {
       ?? part.match(/\b(1\d)[\s-]*(?:years?[\s-]old|yo\b|y\/o)/)?.[1]);
     if (age && age < 18) return 'young';
     if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorders?|bing(?:e|ed|ing)(?! ?-?watch\w*)|purg(?:e|ed|ing)|(?:make|making|made) myself (?:throw up|sick|vomit|puke)|(?:starve|starving|starved) myself)\b/)) return 'eating';
-    if (says(/\b(?:pregnan\w*|postpartum|breast ?feeding|diabet\w*|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
+    if (says(/\b(?:pregnan\w*|postpartum|breast ?feeding|diabet\w*|(?:take|taking|use|using|need|inject\w*|on) (?:my )?insulin|insulin pump|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
   }
   return null;
 }

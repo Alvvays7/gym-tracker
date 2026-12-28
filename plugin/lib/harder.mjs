@@ -24,6 +24,8 @@ const loaded = [
   ['Goblet squat', 'Dumbbell split squat', 'Dumbbell Bulgarian split squat'], ['Kettlebell goblet squat', 'Kettlebell split squat', 'Kettlebell Bulgarian split squat'],
   ['Dumbbell Romanian deadlift', 'Single-leg dumbbell Romanian deadlift'], ['Kettlebell deadlift', 'Single-leg kettlebell deadlift'],
   ['Dumbbell glute bridge', 'Single-leg dumbbell glute bridge'], ['Dumbbell calf raise', 'Single-leg dumbbell calf raise'], ['Dumbbell bench press', 'One-arm dumbbell bench press'], ['Dumbbell floor press', 'One-arm dumbbell floor press'],
+  // A machine at its last plate still has plenty for one leg or arm at a time.
+  ...['leg extension', 'leg press', 'lying leg curl', 'seated leg curl', 'leg curl', 'seated calf raise', 'hack squat'].map(name => [name, 'One-leg ' + name]), ...['machine chest press', 'machine shoulder press', 'machine row', 'seated cable row', 'lat pulldown', 'cable curl', 'cable triceps pushdown'].map(name => [name, 'One-arm ' + name]),
 ];
 export function harderLoaded(name) {
   const key = exerciseKey(name);

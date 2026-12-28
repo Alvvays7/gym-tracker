@@ -8,7 +8,7 @@ import { coachingContext, coachProfile, painGroups, liveGoals, hiddenNumbers as 
 import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { allowedMoves, cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
-import { bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, isAssisted, localDate, weightTrend } from './progress.js';
+import { believable, bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, isAssisted, localDate, weightTrend } from './progress.js';
 import { unlikely } from './first-weights.mjs';
 import { currentKit, storedEquipment } from './equipment.mjs';
 import { finishedProgram, programSummary, storedProgram } from './program.mjs';
@@ -66,7 +66,7 @@ export const loggingTools = [
     + 'Set estimated for guesses and say what you assumed. copyOf repeats an earlier meal, scaled by portion. For a planned meal give its plannedId as planned; that brings the food too, unless you give what they really had. To correct a saved meal use mealId; items then replaces the whole list.',
   object({ ...mealFields, items: list(object({ ...itemFields, product: text(60) }), 1), day: date, copyOf: string, planned: string, portion: number(0.1, 10), mealId: string, again: flag })),
   tool('log_weight', 'Save a body weight the user told you. One per day; a new one replaces that day’s.',
-    object({ weight: number(1, 1000), unit: choice(units), day: date }, ['weight', 'unit'])),
+    object({ weight: number(1, 1000), unit: choice(units), day: date, sure: { ...flag, description: 'Only after a check, when they confirm that the number is right.' } }, ['weight', 'unit'])),
   tool('check_off', 'Mark habits or milestones from the current goal as done, using their saved wording. Use done: false to untick.',
     object({ habits: list(string, 1, 3), milestones: list(string, 1, 3), day: date, done: flag })),
   tool('get_log', 'Look up saved entries, newest first, when the recent ones in the coaching context aren’t enough.',
@@ -84,7 +84,7 @@ const stored = {
     id: string, day: date, ...workoutFields, exercises: list(object({ ...loggedExercise, run: choice(runKinds), sets: list(storedSet, 1, 200) }, ['name', 'unit', 'sets']), 1, 200),
   }, ['id', 'day', 'exercises']),
   meals: object({ id: string, day: date, ...mealFields, planned: string, partial: flag, items: list(object(itemFields, ['name', 'amount', 'unit']), 1) }, ['id', 'day', 'label', ...nutrients]),
-  weights: object({ id: string, day: date, kg: number(20, 400), unit: choice(units) }, ['id', 'day', 'kg', 'unit']),
+  weights: object({ id: string, day: date, kg: number(20, 400), unit: choice(units), sure: flag }, ['id', 'day', 'kg', 'unit']),
   pain: object({ id: string, day: date, ...painInput, workoutId: string }, ['id', 'day', 'text']),
   ticks: object({ goalId: string, kind: choice(['habit', 'milestone']), label: string, day: date }, ['goalId', 'kind', 'label', 'day']),
   checkIns: object({ day: date, feeling: string, note: text(600), keys: list(string), labels: list(string) }, ['day', 'feeling', 'keys', 'labels']),
@@ -334,15 +334,16 @@ function logMeal(state, args, now) {
 
 // The newest weigh-in is the weight the targets use.
 function useLatestWeight(state) {
-  const latest = state.log.weights.at(-1);
+  // A slip of the finger must not set the food target.
+  const latest = believable(state.log.weights).at(-1);
   if (latest) state.details.weight = Math.round(latest.kg * 10) / 10;
   else delete state.details.weight;
 }
 
-export function recordWeight(state, kg, unit = state.log.weights.at(-1)?.unit ?? 'kg', day = dayKey(coachNow())) {
+export function recordWeight(state, kg, unit = state.log.weights.at(-1)?.unit ?? 'kg', day = dayKey(coachNow()), sure = false) {
   const { weights } = state.log;
   const same = weights.find(entry => entry.day === day);
-  const entry = { id: same?.id ?? randomUUID(), day, kg: Math.round(kg * 100) / 100, unit };
+  const entry = { id: same?.id ?? randomUUID(), day, kg: Math.round(kg * 100) / 100, unit, ...(sure ? { sure } : {}) };
   state.log.weights = [...weights.filter(item => item !== same), entry].sort(byDay);
   useLatestWeight(state);
   return entry;
@@ -350,7 +351,8 @@ export function recordWeight(state, kg, unit = state.log.weights.at(-1)?.unit ??
 
 const rounded = value => Math.round(value * 10) / 10;
 
-function weightSummary(weights) {
+function weightSummary(all) {
+  const weights = believable(all);
   const latest = weights.at(-1);
   if (!latest) return null;
   const trend = weightTrend(weights, latest.unit);
@@ -362,7 +364,7 @@ function weightSummary(weights) {
   };
 }
 
-function logWeight(state, { weight, unit, day }, now) {
+function logWeight(state, { weight, unit, day, sure }, now) {
   const kg = convert(weight, unit, 'kg');
   if (kg < 20 || kg > 400) throw new Error('That body weight looks wrong. Check the number and the unit.');
   const on = entryDay(day, now);
@@ -370,12 +372,12 @@ function logWeight(state, { weight, unit, day }, now) {
   // The first one has nothing to compare with but what they said about themselves.
   const toldBefore = !before && state.details.weight;
   const said = toldBefore && Math.abs(kg - toldBefore) / toldBefore > 0.12;
-  const entry = recordWeight(state, kg, unit, on);
+  const entry = recordWeight(state, kg, unit, on, sure);
   if (hidesNumbers(state)) return { saved: true, weightId: entry.id, check: [], notices: [...coachingContext(state).notices, hidden] };
-  const jump = before && dayNumber(on) - dayNumber(before.day) <= 14 && Math.abs(kg - before.kg) / before.kg > 0.05;
+  const jump = !sure && before && dayNumber(on) - dayNumber(before.day) <= 14 && Math.abs(kg - before.kg) / before.kg > 0.05;
   return {
     saved: true, weightId: entry.id, weight: weightSummary(state.log.weights),
-    check: jump ? ['That’s more than 5% different from ' + before.day + '. Check the number and the unit.'] : said ? ['Their details said ' + Math.round(convert(toldBefore, 'kg', unit)) + ' ' + unit + ', which is quite different. Ask which one is right, and correct the other.'] : [], notices: coachingContext(state).notices,
+    check: jump ? ['That’s more than 5% different from ' + before.day + '. Check the number and the unit. Until another weigh-in agrees, it changes no food target and no trend. If they’re sure, save it again with sure.'] : said ? ['Their details said ' + Math.round(convert(toldBefore, 'kg', unit)) + ' ' + unit + ', which is quite different. Ask which one is right, and correct the other.'] : [], notices: coachingContext(state).notices,
   };
 }
 

@@ -110,6 +110,10 @@ if you don't want to count calories. From 65 it adds a few minutes of balance pr
 hikes it builds up the climb and the backpack, and for workouts against the clock it compares
 your times. Anything you log before four in the morning counts for the day before.
 
+A mistyped weigh-in never changes your food. If you can't swim far yet, you get short lengths
+with rests. Tell it when a machine has no more weight, and it finds another way to make it
+harder. It also notices when weekends undo a good week, and says so without blame.
+
 After about five weeks of logged food and weigh-ins it works out how much you really use and
 can go by that instead of a formula. If you want, it counts your period dates, so water isn't
 read as fat. A sore elbow, wrist, hip, or foot takes away only the exercises that load it, and

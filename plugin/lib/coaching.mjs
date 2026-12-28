@@ -6,7 +6,7 @@ import { fastingField, fastingNotices, validFasting } from './fasting.mjs';
 import { countsFood, foodGuide } from './food-guide.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { dietTypes } from './allergies.mjs';
-import { bodyTypes, canBeCleared, conditionOf, conditionTypes, illnessIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
+import { bodyIn, bodyTypes, canBeCleared, conditionOf, conditionTypes, illnessIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
 import { milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, jointGroups, movementGroups as broadGroups, proteinTarget } from './planner.js';
@@ -643,6 +643,12 @@ export function changeCoaching(state, name, args) {
       const spot = kind === 'condition' && (!args.condition || args.condition === 'other') && !blockedGroups.length && namedInjury.test(text) && !pastWords.test(text) && !/\b(?:healed|recovered|no longer|gone|fine now|not? (?:pain|problems?|trouble))\b/i.test(text) && [null, 'other'].includes(readCondition(text, true) ?? null)
         ? groupsAround({ area: args.area, text }) : [];
       if (spot.length) return { limitIds: recordLimits(state, text.trim(), 'movement', spot, null, args.area), savedAs: 'movement', next: 'Exercises that load it are left out until they clear it. Say which kind, ask what else bothers it, and suggest a physio if it isn’t getting better.' };
+      // A wheelchair or a missing leg isn't a condition to be careful with. It's what they can't use, and the plan goes by that.
+      const part = ['health', 'condition', 'movement'].includes(kind) && (!args.condition || args.condition === 'other') ? bodyIn(text) : null;
+      if (part && [null, 'other'].includes(readCondition(text, true))) {
+        state.details.cannotUse = [...new Set([...(state.details.cannotUse ?? []), part])];
+        return { limitIds: [], savedAs: 'cannotUse', cannotUse: state.details.cannotUse, next: 'Sessions now leave out what needs ' + (part === 'legs' ? 'their legs' : 'both ' + part.split(' ')[1] + 's') + '. Ask what they can do well, and correct it with cannotUse in save_details if it’s different' + (part === 'one leg' ? ', such as when they train on both legs with a prosthesis (send an empty list)' : part === 'legs' ? ', such as when they can use their legs but not stand' : '') + '.' };
+      }
       // Being ill for a few days is time off, not something to train around for good.
       const ill = ['health', 'condition'].includes(kind) && !args.condition ? illnessIn(text) : null;
       if (ill && state.log) return ill === 'cold' ? { limitIds: [], notSaved: 'A cold isn’t saved as a condition. With only a runny nose or a mild sore throat, a shorter, easier session is fine: pass energy low to get_today. With fever, a cough from the chest, or aching all over, rest: use plan_break with kind sick.' } : { limitIds: [], ...sickFor(state, ill === 'long' ? 7 : 4) };

@@ -6,7 +6,7 @@ import { resultsOf } from './results.mjs';
 import { repSets } from './logging.mjs';
 import { cardioKind, dayKey, exerciseKey } from './planner.js';
 import { raceEstimate } from './run-week.mjs';
-import { bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, strengthHistory, weightTrend } from './progress.js';
+import { believable, bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, strengthHistory, weightTrend } from './progress.js';
 
 const one = value => Math.round(value * 10) / 10;
 
@@ -120,7 +120,7 @@ function liftForecast(state, goal, today, lift) {
 
 function weightForecast(state, goal, today) {
   const target = goal.plan.targetWeight;
-  const { weights } = state.log;
+  const weights = believable(state.log.weights);
   const unit = weights.at(-1)?.unit ?? 'kg';
   const show = kg => one(convert(kg, 'kg', unit)) + ' ' + unit;
   const trend = weightTrend(weights, 'kg').filter(({ day }) => today - dayNumber(day) <= 28);

@@ -2,7 +2,7 @@
 import { coachNow } from './clock.mjs';
 import { cycleToday } from './periods.mjs';
 import { calorieTarget, dayKey } from './planner.js';
-import { calorieDays, dayFromNumber, dayNumber, weightLine } from './progress.js';
+import { believable, calorieDays, dayFromNumber, dayNumber, weightLine } from './progress.js';
 import { date, integer, list, number, object } from './schema.mjs';
 
 export const storedNeeds = list(object({ day: date, calories: integer(600, 8000), share: number(0.5, 1.6) }, ['day', 'calories', 'share']), 0, Infinity);
@@ -39,8 +39,9 @@ export function realNeeds(state, profile, now = coachNow()) {
   const weekends = eaten.filter(({ day }) => [0, 6].includes(new Date(day + 'T12:00').getDay())).length;
   // Days that aren't logged are often the bigger ones.
   if (eaten.length < between * 0.75 || weekends < between / 7) return null;
-  const weighed = state.log.weights.filter(({ day }) => dayNumber(day) >= from && dayNumber(day) <= today);
-  const week = end => state.log.weights.filter(({ day }) => dayNumber(day) <= end && dayNumber(day) > end - 7).map(({ kg }) => kg);
+  const weights = believable(state.log.weights);
+  const weighed = weights.filter(({ day }) => dayNumber(day) >= from && dayNumber(day) <= today);
+  const week = end => weights.filter(({ day }) => dayNumber(day) <= end && dayNumber(day) > end - 7).map(({ kg }) => kg);
   const [last, first] = [week(today), week(today - between)];
   if (last.length < 3 || first.length < 3) return null;
   const line = weightLine(weighed);
