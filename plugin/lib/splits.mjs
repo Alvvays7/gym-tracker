@@ -5,7 +5,7 @@ import { allowedMoves } from './planner.js';
 import { isAvoided, legsRest } from './schedule.mjs';
 import { isSore, soreOn } from './soreness.mjs';
 import { bodyOf, unfit } from './conditions.mjs';
-import { focusMoves } from './full-body.mjs';
+import { focusMoves, inOrder, smallRange } from './full-body.mjs';
 import { dayNumber } from './progress.js';
 
 const legs = name => areaOf(name).some(area => /legs/.test(area)) || /\b(?:calf|calves|legs?|hips?|glutes?|adduct\w*|abduct\w*|squats?|lunges?)\b/i.test(name);
@@ -120,14 +120,14 @@ export function splitSession(state, plan, before, day, gymDays, blockedGroups) {
   const inFocus = area => focus.includes(area.toLowerCase()) || (focus.includes('arms') && area === 'Arms') || (focus.includes('glutes') && area === 'Glutes');
   const turn = done.filter(({ kind }) => kind === next).length;
   // What they care about gets more than an extra set, on the day it belongs to. Core work fits any day.
-  const more = focusMoves(focus, kind, turn, [...moves.map(({ name }) => name), ...bars], plan?.experience === 'new').filter(move => possible(move) && (belongs[next](move.name) || move.area === 'Core'));
-  const exercises = [
+  const more = focusMoves(focus, kind, turn, [...moves.map(({ name }) => name), ...bars], plan?.experience === 'new').filter(move => possible(move) && (belongs[next](move.name) || move.area === 'Core' || (move.area === 'Neck' && ['upper', 'pull', 'back', 'shoulders'].includes(next))));
+  const exercises = inOrder([
     ...bars.map(name => ({ name, area: /squat/i.test(name) ? 'Legs' : /romanian/i.test(name) ? 'Hamstrings' : /row/i.test(name) ? 'Back' : /bench/i.test(name) ? 'Chest' : 'Shoulders', heavy: true })),
     ...big.slice(bars.length), ...more, ...moves.filter(({ light }) => light),
-  ].slice(0, 7).map(({ name, area, light, heavy: onTheBar }) => ({
-    name, area, sets: Math.min(5, (light ? Math.min(3, sets) : sets) + (inFocus(area) ? 1 : 0)),
-    range: light ? [Math.max(8, reps[0]), Math.max(area === 'Calves' ? 15 : 12, reps[1])] : reps, ...(onTheBar ? { heavy: true } : {}),
-  })).sort((first, second) => inFocus(second.area) - inFocus(first.area));
+  ].slice(0, 7), focus, ({ light }) => !light).map(({ name, area, light, heavy: onTheBar }) => ({
+    name, area, sets: Math.min(5, (light ? Math.min(3, sets) : sets) + (inFocus(area) && area !== 'Neck' ? 1 : 0)),
+    range: light ? (area !== 'Calves' && smallRange[area]) || [Math.max(8, reps[0]), Math.max(area === 'Calves' ? 15 : 12, reps[1])] : reps, ...(onTheBar ? { heavy: true } : {}),
+  }));
   return { title: titles[next], split, exercises, belongs: belongs[next], turn, middleDay: next === { 'push pull legs': 'legs', 'upper lower': 'lower', 'body parts': 'shoulders' }[split], pool: lists[next].flat().filter(possible) };
 }
 

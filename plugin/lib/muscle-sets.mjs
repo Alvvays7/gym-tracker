@@ -4,7 +4,7 @@ import { dayKey } from './planner.js';
 import { dayFromNumber, dayNumber } from './progress.js';
 import { coachNow } from './clock.mjs';
 
-const legCurl = /\b(?:leg|hamstring|nordic) curls?\b/i;
+const legCurl = /\b(?:leg|hamstring|nordic|wrist|neck) curls?\b/i;
 // What each exercise trains. A press also works the triceps, but only counts as half a set for them.
 const muscles = [
   ['chest', /\b(?:bench press|chest press|floor press|incline\b.*\bpress|decline\b.*\bpress|push[- ]?ups?|pec deck|dips?|muscle[- ]?ups?|(?<!reverse )(?<!rear delt )fl(?:y|ye|yes|ies))\b/i, null, /\b(?:bench|reverse|pike) dips?\b|\bpike\b|\bclose[- ]grip\b/i],
@@ -16,6 +16,8 @@ const muscles = [
   ['hamstrings', /\b(?:dead ?lifts?|rdls?|romanian|good mornings?|(?:leg|hamstring|nordic) curls?|swings?)\b/i, /\b(?:hip thrusts?|glute bridges?|back extensions?)\b/i],
   ['glutes', /\b(?:hip thrusts?|glutes?|hip abduct\w*|side-lying leg raises?|bulgarian)\b/i, /\b(?:squats?|lunges?|step[- ]?ups?|dead ?lifts?|rdls?|romanian|leg press|good mornings?|swings?)\b/i],
   ['calves', /\b(?:calf|calves)\b/i],
+  ['forearms', /\b(?:wrist curls?|reverse curls?|wrist rollers?|farmer\S* (?:carry|carries|walks?)|dead hangs?|grip\w*)\b/i, /\bhammer curls?\b/i],
+  ['neck', /\bneck (?:curls?|extensions?|raises?)\b/i],
   ['core', /\b(?:planks?|crunch(?:es)?|sit[- ]?ups?|dead bugs?|bird dogs?|(?:hanging|lying) (?:leg|knee) raises?|ab wheel|russian twists?|side bends?|hollow|pallof|v[- ]?ups?|toes to bar)\b/i, /\b(?:carry|carries)\b/i],
 ];
 const share = (name, [, direct, half, not]) => (not?.test(name) ? 0 : direct.test(name) ? 1 : half?.test(name) ? 0.5 : 0);
@@ -36,6 +38,6 @@ export function setsPerMuscle(state, now = coachNow(), weeks = 1) {
   const list = muscles.map(entry => ({ muscle: entry[0], sets: Math.round(done.reduce((all, { name, sets }) => all + share(name, entry) * hardSets(sets), 0) / weeks * 2) / 2 }));
   const unknown = [...new Set(done.filter(({ name, sets }) => sets.some(({ reps }) => reps) && !muscles.some(entry => share(name, entry))).map(({ name }) => name))];
   if (list.every(({ sets }) => !sets)) return null;
-  return { perWeek: Object.fromEntries(list.map(({ muscle, sets }) => [muscle, sets])), ...(unknown.length ? { notCounted: unknown } : {}),
+  return { perWeek: Object.fromEntries(list.filter(({ muscle, sets }) => sets || !['forearms', 'neck'].includes(muscle)).map(({ muscle, sets }) => [muscle, sets])), ...(unknown.length ? { notCounted: unknown } : {}),
     guide: 'About 10 hard sets a week per muscle builds well, 4 to 6 still works, especially for beginners and busy weeks, and much more than 20 is hard to recover from. Helpers in a big lift count as half.' };
 }

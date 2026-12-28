@@ -141,6 +141,12 @@ top and don't use up a gym day. If you missed Wednesday, it offers that session 
 Your own program can hold rest times, seconds, notes, and short carries. A stubbed toe doesn't
 stop your training, a broken rib does, and a race right after the flu gets an honest talk.
 
+Signs that need a doctor, such as a racing heart or dark urine after hard training, come before
+any workout. A marathon in three weeks gets an honest answer on the day you say it. After weeks
+without training it asks what got in the way and makes the plan smaller. Ask for more calves,
+forearms, or neck, save the body fat your scale shows, and use the names you know: a pec deck
+and a machine chest fly are one exercise.
+
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can

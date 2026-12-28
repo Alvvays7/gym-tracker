@@ -2,6 +2,7 @@ import { cardioKind, exerciseKey, nameWords } from './planner.js';
 import { dayFromNumber, dayNumber, weekdayOf } from './progress.js';
 import { bodyweightMoves } from './workout-log.js';
 import { areaOf } from './balance.mjs';
+import { reachOf } from './cardio.mjs';
 import { gymDays, liveGoals } from './coaching.mjs';
 
 // "Squats" also means goblet squats, and "Football" also means a football match.
@@ -72,9 +73,20 @@ function classes(state) {
 // A few unloaded exercises for a sore knee, a daily plank, or a push-up challenge. Good for them, but it isn't the session of the day.
 const smallMove = /\b(?:planks?|crunch(?:es)?|sit[- ]?ups?|clam ?shells?|glute bridges?|bird[- ]?dogs?|dead ?bugs?|(?:calf|heel|toe|leg|knee|straight[- ]leg) raises?|pull[- ]?aparts?|(?:external|internal) rotations?|rotator cuff|wall (?:slides?|angels?|sits?)|chin tucks?|scapula\w*|shoulder blades?|hip (?:abductions?|circles?|openers?)|monster walks?|(?:lateral|side) band walks?|quad sets?|heel slides?|ankle circles?|nordic curls?|eccentric (?:heel|calf)\w*|hollow|superman\w*|cat[- ]cow|neck (?:curls?|exercises?|isometrics?)|wrist curls?|finger extensions?|towel (?:curls?|scrunches))\b/i;
 const unloaded = ({ sets }) => sets.every(({ weight }) => !weight);
-function isSmall(state, { title, exercises }) {
+// Five sets of pull-ups are training for someone who does nothing else that day or week. Next to real sessions, or every day, they're a habit.
+function enoughWork(state, { day, exercises }) {
+  const sets = exercises.reduce((sum, exercise) => sum + exercise.sets.length, 0);
+  if (sets < (exercises.length === 1 && !smallMove.test(exercises[0].name) ? 4 : 12)) return false;
+  const at = dayNumber(day);
+  const near = state.log.workouts.filter(other => Math.abs(dayNumber(other.day) - at) <= 10);
+  const keys = exercises.map(({ name }) => exerciseKey(name));
+  const sameDays = new Set(near.filter(other => Math.abs(dayNumber(other.day) - at) <= 3 && other.exercises.some(({ name }) => keys.includes(exerciseKey(name)))).map(other => other.day));
+  return sameDays.size < 5 && !near.some(other => other.exercises.length > 3 || other.exercises.some(exercise => isStrength(exercise) && !unloaded(exercise)));
+}
+function isSmall(state, { day, title, exercises }) {
   if (generatedTitles.includes(title) || exercises.length > 3 || !exercises.every(unloaded) || exercises.some(({ name }) => cardioKind(name))) return false;
   if (!exercises.every(({ name }) => smallMove.test(name)) && !(exercises.length === 1 && bodyweightMoves.test(exercises[0].name))) return false;
+  if (enoughWork(state, { day, exercises })) return false;
   const keys = new Set(exercises.map(({ name }) => exerciseKey(name)));
   // Unless it's what their own program or their goal is about.
   if (liveGoals(state).some(({ plan }) => [plan.targetLift, ...(plan.moreLifts ?? [])].some(lift => lift && keys.has(exerciseKey(lift.exercise))))) return false;
@@ -150,6 +162,13 @@ export function clearDay(state, day) {
     const ago = sick && dayNumber(day) - dayNumber(sick.until);
     if (sick) {
       return { type: 'event', event: phase.event, afterSick: sick.until, why: 'Today is the day: “' + phase.event.goal + '”. But they were sick until ' + (ago === 1 ? 'yesterday' : ago + ' days ago') + ', so ask first how they feel. With any fever, cough, chest pain, racing pulse, or aching left, or a fever in the last week, they shouldn’t start: racing on a virus can harm the heart. If it’s all gone and an easy session felt normal, they can start without a target time, clearly slower than planned, and stop for chest pain, dizziness, or a pounding heart. Not starting is a good decision, and there will be another one.' };
+    }
+    // Standing at the start after a few short runs, “start easier than feels right” isn't enough.
+    const { cardio } = state.goals.find(goal => goal.text === phase.event.goal && goal.plan.by === day)?.plan ?? {};
+    const reach = cardio?.distanceKm >= 5 ? reachOf(state.log.workouts, cardio.activity, day, 70) : null;
+    const far = reach?.sessions ? reach.km || reach.guess : 0;
+    if (far && far < cardio.distanceKm * (cardio.distanceKm >= 15 ? 0.45 : 0.4)) {
+      return { type: 'event', event: phase.event, notReady: true, why: 'Today is the day: “' + phase.event.goal + '”. Be honest before the start: the longest one logged is about ' + Math.round(far * 10) / 10 + ' km, and today is ' + cardio.distanceKm + ' km. Ask if they’ve done more that isn’t saved. If not, a shorter distance at the same event is the best choice. If they still want to start, then without a target time, with walking breaks from the first kilometres instead of when they’re tired, and stopping for pain that changes how they move, dizziness, or chest pain. Stopping early or not starting is a good decision, and a later race can be planned today.' };
     }
     return { type: 'event', event: phase.event, why: 'Today is the day: “' + phase.event.goal + '”. No other training. Eat and warm up the way they usually do, start easier than feels right, and use nothing new.' };
   }

@@ -12,7 +12,7 @@ const usual = [
   [/\b(?:machine|chest)\b.*\b(?:fly|flye|flies|flyes)\b|\bpec deck\b/i, 0.2, 'upper'], [/\bcable\b.*\b(?:fly|flye|flies|flyes)\b/i, 0.06, 'upper', true], [/\b(?:fly|flye|flies|flyes)\b/i, 0.05, 'upper', true],
   [/\bchest press\b/i, 0.25, 'upper'], [/\b(?:pull ?-?downs?)\b/i, 0.32, 'upper'], [/\b(?:cable|machine)\b.*\brows?\b/i, 0.3, 'upper'],
   [/\b(?:one|single)-arm\b.*\brow\b|\b(?:dumbbell|db|supported)\b.*\brow\b/i, 0.1, 'upper', true], [/\brows?\b/i, 0.27, 'upper'],
-  [/\braises?\b/i, 0.03, 'upper', true], [/\b(?:cable|rope)\b.*\bcurls?\b/i, 0.12, 'upper'], [/\bcurls?\b/i, 0.06, 'upper', true],
+  [/\braises?\b/i, 0.03, 'upper', true], [/\b(?:cable|rope)\b.*\bcurls?\b/i, 0.12, 'upper'], [/\breverse wrist curls?\b/i, 0.025, 'upper', true], [/\b(?:wrist|reverse) curls?\b/i, 0.04, 'upper', true], [/\bcurls?\b/i, 0.06, 'upper', true],
   [/\bpush ?-?downs?\b/i, 0.13, 'upper'], [/\b(?:cable|rope)\b.*\btriceps?\b/i, 0.1, 'upper'], [/\btriceps?\b/i, 0.05, 'upper', true], [/\bface pulls?\b/i, 0.12, 'upper'],
   [/\b(?:overhead|military|shoulder) press\b/i, 0.2, 'upper'], [/\bbench press\b/i, 0.3, 'upper'],
 ];

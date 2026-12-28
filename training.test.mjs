@@ -201,6 +201,7 @@ test('the weekly review measures the week and only suggests what the trend suppo
 test('a check-in without changes is saved, declined changes stay off, and pain comes first', () => {
   const state = person({ calories: -10 });
   for (let day = 20; day >= 0; day -= 2) changeLog(state, 'log_weight', { weight: 80 + day * 0.2, unit: 'kg', day: ago(day) }, now);
+  changeLog(state, 'log_workout', { exercises: [{ name: 'Leg press', sets: [{ weight: 50, reps: 10 }] }], day: ago(3) }, now);
   const saved = saveCheckIn(state, { feeling: 'pain' }, now);
   assert.deepEqual([saved.applied, state.goals[0].plan.calories, state.log.checkIns.length], [[], -10, 1]);
   assert.match(saved.notices.join(' '), /report_limit/);

@@ -26,13 +26,17 @@ export function topOf(state, name, unit, kit) {
 export const canStack = (state, name) => (needs(name) ?? []).some(item => ['machines', 'cables'].includes(item)) || state.log.notes.some(({ exercise, step }) => step && exerciseKey(exercise) === exerciseKey(name));
 
 // How far apart the weights on a machine or stack are: what they said, or what their own sets show, oldest first. Null when the usual steps are fine.
-export function stepOf(state, name, unit, kit, logged, farTooLight = false) {
+export function stepOf(state, name, unit, kit, logged, farTooLight = false, tops = logged) {
   const entry = state.log.notes.find(({ exercise, step }) => step && exerciseKey(exercise) === exerciseKey(name));
   if (entry && !(entry.place && kit?.place && entry.place !== kit.place)) return Math.round(convert(entry.step, entry.unit, unit) * 100) / 100;
   const seen = [...new Set(logged.filter(weight => weight > 0))];
   const weights = [...seen].sort((first, second) => first - second);
   if (weights.length < 2) return null;
   const usual = unit === 'kg' ? 2.5 : 5;
+  // Round steps such as 30, 20, 10 are how people do drop sets. Only their heaviest sets on different days say something about the machine.
+  const heaviest = [...new Set(tops.filter(weight => weight > 0))];
+  const round = weights.every(weight => Math.abs(weight / usual - Math.round(weight / usual)) < 0.02);
+  if (round && heaviest.length < Math.min(3, weights.length)) return null;
   const step = Math.min(...weights.slice(1).map((weight, index) => weight - weights[index]));
   const whole = value => Math.abs(value / step - Math.round(value / step)) < 0.02;
   if (step < usual * 1.4 || step > usual * 5 || !weights.every(weight => whole(weight - weights[0]))) return null;

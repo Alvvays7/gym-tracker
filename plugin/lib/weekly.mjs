@@ -175,6 +175,15 @@ function unloggedFood(meals, today) {
   return logged(days) <= 9 ? 14 - logged(days) : null;
 }
 
+// How long nobody has trained, from the last workout, the end of a break, or the start of the goal. Null when that's under two weeks.
+function idleWeeks(state, log, today) {
+  if (foodOnly(state) || coachProfile(state).paused) return null;
+  const started = state.goals.find(({ id }) => id === state.activeGoalId)?.startedOn;
+  const last = [log.workouts.at(-1)?.day, started, ...log.breaks.filter(({ kind }) => kind !== 'diet').map(({ until }) => until)].filter(Boolean).sort().at(-1);
+  const weeks = last ? Math.floor((today - dayNumber(last)) / 7) : 0;
+  return weeks >= 2 ? weeks : null;
+}
+
 function reviewed(state, feeling, now) {
   // Matches and stretching are welcome, but they aren't the sessions the plan is about.
   const { log: all } = practiceOnly(state) ? state : gymOnly(state);
@@ -202,6 +211,12 @@ function reviewed(state, feeling, now) {
     goalProgress: { goal: profile.goal, habitsByDay, milestones: ticks.filter(({ kind }) => kind === 'milestone').map(({ label }) => label) },
   }, now);
   const today = dayNumber(dayKey(now));
+  const idle = idleWeeks(state, log, today);
+  if (idle) {
+    // Someone who never got going needs a smaller plan as much as someone who stopped.
+    review.hadLastWeek = true;
+    review.missing.unshift('No workout is logged for ' + idle + ' weeks. Before anything else, ask kindly whether they trained without logging it, and if not, what got in the way. Then fix that one thing. Too little time: two short sessions a week, about 20 minutes each, with minutes in get_today. Not sure what to do or nervous in the gym: go through the first session step by step, at a quiet hour or at home. Something hurts: report_limit. Bored: another activity or other exercises. Tired or down for weeks: rest is fine, and a doctor can help. Agree on one day and time for the next session. Nothing has to be made up for' + (log.workouts.length ? ', and the weights for coming back are already lighter.' : '.'));
+  }
   // Up to about 1.7% a week can still be water until there's a whole cycle to compare.
   const leaving = !quiet && !sameTime && review.rate < -0.8 ? waterLeaving(log.weights, today) : null;
   if (leaving) review.missing = review.missing.filter(line => !/losing more than 1%/.test(line)).map(line => line.replace(' That’s why your weight is dropping so fast.', ''));
@@ -263,6 +278,8 @@ function reviewed(state, feeling, now) {
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !((practiceOnly(state) || foodOnly(state)) && ['workoutDays', 'sets', 'rest'].includes(key))
     && !(gaps && ['calories', 'calorieOverride'].includes(key) && to < from)
+    // Without a workout there's nothing that felt too hard or too easy.
+    && !(idle && ['sets', 'rest'].includes(key))
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water || step || profile.goalWeight || dateGone) && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !((leaving || weekend) && ['calories', 'calorieOverride'].includes(key))
     && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
@@ -310,7 +327,7 @@ function reviewed(state, feeling, now) {
   if (!quiet && !log.periods.length && state.details.sex === 'female' && state.details.age >= 14 && state.details.age <= 52 && !state.limits.length && suggested.some(({ key }) => ['calories', 'calorieOverride'].includes(key))) {
     review.missing.push('Before changing food: if they get periods, the water around one can look just like this. Ask once, kindly, whether one is close or just started. If they want it counted, save the first day with log_day.');
   }
-  return { profile, checkIns, review, suggested, needs };
+  return { profile, checkIns, review, suggested, needs, idle };
 }
 
 function checked(name, args) {
@@ -332,7 +349,7 @@ export function checkInStatus(state, now = coachNow()) {
 export function getReview(state, args, now = coachNow()) {
   checked('review_week', args);
   const { limits, notices } = coachingContext(state);
-  const { review, suggested, needs } = reviewed(state, args.feeling, now);
+  const { review, suggested, needs, idle } = reviewed(state, args.feeling, now);
   const stuck = stuckLifts(state, now);
   const due = limits.trainingPaused || practiceOnly(state) || foodOnly(state) ? null : easyWeekDue(state, stuck.length, now, args.feeling);
   const bulk = bulkCheck(state, now);
@@ -347,7 +364,7 @@ export function getReview(state, args, now = coachNow()) {
     ...(bulk ? { bulkCheck: bulk } : {}), ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     ...(needs ? { realNeeds: needs.doubtful ? { why: needs.why } : { theyUse: needs.calories, estimate: needs.estimate, ...(needs.targetThen ? { targetNow: needs.targetNow, targetThen: needs.targetThen } : {}), why: needs.why, how: needs.targetThen ? 'Offer to go by this. On a yes, pass useRealNeeds true to finish_check_in.' : 'They follow their own number, so this is only good to know.' } } : {}),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
-    notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
+    notices: [...notices, ...painNotices(args), ...(args.feeling || idle ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
   };
 }
 

@@ -101,6 +101,8 @@ export function needs(name) {
   if (/\b(?:sled|prowler)\b/i.test(name)) return ['sled'];
   if (/\btowels?\b|\bsupermans?\b|\bsnow angels?\b|\bshoulder taps?\b|\bburpee\b/i.test(name)) return [];
   if (/\b(?:farmer\S*|suitcase) (?:carry|carries|walks?)\b/i.test(name) && !/\bkettlebells?\b/i.test(name)) return ['dumbbells'];
+  // Lying on a bench or bed with the head free. A small plate comes much later.
+  if (/\bneck (?:curls?|extensions?)\b/i.test(name) && !/\b(?:machine|harness|cable|band)\b/i.test(name)) return [];
   const found = [];
   if (/\b(?:dumbbells?|db|hammer curls?)\b/i.test(name)) found.push('dumbbells');
   if (/\bkettlebells?\b/i.test(name)) found.push('kettlebells');
@@ -133,6 +135,7 @@ const movements = [
   [/\b(?:leg|hamstring) curls?\b|\bdead ?lifts?\b|\brdl\b|\bromanian\b|\bhip thrusts?\b|\bglute\b|\bgood mornings?\b|\bback extensions?\b/i, ['Barbell Romanian deadlift', 'Dumbbell Romanian deadlift', 'Kettlebell deadlift', 'Smith machine Romanian deadlift', 'TRX leg curl', 'Sandbag deadlift', 'Single-leg glute bridge', 'Glute bridge']],
   [/\bsquats?\b|\bleg press\b|\blunges?\b|\bleg extensions?\b|\bstep[- ]?ups?\b/i, ['Leg press', 'Dumbbell split squat', 'Goblet squat', 'Kettlebell goblet squat', 'Smith machine squat', 'Sandbag squat', 'Reverse lunge', 'Bodyweight squat']],
   [/\btriceps?\b|\bpush ?-?downs?\b|\bskull ?crushers?\b|\bkickbacks?\b/i, ['Rope triceps pushdown', 'Dumbbell triceps extension', 'Band triceps pushdown', 'TRX triceps press', 'Close-grip push-ups']],
+  [/\bwrist curls?\b/i, ['Dumbbell wrist curl', 'Barbell wrist curl', 'Kettlebell wrist curl', 'Band wrist curl']],
   [/\bcurls?\b/i, ['Dumbbell curl', 'Cable curl', 'Band curl', 'TRX biceps curl']],
   [/\b(?:pull|chin)[- ]?ups?\b|\bpull ?-?downs?\b/i, ['Lat pulldown', 'Pull-ups', 'One-arm dumbbell row', 'Kettlebell row', 'Band pulldown', 'TRX row', 'Smith machine row', 'Sandbag row', 'Doorway towel row']],
   [/\brows?\b|\bface pulls?\b/i, ['Seated cable row', 'One-arm dumbbell row', 'Kettlebell row', 'Barbell row', 'Band row', 'TRX row', 'Smith machine row', 'Sandbag row', 'Negative pull-ups', 'Doorway towel row']],

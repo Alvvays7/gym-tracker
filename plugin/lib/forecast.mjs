@@ -1,5 +1,5 @@
 import { coachNow } from './clock.mjs';
-import { cardioHistory, cardioStep, clock, isOffDay, timeFor } from './cardio.mjs';
+import { cardioHistory, cardioStep, clock, isOffDay, reachOf, timeFor } from './cardio.mjs';
 import { hidesNumbers, liveGoals } from './coaching.mjs';
 import { liftsOf } from './lift-goals.mjs';
 import { resultsOf } from './results.mjs';
@@ -48,6 +48,15 @@ function sprintForecast({ text: name, plan: { by, cardio: { distanceKm, minutes 
   return { ...base, now, verdict: 'unknown', why: 'That’s about ' + Math.max(1, share) + '% faster than now. Someone new to sprinting often gains 3 to 5% in a few months, and after that it’s tenths a year.' + (share > 6 ? ' So agree on a step in between first, such as ' + Math.round(best * 0.96 * 10) / 10 + ' seconds.' : ' With regular sprinting and strength work, that’s realistic.') };
 }
 
+// How far someone gets who hasn't logged anything: a beginner, and a person with some training behind them.
+const starts = { running: [2, 5], walking: [5, 10], cycling: [10, 30], swimming: [0.1, 0.4] };
+const startOf = (activity, experience) => starts[cardioKind(activity)]?.[experience === 'new' ? 0 : 1] ?? 0;
+function weeksTo(reach, enough, activity, distanceKm) {
+  let weeks = 0;
+  for (; reach < enough; weeks += 1) reach = Math.max(reach * 1.1, reach + (distanceKm ? cardioStep(activity) : 2));
+  return weeks;
+}
+
 function cardioForecast(state, goal, today) {
   const { activity, distanceKm, minutes } = goal.plan.cardio;
   const wanted = distanceKm ?? minutes;
@@ -58,9 +67,22 @@ function cardioForecast(state, goal, today) {
   const longest = Math.max(0, ...sessions.map(size));
   const unit = distanceKm ? 'km' : 'minutes';
   const target = activity + ' ' + wanted + ' ' + unit + (distanceKm && minutes ? ' in ' + clock(minutes * 60) : '');
-  if (!longest) return { goal: goal.text, by: goal.plan.by, target, verdict: 'unknown', why: 'Nothing recent is logged. After the first one or two there’s something to judge.' };
   // For long races, about 80% of the distance in training is enough.
   const enough = distanceKm >= 15 ? distanceKm * 0.8 : wanted;
+  if (!longest) {
+    const { minutes: timed, guess } = distanceKm ? reachOf(state.log.workouts, activity, dayFromNumber(today)) : {};
+    const from = guess ?? (distanceKm ? startOf(activity, goal.plan.experience) : 0);
+    const weeks = from ? weeksTo(from, enough, activity, distanceKm) : 0;
+    const base = { goal: goal.text, by: goal.plan.by, target };
+    if (guess >= enough) return { ...base, now: 'about ' + timed + ' minutes, roughly ' + guess + ' km', verdict: 'close', why: 'They save only the time, so the distance is a guess. Ask how far their next one was.' };
+    if (guess) return answer(goal, today, weeks, { target, now: 'about ' + timed + ' minutes, roughly ' + guess + ' km', why: 'They save only the time, so the distance is a guess. Ask for the distance of the next one. Safe growth is about 10% a week, which takes about ' + weeks + ' weeks from there.' });
+    if (timed) return { ...base, now: 'about ' + timed + ' minutes', verdict: 'unknown', why: 'They save only the time. Ask for the distance of the next one to judge it.' };
+    // Even without a single one logged, a marathon in three weeks is too soon, and they should hear it now.
+    if (from && goal.plan.by && verdict(weeks, (dayNumber(goal.plan.by) - today) / 7) === 'too soon') {
+      return answer(goal, today, weeks, { target, why: 'Nothing recent is logged, so ask what they can do now. ' + (goal.plan.experience === 'new' ? 'From zero' : 'From about ' + from + ' km') + ', building up safely takes about ' + weeks + ' weeks. If they aren’t already close to that distance, say it kindly and clearly before planning: a shorter distance at the same event, a later date, or walking most of it without a target time. Never speed the training up to make the date.' });
+    }
+    return { ...base, verdict: 'unknown', why: 'Nothing recent is logged. After the first one or two there’s something to judge.' };
+  }
   if (longest >= enough) {
     const paced = sessions.filter(session => session.distanceKm && session.seconds && session.longestKm >= enough).map(session => session.seconds / session.distanceKm * distanceKm);
     const guess = distanceKm && minutes && cardioKind(activity) === 'running' ? raceEstimate(sessions, distanceKm) : null;
@@ -70,9 +92,8 @@ function cardioForecast(state, goal, today) {
     if (longest < wanted) return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' ' + unit, verdict: 'ready', why: 'That’s enough training to do the full distance on the day.' };
     return { goal: goal.text, by: goal.plan.by, target, now: one(longest) + ' ' + unit, verdict: 'reached' };
   }
-  let weeks = 0;
   // After two weeks off, the old best isn't the starting point.
-  for (let reach = today - dayNumber(sessions.at(-1).day) >= 14 ? longest * 0.7 : longest; reach < enough; weeks += 1) reach = Math.max(reach * 1.1, reach + (distanceKm ? cardioStep(activity) : 2));
+  const weeks = weeksTo(today - dayNumber(sessions.at(-1).day) >= 14 ? longest * 0.7 : longest, enough, activity, distanceKm);
   return answer(goal, today, weeks, { target, now: one(longest) + ' ' + unit, why: 'Safe growth is about 10% a week, which takes about ' + weeks + ' weeks' + (enough < wanted ? ' to reach ' + one(enough) + ' km in training, enough for the race' : '') + '.' });
 }
 

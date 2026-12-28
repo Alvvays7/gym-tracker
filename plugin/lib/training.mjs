@@ -442,7 +442,7 @@ const easyInARow = sessions => { const other = sessions.findLastIndex(({ felt })
 // The weight that would leave about three reps, from what they had left. Never a wild jump.
 // The weights on a machine that goes up by 5 or 7 kg at a time, counted from one they've used.
 function stackFor(state, name, weight, unit, kit, lifts) {
-  const step = weight && !isAssisted(name) && canStack(state, name) ? stepOf(state, name, unit, kit, lifts.slice(-12).flatMap(({ sets }) => sets.map(set => set.weight)), lifts.slice(-12).some(({ sets }) => sets.some(({ reps, repsLeft }) => repsLeft >= 5 || reps >= 18))) : null;
+  const step = weight && !isAssisted(name) && canStack(state, name) ? stepOf(state, name, unit, kit, lifts.slice(-12).flatMap(({ sets }) => sets.map(set => set.weight)), lifts.slice(-12).some(({ sets }) => sets.some(({ reps, repsLeft }) => repsLeft >= 5 || reps >= 18)), lifts.slice(-12).map(({ sets }) => Math.max(0, ...sets.map(set => set.weight ?? 0)))) : null;
   const below = step && Math.min(29, Math.ceil(weight / step) - 1);
   return step && weight >= step * 0.9 ? { theirs: true, step, list: Array.from({ length: 60 }, (_, index) => tidy(weight + (index - below) * step)) } : null;
 }
@@ -1074,6 +1074,7 @@ function fullSession(state, day, anyway, again = false, minutes = state.details.
   const earlier = workout => workout.day < day || (again && workout.day === day);
   const before = gymOnly(state).log.workouts.filter(earlier);
   const profile = coachProfile(state);
+  if (profile.plan?.focus?.includes('neck') && unfit(state, 'Neck curl')) profile.plan = { ...profile.plan, focus: profile.plan.focus.filter(area => area !== 'neck') };
   const program = programSession(state, state.log.workouts.filter(earlier), day, anyway, again);
   if (program) {
     const { session, missed, next, finished } = program;
@@ -1114,7 +1115,7 @@ function fullSession(state, day, anyway, again = false, minutes = state.details.
 
 // Fits a session to the saved limits, the pain history, and the equipment they have.
 // Tells two arm exercises apart from a press and a row.
-const sorts = [/\b(?:leg|hamstring) curls?\b/i, /\bcurls?\b/i, /\btriceps?\b|\bpush ?downs?\b/i, /\braises?\b/i, /\b(?:shoulder|overhead) press\b/i, /\bpull ?-?downs?\b/i, /\brows?\b/i, /\b(?:chest|bench|floor|dumbbell) press\b|\bpush[- ]?ups?\b|\bfly\b/i];
+const sorts = [/\bneck\b/i, /\bwrist curls?\b/i, /\b(?:leg|hamstring) curls?\b/i, /\bcurls?\b/i, /\btriceps?\b|\bpush ?downs?\b/i, /\braises?\b/i, /\b(?:shoulder|overhead) press\b/i, /\bpull ?-?downs?\b/i, /\brows?\b/i, /\b(?:chest|bench|floor|dumbbell) press\b|\bpush[- ]?ups?\b|\bfly\b/i];
 const sortOf = name => { const found = sorts.findIndex(pattern => pattern.test(name)); return found === -1 ? exerciseKey(name) : found; };
 
 // Without a saved place, the plan's own words say what they train with.
@@ -1143,10 +1144,10 @@ function ownChoices(state, moves, day, fits) {
   const ours = new Set(sessionsFor(coachProfile(state).plan?.equipment ?? 'gym').flat().map(({ name }) => exerciseKey(name)));
   return moves.flatMap(move => {
     if (done.has(exerciseKey(move.name)) || move.each || move.towards || move.cardio || isGoalLift(state, move.name)) return [];
-    // A row stands in for a row, and a pull-up for a pulldown.
+    // A row stands in for a row, and a pull-up for a pulldown. Goal lifts have their own days.
     const pulls = name => (/\brow/i.test(name) ? 'row' : 'down');
     const alike = name => isMain(name) === isMain(move.name) && (areaOf(move.name).length ? areaOf(name)[0] === areaOf(move.name)[0] && (areaOf(name)[0] !== 'back' || pulls(name) === pulls(move.name)) : typeof sortOf(name) === 'number' && sortOf(name) === sortOf(move.name));
-    const found = [...done.values()].filter(({ name, days, last }) => days.size >= 2 && daysBetween(last, day) <= 21 && !ours.has(exerciseKey(name)) && !used.has(name) && alike(name) && fits(name)).sort((first, second) => second.days.size - first.days.size)[0];
+    const found = [...done.values()].filter(({ name, days, last }) => days.size >= 2 && daysBetween(last, day) <= 21 && !isGoalLift(state, name) && !ours.has(exerciseKey(name)) && !used.has(name) && alike(name) && fits(name)).sort((first, second) => second.days.size - first.days.size)[0];
     if (!found) return [];
     used.add(found.name);
     return [{ from: move.name, to: found.name }];
@@ -1273,7 +1274,12 @@ function missedThisWeek(state, monday, today) {
     .filter(({ name, main }, index, moves) => main && !done.has(exerciseKey(name)) && moves.findIndex(other => exerciseKey(other.name) === exerciseKey(name)) === index);
 }
 
-const restFor = (move, rest) => (move.restSeconds ? move.restSeconds : move.heavy && move.range?.[0] <= 6 ? Math.max(rest, 150) : move.main || move.heavy ? rest : Math.min(rest, 60));
+// Few reps with a lot of weight need minutes, not seconds, also in a program somebody else wrote.
+const onTheBar = /\b(?:squats?|dead ?lifts?|bench|overhead press|military press|push press|barbell|cleans?|snatch(?:es)?|jerks?|weighted (?:pull|chin|dip)\w*)\b/i;
+const lightVersion = /\b(?:bodyweight|goblet|split|machine|smith|dumbbells?|db|kettlebells?|band(?:ed)?|air|jump|pistol|wall)\b/i;
+const isHeavy = ({ heavy, main, name }) => heavy || (main && onTheBar.test(name) && !lightVersion.test(name));
+const fewest = ({ range, reps, setPlan }) => (setPlan ? Math.min(...setPlan.map(set => set.reps)) : range?.[0] ?? (Array.isArray(reps) ? reps[0] : 99));
+const restFor = (move, rest) => (move.restSeconds ? move.restSeconds : isHeavy(move) && fewest(move) <= 6 ? Math.max(rest, fewest(move) <= 3 ? 180 : 150) : move.main || move.heavy ? rest : Math.min(rest, 60));
 // In a superset, the rest only comes after the last exercise.
 const flowsOn = (move, next) => Boolean(move.superset && next?.superset === move.superset);
 const lengthOf = (moves, rest) => Math.round(4 + moves.reduce((sum, move, index) => sum + 1.5 + move.sets * (0.75 + (flowsOn(move, moves[index + 1]) ? 10 : restFor(move, rest)) / 60), 0));

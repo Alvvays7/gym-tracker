@@ -11,6 +11,9 @@ const extras = {
     legs: [['Leg extension', 'Hip thrust'], ['Dumbbell Romanian deadlift', 'Leg extension']],
     glutes: [['Hip thrust', 'Hip abduction machine'], ['Dumbbell Romanian deadlift', 'Cable glute kickback']],
     core: [['Cable crunch', 'Dead bug'], ['Hanging knee raise', 'Bird dog']],
+    calves: [['Standing calf raise', 'Seated calf raise'], ['Seated calf raise', 'Standing calf raise']],
+    forearms: [['Dumbbell wrist curl', 'Dumbbell reverse curl'], ['Dumbbell reverse wrist curl', 'Hammer curl']],
+    neck: [['Neck curl', 'Neck extension'], ['Neck extension', 'Neck curl']],
   },
   dumbbells: {
     chest: [['Dumbbell fly', 'Push-ups'], ['Dumbbell bench press', 'Push-ups']],
@@ -20,23 +23,28 @@ const extras = {
     legs: [['Dumbbell Romanian deadlift', 'Dumbbell split squat'], ['Goblet squat', 'Dumbbell calf raise']],
     glutes: [['Dumbbell Romanian deadlift', 'Side-lying leg raise'], ['Dumbbell glute bridge', 'Dumbbell step-up']],
     core: [['Dead bug', 'Lying leg raise'], ['Bird dog', 'Crunch']],
+    calves: [['Dumbbell calf raise', 'Single-leg calf raise'], ['Dumbbell calf raise', 'Single-leg calf raise']],
+    forearms: [['Dumbbell wrist curl', 'Dumbbell reverse curl'], ['Dumbbell reverse wrist curl', 'Hammer curl']],
+    neck: [['Neck curl', 'Neck extension'], ['Neck extension', 'Neck curl']],
   },
   bodyweight: {
     chest: [['Close-grip push-ups'], ['Push-ups']], shoulders: [['Pike push-ups'], ['Pike push-ups']], arms: [['Close-grip push-ups', 'Bench dips'], ['Close-grip push-ups', 'Bench dips']], back: [[], []],
     legs: [['Reverse lunge', 'Single-leg calf raise'], ['Bodyweight squat', 'Wall sit']],
     glutes: [['Single-leg glute bridge', 'Side-lying leg raise'], ['Glute bridge', 'Bulgarian split squat']],
     core: [['Lying leg raise', 'Side-lying leg raise'], ['Crunch', 'Dead bug']],
+    calves: [['Single-leg calf raise', 'Standing calf raise'], ['Single-leg calf raise', 'Standing calf raise']],
+    forearms: [['Towel biceps curl'], ['Towel biceps curl']], neck: [['Neck curl', 'Neck extension'], ['Neck extension', 'Neck curl']],
   },
 };
 const big = /\b(?:press|rows?|pull ?downs?|squats?|dead ?lift|hip thrust|lunges?)\b/i;
 const kindOf = equipment => (extras[equipment] ? equipment : 'gym');
 
-// What to add for their focus. One area gets two exercises. Beginners, and people with several areas, get one each.
+// What to add for their focus. One area gets two exercises. Beginners, and people with several areas, get one each. Two calf raises a day are plenty.
 export function focusMoves(focus, equipment, turn, taken, isNew = false) {
   const lists = extras[kindOf(equipment)];
   const used = new Set(taken.map(exerciseKey));
   const each = focus.length === 1 && !isNew ? 2 : 1;
-  return focus.slice(0, 3).flatMap(area => (lists[area]?.[turn % 2] ?? []).filter(name => !used.has(exerciseKey(name))).slice(0, each).map(name => {
+  return focus.slice(0, 3).flatMap(area => (lists[area]?.[turn % 2] ?? []).filter(name => !used.has(exerciseKey(name))).slice(0, area === 'calves' ? Math.min(each, Math.max(0, 2 - taken.filter(name => /\bcalf\b/i.test(name)).length)) : each).map(name => {
     used.add(exerciseKey(name));
     return { name, area: area[0].toUpperCase() + area.slice(1), light: !big.test(name) };
   }));
@@ -56,6 +64,15 @@ const coreWork = /\b(?:planks?|crunch(?:es)?|sit[- ]?ups?|dead bugs?|bird dogs?|
 const part = area => ({ hamstrings: 'legs', calves: 'legs' })[area.toLowerCase()] ?? area.toLowerCase();
 export const inFocus = (focus, area) => focus.includes(part(area)) || focus.includes(area.toLowerCase());
 const gentle = /\b(?:yoga|pilates|stretch\w*)\b/i;
+// Tired forearms can't hold a row, and a tired neck has no business under a bar. These come after the big lifts.
+const later = ['Calves', 'Forearms', 'Neck'];
+export function inOrder(moves, focus, isBig) {
+  const small = move => later.includes(move.area) && inFocus(focus, move.area);
+  const some = moves.some(small);
+  const place = move => (small(move) ? 2 : inFocus(focus, move.area) ? 0 : some && !isBig(move) ? 3 : 1);
+  return [...moves].sort((first, second) => place(first) - place(second));
+}
+export const smallRange = { Calves: [12, 15], Forearms: [12, 15], Neck: [15, 20] };
 export const liftingDays = workouts => new Set(workouts.filter(({ exercises }) => exercises.some(({ name }) => !cardioKind(name) && !gentle.test(name))).map(({ day }) => day)).size;
 
 // before is what was trained earlier, and allowed says whether an exercise suits their limits.
@@ -72,13 +89,12 @@ export function fullBody(plan, before, perWeek, allowed, gear = name => name) {
   const added = focusMoves(focus, equipment, turn, moves.map(({ name }) => name), plan?.experience === 'new').filter(allowed);
   // Two exercises for the same small muscle are enough, so the focus takes the place of something else when it gets long.
   const kept = moves.length + added.length > 7 ? moves.slice(0, 7 - added.length) : moves;
-  const range = ({ area, light }) => (main({ area }) && !light && equipment !== 'bodyweight' ? reps : area === 'Calves' ? [12, 15] : [Math.max(8, reps[0]), Math.max(12, reps[1])]);
+  const range = ({ area, light }) => (main({ area }) && !light && equipment !== 'bodyweight' ? reps : smallRange[area] ?? [Math.max(8, reps[0]), Math.max(12, reps[1])]);
   const shape = move => ({
     name: move.name, area: move.area, range: range(move),
-    sets: Math.min(5, (main(move) && !move.light ? sets : Math.min(sets, 3)) + (inFocus(focus, move.area) ? 1 : 0)),
+    sets: Math.min(5, (main(move) && !move.light ? sets : Math.min(sets, 3)) + (inFocus(focus, move.area) && move.area !== 'Neck' ? 1 : 0)),
   });
-  const wanted = move => inFocus(focus, move.area);
-  const all = [...added, ...kept].map(shape).sort((one, other) => wanted(other) - wanted(one));
+  const all = inOrder([...added, ...kept], focus, move => main(move) && !move.light).map(shape);
   // For a longer session: what goes well with this day first, then the rest, always in the same order so it comes back.
   const more = [...sessions[turn + 2] ?? [], ...sessions[3 - turn] ?? [], ...perWeek > 1 ? turn ? first : second : []].filter(allowed).map(shape).map(move => ({ ...move, sets: Math.min(3, sets) }));
   return { exercises: all.length < 2 ? [] : all, pool: more };

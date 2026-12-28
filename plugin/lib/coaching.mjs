@@ -6,9 +6,9 @@ import { fastingField, fastingNotices, validFasting } from './fasting.mjs';
 import { countsFood, foodGuide } from './food-guide.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { dietTypes } from './allergies.mjs';
-import { adviceFirst, bodyIn, bodyTypes, bumpIn, canBeCleared, conditionOf, conditionTypes, illnessIn, isSeriousInjury, isUrgentNeck, passingIn, readCondition, stopsTraining, trainingCare } from './conditions.mjs';
+import { adviceFirst, bodyIn, bodyTypes, bumpIn, canBeCleared, conditionOf, conditionTypes, illnessIn, isSeriousInjury, isUrgentNeck, passingIn, readCondition, stopsTraining, trainingCare, unfit, warningIn } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
-import { milestoneDates, needsCare, readPlan } from './goal.js';
+import { focusArea, focusAreas, milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, jointGroups, movementGroups as broadGroups, proteinTarget } from './planner.js';
 import { saveSore, soreMuscles, soreNote } from './soreness.mjs';
 import { followAge, validAge } from './ages.mjs';
@@ -62,7 +62,7 @@ const liftGoal = { type: 'object', properties: { exercise: string, weight: { typ
 const planFields = {
   reason: { type: 'string' }, calories: { type: 'number', description: 'Percent above or below maintenance, from -20 to 15, such as -15 to lose fat. Never kcal.' }, protein: { type: 'number' }, sets: { type: 'number' },
   reps: { type: 'array', items: { type: 'number' } }, rest: { type: 'number' },
-  focus: { type: 'array', items: string }, equipment: string, experience: string, track: string,
+  focus: { type: 'array', items: string, description: 'Up to three muscles to train more: ' + focusAreas.join(', ') + '.' }, equipment: string, experience: string, track: string,
   habits: { type: 'array', items: string }, by: { type: ['string', 'null'], description: 'Target date, like 2027-06-01. Milestones are only kept when there is one.' },
   milestones: { type: 'array', items: string },
   cardio: { type: ['object', 'null'], description: 'For goals like running 5 km. The activity, with the distance or time they want to reach. When any machine or activity will do, use Cardio with minutes.',
@@ -402,7 +402,7 @@ function addLimit(state, kind, text, blockedGroups = [], care = null, condition 
   return id;
 }
 
-const injuryWords = /\bi (?:just |recently )?(?:hurt|injured|sprained|strained|tore|broke|fractured|pulled) my\b|\bmy [\w -]{1,40} (?:hurts|is injured|is in pain)\b|\bi (?:have|got|suffered) (?:an? |a \w+ )?(?:injury|sprain|fracture|tear)\b/i;
+const injuryWords = /\bi (?:just |recently )?(?:hurt|injured|sprained|strained|tore|broke|fractured|pulled) my\b(?! (?:\w+ )?(?:streak|diet|fast|habits?|routine|rules?|promise|plan|phone|watch|scales?|glasses|bike|car|laptop|record|pb|pr|best|feelings)\b)|\bmy [\w -]{1,40} (?:hurts|is injured|is in pain)\b|\bi (?:have|got|suffered) (?:an? |a \w+ )?(?:injury|sprain|fracture|tear)\b/i;
 const underweightWords = /\bi(?:['’]m| am) (?:currently |still |clinically )?underweight\b/i;
 
 // "I tore my ACL in 2015" is history. The AI can still report it if it matters now.
@@ -415,11 +415,14 @@ export const soreFrom = (state, text, kind, area) => (state.log && !['health', '
 const aboutBaby = ['pregnancy', 'after birth', 'pregnancy loss', 'fertility treatment'];
 
 export function recordLimits(state, text, kind, blockedGroups = [], named = null, area) {
+  // Signs that need a doctor count whatever they were reported as, unless it's already clear what they come from.
+  const warning = (!named || ['other', 'warning sign'].includes(named)) && ['health', 'condition', 'injury'].includes(kind) && !blockedGroups.length && !readCondition(text) ? warningIn(text) : null;
+  if (warning) return [addLimit(state, warning.food ? 'health' : 'condition', text, [], null, 'warning sign')];
   const sore = soreFrom(state, text, kind, area);
   if (sore) { saveSore(state, sore, dayKey(coachNow()), randomUUID()); return []; }
   const care = needsCare(text);
   const condition = named && named !== 'other' ? named : readCondition(text, kind === 'condition') ?? (kind === 'health' && readCondition(text, true) === 'numbness or weakness' ? 'numbness or weakness' : null) ?? (kind === 'condition' ? 'other' : null);
-  const food = kind === 'health' || care || aboutBaby.includes(condition);
+  const food = (kind === 'health' && condition !== 'trying for a baby') || care || aboutBaby.includes(condition);
   const ids = [];
   // The pregnancy is over once the baby is there, or lost.
   if (['after birth', 'pregnancy loss'].includes(condition)) state.limits = state.limits.filter(limit => conditionOf(limit) !== 'pregnancy');
@@ -445,7 +448,8 @@ function saveGoal(state, { text, goalId, plan, alongside = false }) {
   const words = text.trim();
   recordLimits(state, words);
   const entry = { text: words, plan: safePlan({ ...goal?.plan, ...plan }, restrictions(state), state.details) };
-  const adjusted = adjustments(plan, entry.plan);
+  // “Abs” is saved as core. That isn't a change they need to hear about.
+  const adjusted = adjustments(Array.isArray(plan.focus) ? { ...plan, focus: [...new Set(plan.focus.map(area => focusArea(area) ?? area))] } : plan, entry.plan);
 
   // Rewording a goal that's already live leaves its place alone.
   const live = goal && liveGoals(state).includes(goal);
@@ -462,7 +466,8 @@ function saveGoal(state, { text, goalId, plan, alongside = false }) {
     return {
       ...(stopped.length ? { paused: stopped } : {}),
       // Muscles are all the built-in sessions can focus on, so anything else needs its own exercises.
-      ...(!entry.plan.practice && adjusted.some(({ field }) => field === 'focus') ? { hint: 'The gym sessions can’t focus on that. Choose exercises for it and save them in plan.practice.' } : {}),
+      ...(entry.plan.focus.includes('neck') && unfit(state, 'Neck curl') ? { neck: 'The sessions leave neck exercises out for them, because of their age or something saved about their health. Say so, and that a physio can show what’s safe.' } : {}),
+      ...(!entry.plan.practice && adjusted.some(({ field }) => field === 'focus') ? { hint: 'The gym sessions can only focus on up to three of ' + focusAreas.join(', ') + '. For anything else, choose exercises for it and save them in plan.practice.' } : {}),
       ...(state.details.foodTargets?.calories && 'calories' in plan ? { ownNumbers: 'They still eat to ' + state.details.foodTargets.calories + ' kcal, a number from ' + (state.details.foodTargets.from === 'own' ? 'themselves' : 'their ' + state.details.foodTargets.from) + ', so the calories in this plan change nothing. Ask if that number still holds.' } : {}),
       ...(others.some(other => other.plan.calories * main.plan.calories < 0) ? { conflict: 'One goal needs more food and another less. Food follows the main goal, “' + main.text + '”. Say so, and offer to do them one after the other.' } : {}),
     };
@@ -665,13 +670,19 @@ export function changeCoaching(state, name, args) {
         state.details.cannotUse = [...new Set([...(state.details.cannotUse ?? []), part])];
         return { limitIds: [], savedAs: 'cannotUse', cannotUse: state.details.cannotUse, next: 'Sessions now leave out what needs ' + (part === 'legs' ? 'their legs' : 'both ' + part.split(' ')[1] + 's') + '. Ask what they can do well, and correct it with cannotUse in save_details if it’s different' + (part === 'one leg' ? ', such as when they train on both legs with a prosthesis (send an empty list)' : part === 'legs' ? ', such as when they can use their legs but not stand' : '') + '.' };
       }
+      // Coughing blood isn't a cold, and dark urine isn't sore muscles.
+      if (['health', 'condition', 'injury'].includes(kind) && [undefined, 'other', 'warning sign'].includes(args.condition) && !blockedGroups.length && !readCondition(text) && warningIn(text)) {
+        return { limitIds: recordLimits(state, text.trim(), kind, [], args.condition, args.area), savedAs: 'warning sign', next: warningIn(text).advice };
+      }
       // A stubbed toe isn't a reason to stop training.
       const bump = ['injury', 'health', 'condition'].includes(kind) && !args.exercise && !args.condition && !blockedGroups.length && state.log ? bumpIn(text) : null;
       if (bump) return { limitIds: [], notSaved: 'This is small and passes by itself, so training isn’t paused and nothing is saved.', next: bump };
       // Being ill for a few days is time off, not something to train around for good.
       const ill = ['health', 'condition'].includes(kind) && !args.condition ? illnessIn(text) : null;
       if (ill && state.log) return ill === 'cold' ? { limitIds: [], notSaved: 'A cold isn’t saved as a condition. With only a runny nose or a mild sore throat, a shorter, easier session is fine: pass energy low to get_today. With fever, a cough from the chest, or aching all over, rest: use plan_break with kind sick.' } : { limitIds: [], ...sickFor(state, ill === 'long' ? 7 : 4) };
-      const passing = ['health', 'condition', 'movement'].includes(kind) && (!args.condition || args.condition === 'other') ? passingIn(text) : null;
+      const small = ['health', 'condition', 'movement', 'injury'].includes(kind) && (!args.condition || args.condition === 'other') ? passingIn(text) : null;
+      // An injury pauses training unless it's as small as a blister.
+      const passing = kind !== 'injury' || (small?.small && !args.exercise && !blockedGroups.length) ? small : null;
       if (passing && state.log) return { limitIds: [], notSaved: 'This passes by itself, so it isn’t saved as a health condition, and food and weights stay as they are.', ...(passing.rest ? { rest: restFor(state, passing) } : {}), next: passing.advice };
       const sore = soreFrom(state, text, kind, args.area);
       if (sore) saveSore(state, sore, dayKey(coachNow()), randomUUID());

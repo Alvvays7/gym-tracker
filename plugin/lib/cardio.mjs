@@ -276,6 +276,26 @@ function easierRun({ state, name, how, today, usable, current, amount, best, byD
   return { value: Math.min(usual * (last ? 0.6 : 0.75), best * 0.6), why: reason + ', so this one is shorter than usual, and easy.' + (phase ? ' The fitness is there already. Now the legs get fresh.' : '') + sharp, extra: kind('easy') };
 }
 
+// Twenty minutes on foot or on a bike is an easy start. Twenty minutes with a rope isn't, and neither is twenty when the goal is ten.
+const rope = /\b(?:skipping|skip|jump(?:ing)?|speed)[- ]?ropes?\b|\brope (?:skipping|jumping)\b|^\W*skipping\W*$/i;
+const demanding = /\b(?:stairs?|stair ?\w+|step ?mill|(?:kick)?box\w*|row(?:ing|er)?|burpees?|assault|air ?bike|fan bike|ski ?erg|battle ropes?|jumping jacks?)\b/i;
+function firstMinutes(state, name, goal) {
+  const { age, weight, height } = state.details;
+  const gentle = coachProfile(state).plan?.experience === 'new' || age >= 60 || (weight && height && weight / (height / 100) ** 2 >= 30);
+  const start = rope.test(name) ? (gentle ? 5 : 10) : demanding.test(name) ? (gentle ? 8 : 15) : 20;
+  return !goal.distanceKm && goal.minutes ? Math.min(start, Math.max(2, Math.round(goal.minutes * 0.6))) : start;
+}
+
+// How far they get, also when they only save how long it took.
+const guessed = { running: 7.5, walking: 12, cycling: 3 };
+export function reachOf(workouts, activity, today, within = 42) {
+  const sessions = cardioHistory(workouts, activity, today).filter(session => !session.off && dayNumber(today) - dayNumber(session.day) <= within);
+  const km = Math.max(0, ...sessions.map(session => session.longestKm ?? 0));
+  const longest = Math.max(0, ...sessions.filter(session => !session.distanceKm).map(session => session.seconds));
+  const pace = guessed[cardioKind(activity)];
+  return { sessions: sessions.length, km, minutes: Math.round(longest / 60), ...(!km && pace && longest ? { guess: Math.round(longest / 60 / pace * 10) / 10 } : {}) };
+}
+
 // What to do next: longer about once a week, shorter and easy in between. asked is what their own program says.
 function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) {
   const today = dayKey(now);
@@ -296,9 +316,10 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
       return { exercise: name, ...swimParts(0, easy < 1 ? 4 : 6), change: 'first', why: 'First one logged. Swim 25 m, rest 30 seconds at the wall, and repeat, slowly enough to breathe calmly. If they already swim, ask how far they get without stopping, and start with what feels easy. Save every part as its own set.' };
     }
     return {
-      exercise: name, ...(cardioKind(name) === 'running' ? runParts(0, easy < 1 ? 4 : 7) : { minutes: Math.round(20 * easy) }), change: 'first',
+      exercise: name, ...(cardioKind(name) === 'running' ? runParts(0, easy < 1 ? 4 : 7) : { minutes: Math.max(2, Math.round(firstMinutes(state, name, goal) * easy)) }), change: 'first',
       why: cardioKind(name) === 'running' ? 'First one logged. Jog 1 minute, walk 2 minutes, and repeat. They should be able to talk. If they already run, ask how far and start with what feels easy.'
-        : 'First one logged. Keep a pace where they can talk, and save the distance too if they know it.',
+        : rope.test(name) ? 'First one logged. Skip for 30 seconds, rest for 30, and repeat; the minutes count both. Small jumps, soft knees. If they skip regularly, ask how long they go now and start there.'
+          : 'First one logged. Keep a pace where they can talk, and save the distance too if they know it.' + (demanding.test(name) ? ' Short breaks are fine. If they already do this, ask how long they usually go and start there.' : ''),
     };
   }
 

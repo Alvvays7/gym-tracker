@@ -237,7 +237,8 @@ export function suggestChanges(profile, review, feeling = 'right') {
   const best = Math.max(thisWeek, lastWeek);
   if (feeling === 'pain' || changedThisWeek) return changes;
   if (hadLastWeek && best < profile.workoutDays - 1) {
-    add('workoutDays', Math.max(best, 1), 'Two weeks came in under the plan. A number you can hit beats one you can’t.');
+    // After nothing at all, two short sessions are a start. One a week is easy to forget.
+    add('workoutDays', best || Math.min(2, Math.max(1, profile.workoutDays - 1)), 'Two weeks came in under the plan. A number you can hit beats one you can’t.');
   } else if (feeling === 'hard') {
     if (plan.sets > 2) add('sets', plan.sets - 1, 'Training felt too hard, so give yourself more room to recover.');
     else add('rest', plan.rest + 30, 'Training felt too hard, so take longer between sets.');

@@ -163,7 +163,7 @@ test('eating past the target is the reason, not the target', () => {
   for (let day = 0; day < 42; day += 1) { eat(state, day, calories + 400); if (day % 2) weigh(state, day, 80); }
   const review = getReview(state, { feeling: 'right' }, at(42));
   assert.match(review.missing.join(), /isn’t going down because you eat about 400 kcal/);
-  assert.deepEqual(review.suggested, []);
+  assert.deepEqual(review.suggested.filter(({ key }) => key !== 'workoutDays'), []);
 });
 
 test('exercises that never get done come sooner', () => {

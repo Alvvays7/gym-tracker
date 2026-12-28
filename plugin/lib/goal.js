@@ -1,7 +1,16 @@
 // A goal is whatever the person says it is. The plan beside it holds the numbers the app acts on,
 // so any mix of goals can shape training and food without choosing from a list.
 
-export const focusAreas = ['chest', 'back', 'shoulders', 'arms', 'legs', 'glutes', 'core'];
+export const focusAreas = ['chest', 'back', 'shoulders', 'arms', 'legs', 'glutes', 'core', 'calves', 'forearms', 'neck'];
+// What people call them. Null when it isn't a muscle the sessions can train more.
+const focusNames = {
+  core: /^(?:abs?|abdominals?|six[- ]?pack|obliques?|stomach|belly|midsection)$/, arms: /^(?:arm|biceps?|triceps?|guns)$/, chest: /^(?:pecs?|pectorals?|upper chest)$/, back: /^(?:lats?|upper back|traps?)$/, shoulders: /^(?:shoulder|delts?|(?:side|rear|front) delts?)$/,
+  legs: /^(?:leg|quads?|hamstrings?|thighs?)$/, glutes: /^(?:glute|butt|booty|bum)$/, calves: /^(?:calf|calf muscles?)$/, forearms: /^(?:forearm|grip|grip strength|wrists)$/,
+};
+export function focusArea(said) {
+  const area = String(said).trim().toLowerCase();
+  return focusAreas.includes(area) ? area : Object.keys(focusNames).find((name) => focusNames[name].test(area)) ?? null;
+}
 export const equipmentNames = { gym: 'Gym', dumbbells: 'Dumbbells', bodyweight: 'No equipment' };
 export const calorieSteps = [-20, -15, -10, -5, 0, 5, 10, 15];
 const experiences = ['new', 'some', 'experienced'];
@@ -127,7 +136,7 @@ export function readPlan(raw, base = defaultPlan) {
     sets: Math.round(between(plan.sets, 1, experience === 'new' ? 3 : 5, Math.min(base.sets, experience === 'new' ? 3 : 5))),
     reps,
     rest: Math.round(between(plan.rest, 30, 300, base.rest) / 15) * 15,
-    focus: Array.isArray(plan.focus) ? [...new Set(plan.focus.map((area) => String(area).toLowerCase()))].filter((area) => focusAreas.includes(area)).slice(0, 3) : base.focus,
+    focus: Array.isArray(plan.focus) ? [...new Set(plan.focus.map(focusArea))].filter(Boolean).slice(0, 3) : base.focus,
     equipment: oneOf(plan.equipment, Object.keys(equipmentNames), base.equipment),
     experience,
     track: oneOf(plan.track, ['strength', 'weight', 'calories'], base.track),
@@ -171,7 +180,7 @@ const signals = {
 };
 const focusWords = {
   chest: /\b(?:chest|pecs?)\b/, back: /\b(?:lats?|v[- ]taper|(?:wider|bigger|broad\w*|stronger) back)\b/, shoulders: /\b(?:shoulders?|delts?|v[- ]taper)\b/,
-  arms: /\b(?:arms?|biceps?|triceps?)\b/, legs: /\b(?:legs?|quads?|thighs?|calves)\b/, glutes: /\b(?:glutes?|butt|booty|hips?)\b/, core: /\b(?:abs|core|six[- ]pack)\b/,
+  arms: /\b(?:arms?|biceps?|triceps?)\b/, legs: /\b(?:legs?|quads?|thighs?)\b/, calves: /\bcalves\b|\bcalf muscles?\b/, forearms: /\bforearms?\b|\bgrip strength\b/, neck: /\b(?:thick|big|strong)(?:er)? neck\b/, glutes: /\b(?:glutes?|butt|booty|hips?)\b/, core: /\b(?:abs|core|six[- ]pack)\b/,
 };
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -214,7 +223,8 @@ export function needsCare(text) {
       ?? part.match(/\b(1\d)[\s-]*(?:years?[\s-]old|yo\b|y\/o)/)?.[1]);
     if (age && age < 18) return 'young';
     if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorders?|bing(?:e|ed|ing)(?! ?-?watch\w*)|purg(?:e|ed|ing)|(?:make|making|made) myself (?:throw up|sick|vomit|puke)|(?:starve|starving|starved) myself)\b/)) return 'eating';
-    if (says(/\b(?:pregnan\w*|postpartum|breast ?feeding|diabet\w*|(?:take|taking|use|using|need|inject\w*|on) (?:my )?insulin|insulin pump|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
+    // Trying for a baby isn't being pregnant.
+    if (says(/\b(?:(?<!\b(?:trying|try|hoping|hope|plan|planning|want|wanting|like|ready) to (?:get|be|become|fall) )pregnan\w*|postpartum|breast ?feeding|diabet\w*|(?:take|taking|use|using|need|inject\w*|on) (?:my )?insulin|insulin pump|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
   }
   return null;
 }

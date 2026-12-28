@@ -97,15 +97,23 @@ export function withGoalLifts(state, exercises, workouts, day, belongs = () => t
   const few = (state.details.workoutDays ?? 3) < 3;
   let moves = [...exercises];
   const added = [];
+  // Squats and deadlifts share the leg days. Whoever squatted this week and hasn't pulled for six days pulls first, or the deadlift would never get a turn.
+  const squat = wanted.findIndex(({ name }) => /^(?:barbell |back |front )?squats?$/i.test(name));
+  const pull = wanted.findIndex(({ name }) => /^(?:barbell |back |conventional |sumo )?dead ?lifts?$/i.test(name));
+  if (squat !== -1 && pull > squat && daysSince(workouts, wanted[pull].keys, day) >= 6 && daysSince(workouts, wanted[squat].keys, day) <= 5) wanted.splice(squat, 0, ...wanted.splice(pull, 1));
   for (const { name, keys, range, sets, towards } of wanted) {
     const hinge = kindOf(name) === 'hinge';
     const own = moves.find(entry => keys.includes(exerciseKey(entry.name)));
     const gap = daysSince(workouts, keys, day);
     const lately = new Set(workouts.filter(entry => dayNumber(day) - dayNumber(entry.day) < 7 && entry.exercises.some(exercise => keys.includes(exerciseKey(exercise.name)))).map(entry => entry.day)).size;
     if (!own && (gap < (hinge ? 5 : 2) || lately >= 2)) continue;
+    // A heavy pull takes longest to recover from, so the last one is more than a week before a meet.
+    if (!own && hinge && (meetFor(state, name, day)?.left ?? Infinity) <= 7) continue;
     // Heavy squats and deadlifts on the same day only when the week leaves no other.
     const heavyLegs = { squat: /^(?:barbell |back )?dead ?lifts?$/i, hinge: /^(?:barbell |back |front )?squats?$/i }[kindOf(name)];
     if (!own && !few && heavyLegs && [...added, ...moves].some(other => heavyLegs.test(other.name))) continue;
+    // The deadlift got today's turn, so the squat the session came with waits for the next one.
+    if (own && !few && added.some(other => heavyLegs?.test(other.name))) { moves = moves.filter(entry => entry !== own); continue; }
     const place = own ?? moves.find(entry => kindOf(entry.name) === kindOf(name)) ?? moves.find(entry => kindOf(name) === 'overhead' && kindOf(entry.name) === 'push');
     moves = moves.filter(entry => entry !== place);
     added.push({ ...(place ?? {}), name, reps: range, range, sets, heavy: true, ...(towards ? { towards } : {}) });

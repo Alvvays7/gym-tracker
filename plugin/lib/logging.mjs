@@ -181,6 +181,8 @@ export function strangeSet(unit, sets) {
   const others = done.filter(entry => entry !== top);
   const next = Math.max(...others.map(({ kg }) => kg));
   const usual = others.map(({ reps }) => reps).sort((first, second) => first - second)[others.length >> 1];
+  // Warming up in big steps, such as 20, 40, 80, isn't a typo: every set is heavier, and the last step is like the one before.
+  if (top === done.at(-1) && done.every(({ kg }, index) => !index || kg > done[index - 1].kg) && top.kg / next <= next / done.at(-3).kg * 1.35) return null;
   // After warming up, the heavy set comes last and has fewer reps.
   return top.kg >= next * 1.8 && top.kg - next >= 8 && top.reps >= usual * (top === done.at(-1) ? 0.9 : 0.6) ? top.set : null;
 }
