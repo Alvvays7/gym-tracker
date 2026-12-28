@@ -42,6 +42,17 @@ export function focusMoves(focus, equipment, turn, taken, isNew = false) {
   }));
 }
 
+// The middle gets a little direct work too: every session when there are only one or two a week, and otherwise every second one.
+const middle = { gym: ['Cable crunch', 'Dead bug'], dumbbells: ['Lying leg raise', 'Dead bug'], bodyweight: ['Dead bug', 'Bird dog'] };
+export function withCore(moves, { equipment, turn, perWeek, allowed, gentle: calm = false, sets = 2 }) {
+  if (moves.length < 3 || moves.some(({ name, area }) => area === 'Core' || coreWork.test(name)) || (perWeek > 2 && turn % 2)) return moves;
+  // Nothing that bends the back or presses on the belly while something is wrong.
+  const names = calm ? middle.bodyweight : middle[equipment] ?? middle.gym;
+  const name = [names[(perWeek > 2 ? turn >> 1 : turn) % 2], 'Dead bug', 'Bird dog'].find(option => allowed({ name: option }));
+  return name ? [...moves, { name, area: 'Core', sets, range: [10, 15] }] : moves;
+}
+const coreWork = /\b(?:planks?|crunch(?:es)?|sit[- ]?ups?|dead bugs?|bird dogs?|leg raises?|knee raises?|ab wheel|hollow|pallof|v[- ]?ups?)\b/i;
+
 const part = area => ({ hamstrings: 'legs', calves: 'legs' })[area.toLowerCase()] ?? area.toLowerCase();
 export const inFocus = (focus, area) => focus.includes(part(area)) || focus.includes(area.toLowerCase());
 const gentle = /\b(?:yoga|pilates|stretch\w*)\b/i;

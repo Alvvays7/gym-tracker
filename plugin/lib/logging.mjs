@@ -34,7 +34,7 @@ import { bodyweightMoves, improvements, lastSets } from './workout-log.js';
 const units = ['kg', 'lb'];
 
 const setFields = {
-  weight: number(0, 2000), setting: text(40), reps: integer(1, 999), seconds: integer(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
+  weight: number(0, 2000), setting: text(40), reps: integer(1, 999), seconds: number(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
   climbM: integer(1, 9000), side: choice(['left', 'right']),
 };
 // How the day went. Exact weights and bad-day sessions depend on these.

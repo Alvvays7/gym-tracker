@@ -80,7 +80,7 @@ test('eating far under the target is said, and not praised as progress', () => {
   const state = person({}, 'Lose fat', { calories: -15 });
   for (let day = -20; day < 0; day += 1) {
     changeLog(state, 'log_meal', { day: key(day), label: 'All of it', calories: 1100, protein: 80 }, at(day));
-    if (day % 2) changeLog(state, 'log_weight', { day: key(day), weight: 80, unit: 'kg' }, at(day));
+    if (day % 2) changeLog(state, 'log_weight', { day: key(day), weight: 80 - (day + 20) * 0.12, unit: 'kg' }, at(day));
   }
   const review = getReview(state, { feeling: 'right' }, at(0));
   assert.match(JSON.stringify(review), /under/);

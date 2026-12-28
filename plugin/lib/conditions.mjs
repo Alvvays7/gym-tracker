@@ -163,7 +163,7 @@ export function trainingCare(limits) {
 const onBack = /\b(?:bench press|floor press|glute bridges?|hip thrusts?|dead bugs?|sit[- ]?ups?|crunch(?:es)?|skull ?crushers?|pull[- ]?overs?|leg raises?|lying|(?:chest|dumbbell|db) fl(?:y|ye|yes|ies))\b/i;
 const upright = /\b(?:incline|seated|standing|machine|cable|side-lying|hanging)\b/i;
 // Why an exercise doesn't suit a condition, or null when it's fine.
-const unsuited = ({ conditions: found, not }, name) => (found.includes('pregnancy') && onBack.test(name) && !upright.test(name) ? 'not flat on the back during pregnancy'
+const unsuited = ({ conditions: found, not }, name) => (found.includes('pregnancy') && onBack.test(name) && (!upright.test(name) || /\bcrunch/i.test(name)) ? 'not flat on the back during pregnancy'
   : not.find(known => known.not.test(name) && !known.unless?.test(name))?.why ?? null);
 
 // What a body can't do for good, which is different from an injury that heals.

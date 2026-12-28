@@ -2,7 +2,7 @@ import { coachNow } from './clock.mjs';
 import { daysUntilCheckIn, feelings, mentionsPain, readChanges, reviewWeek, suggestChanges } from './check-in.js';
 import { neglectedAreas } from './balance.mjs';
 import { easyWeekDue } from './breaks.mjs';
-import { dietBreakDue, nearDietBreak } from './diet-break.mjs';
+import { bulkCheck, dietBreakDue, nearDietBreak } from './diet-break.mjs';
 import { practiceOnly, practiceWeek } from './practice.mjs';
 import { gymOnly } from './schedule.mjs';
 import { setsPerMuscle } from './muscle-sets.mjs';
@@ -48,6 +48,63 @@ function waterJump(entries, today) {
   return jump >= Math.max(0.7, y * 0.009) ? { jump, lost: daily * 7 } : null;
 }
 
+// The same jump one or two weeks later still makes the whole month look flat.
+function recentWaterJump(entries, today, rate) {
+  for (const back of [0, 4, 7, 11, 14]) {
+    const found = waterJump(entries, today - back);
+    if (!found) continue;
+    const mean = (from, to) => { const kilos = entries.filter(({ day }) => dayNumber(day) > today - from && dayNumber(day) <= today - to).map(({ kg }) => kg); return kilos.length ? kilos.reduce((all, kg) => all + kg, 0) / kilos.length : null; };
+    const [then, latest] = [mean(back + 8, back), mean(7, 0)];
+    // Still climbing after it isn't water.
+    if (back && latest !== null && latest > then * 1.004) return null;
+    // Going down well again, there's nothing to explain any more.
+    if (back && rate !== null && rate <= -0.35) return null;
+    return { ...found, back };
+  }
+  return null;
+}
+
+// The first ten days or so of eating less are mostly water, and so are the first ones of eating more.
+// Gives the day the scale starts to count, or null when that's long ago or the direction didn't change.
+function settlesOn(state, profile, today) {
+  const goal = state.goals.find(({ id }) => id === state.activeGoalId);
+  const way = Math.sign(profile.plan?.calories ?? 0);
+  if (!goal || !way) return null;
+  const from = way < 0 ? goal.dietSince ?? goal.startedOn : [goal.foodSince, goal.startedOn].filter(Boolean).sort().at(-1);
+  // A small step at a check-in isn't a new start.
+  if (way > 0 && (state.log.needs.some(({ day }) => day === from) || state.log.checkIns.some(({ day, keys }) => day === from && keys.some(key => /^calorie/.test(key))))) return null;
+  const earlier = goal.revisions.findLast(({ plan }) => (plan?.calories ?? 0) !== profile.plan.calories)?.plan
+    ?? state.goals.filter(other => other !== goal && other.finished && dayNumber(from) - dayNumber(other.finished.day) <= 14).at(-1)?.plan;
+  if (way > 0 && earlier?.calories > 0) return null;
+  const day = dayNumber(from) + 8;
+  return today - day < 28 ? dayFromNumber(day) : null;
+}
+
+// What the week is short of, with one small thing to do about it. A number alone helps nobody.
+function weekAdvice(state, { profile, review, nights, quiet, today }) {
+  const { log, details, limits } = state;
+  const lines = [];
+  const protein = coachingContext(state).targets.proteinGrams;
+  if (protein && countsFood(state) && !review.halfLogged) {
+    const perDay = new Map();
+    for (const meal of log.meals) if (meal.protein != null && !meal.partial && dayNumber(meal.day) >= today - 7 && dayNumber(meal.day) < today) perDay.set(meal.day, (perDay.get(meal.day) ?? 0) + meal.protein);
+    const average = perDay.size ? [...perDay.values()].reduce((sum, grams) => sum + grams, 0) / perDay.size : null;
+    if (perDay.size >= 4 && average < protein * 0.75) lines.push('Protein is about ' + Math.round(average) + ' g a day, and ' + protein + ' g is the target. ' + (profile.plan?.calories < 0 ? 'On a diet, that’s what keeps the muscle, so it comes before any other change.' : 'It’s what muscle is built from, so it comes before any other change.') + ' Look at what they usually eat, and add one portion of about 25 g to the two meals with the least. get_meal_ideas has ideas that fit how they eat.');
+  }
+  if (nights) lines.push('They sleep about ' + nights.average + ' hours a night over ' + nights.days + ' nights. That slows down strength, and it makes people hungrier. Ask what gets in the way, and agree on one small thing, such as a fixed time to put the phone away. With a baby or night shifts, only say that shorter sessions are fine for now. If they sleep long enough and still wake up tired for months, or snore loudly, a doctor should look at it.');
+  if (!quiet && profile.plan?.calories && !profile.foodHold && !limits.some(({ kind }) => kind === 'health')) {
+    const goal = state.goals.find(({ id }) => id === state.activeGoalId);
+    const waist = log.measurements.findLast(({ part }) => part === 'waist')?.day;
+    const last = [log.weights.at(-1)?.day, waist, goal.startedOn].filter(Boolean).sort().at(-1);
+    const days = today - dayNumber(last);
+    if (days >= 21) {
+      review.missing = review.missing.filter(line => !/^Weigh in a few times/.test(line));
+      lines.push('No weigh-in or waist measurement for ' + Math.floor(days / 7) + ' weeks, so nobody can tell whether the food plan works. Two or three mornings a week, before breakfast, are enough. If they don’t like the scale, a tape around the waist every two weeks works too.');
+    }
+  }
+  return lines;
+}
+
 // The weekends, or how many days, that are missing from the last two weeks of food. Null when there's enough to go by.
 function unloggedFood(meals, today) {
   const full = new Set(calorieDays(meals.map(meal => (meal.partial ? { ...meal, calories: null } : meal)), dayFromNumber(today)).filter(({ complete }) => complete).map(({ day }) => day));
@@ -74,8 +131,9 @@ function reviewed(state, feeling, now) {
   // Water before a period hides what fat does, so the same days of the last cycle say more.
   const cycle = quiet ? null : cycleToday(state, now);
   const sameTime = cycle?.length ? sameTimeLastCycle(log.weights, cycle, dayKey(now), profile.foodSince) : null;
+  const settles = quiet || sameTime ? null : settlesOn(state, profile, dayNumber(dayKey(now)));
   const review = reviewWeek({
-    profile, checkIns, ...(sameTime ? { steadier: { ...sameTime, over: 'compared with the same time last cycle' } } : {}),
+    profile, checkIns, ...(settles ? { settles } : {}), ...(sameTime ? { steadier: { ...sameTime, over: 'compared with the same time last cycle' } } : {}),
     // Every session counts as training, but only normal ones say whether a lift is moving.
     sets: repSets(log.workouts.filter(workout => !isOffDay(workout)), state.details.weight),
     sessions: log.workouts.map(({ day }) => ({ kind: 'workout', day })),
@@ -85,7 +143,7 @@ function reviewed(state, feeling, now) {
   }, now);
   const today = dayNumber(dayKey(now));
   // Up to about 1.7% a week can still be water until there's a whole cycle to compare.
-  const tooEarly = Boolean(cycle?.length && !sameTime && review.rate !== null && Math.abs(review.rate) <= 1.7);
+  const tooEarly = Boolean(cycle?.length && !sameTime && (review.rate === null ? settles : Math.abs(review.rate) <= 1.7));
   if (tooEarly) {
     review.rate = null;
     review.missing = review.missing.filter(line => !/losing more than 1%|dropping so fast/.test(line));
@@ -100,11 +158,19 @@ function reviewed(state, feeling, now) {
   const waist = measurementChanges(state, dayFromNumber(today - 42)).find(({ part }) => part === 'waist');
   const shrinking = waist?.trend === 'down' && dayNumber(waist.day) - dayNumber(waist.since) >= 13;
   if (shrinking) review.facts.push('Their waist went from ' + waist.from + ' to ' + waist.now + ' ' + waist.unit + ' since ' + waist.since + '.');
-  const water = quiet || !(profile.plan?.calories < 0) ? null : waterJump(log.weights, today);
+  if (settles && review.rate === null && log.weights.filter(({ day }) => dayNumber(day) >= dayNumber(settles) - 8).length > 1) {
+    const heavier = profile.plan.calories > 0;
+    review.facts.push('It’s too early to judge the scale. In the first week or so of eating ' + (heavier ? 'more, a kilo or so comes on' : 'less, a kilo or two goes') + ' quickly, and most of that is water and food still in the gut. Say so, so ' + (heavier ? 'it doesn’t worry them' : 'they aren’t disappointed when it slows down') + ', keep the target, and judge it from about ' + dayFromNumber(dayNumber(settles) + 13) + '.');
+  }
+  const water = quiet || !(profile.plan?.calories < 0) ? null : recentWaterJump(settles ? log.weights.filter(({ day }) => day >= settles) : log.weights, today, review.rate);
   if (water) {
     const shown = kg => Math.round((log.weights.at(-1).unit === 'lb' ? kg / 0.45359237 : kg) * 10) / 10 + ' ' + log.weights.at(-1).unit;
-    review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days. That’s almost surely water, ' + (cycle?.water ? 'because their period is close' : 'from salty food, hard training, travel, or a period') + ', and not fat. Keep the plan and look again next week.');
+    review.facts.push('Their weight was going down by about ' + shown(water.lost) + ' a week and then jumped by about ' + shown(water.jump) + ' within days' + (water.back ? ', about ' + (water.back < 7 ? 'a week' : water.back < 14 ? 'two weeks' : 'three weeks') + ' ago' : '') + '. That’s almost surely water, ' + (cycle?.water ? 'because their period is close' : 'from salty food, creatine, hard training, travel, or a period') + ', and not fat. ' + (water.back ? 'It makes the whole month look flat. Judge the weigh-ins since then, and keep the plan for now.' : 'Keep the plan and look again next week.'));
   }
+  const nights = dailyAverages(state, dayFromNumber(today - 13), dayFromNumber(today)).sleepHours;
+  const shortNights = nights?.days >= 4 && nights.average < 6;
+  const advice = weekAdvice(state, { profile, review, nights: shortNights ? nights : null, quiet, today });
+  review.missing.push(...advice);
   // Two quiet weeks on the scale with meals missing says more about the missing days than about the target.
   const gaps = profile.notCounting ? null : unloggedFood(log.meals, today);
   const needs = quiet || gaps ? null : realNeeds(state, profile, now);
@@ -113,6 +179,10 @@ function reviewed(state, feeling, now) {
     && !(gaps && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water) && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
+    // Near the bottom of the healthy range, or feeding a baby, the diet stays small.
+    && !(profile.smallDiet && ['calories', 'calorieOverride'].includes(key) && to < from)
+    // With five hours of sleep, more sets only make them more tired.
+    && !(shortNights && key === 'sets' && to > from)
     && !(cycle?.long && ['calories', 'calorieOverride'].includes(key) && to < from)
     // Learning what they really use fixes the target better than one more step on a wrong estimate.
     && !(needs && key === 'calories')
@@ -165,6 +235,7 @@ export function getReview(state, args, now = coachNow()) {
   const { review, suggested, needs } = reviewed(state, args.feeling, now);
   const stuck = stuckLifts(state, now);
   const due = limits.trainingPaused || practiceOnly(state) || foodOnly(state) ? null : easyWeekDue(state, stuck.length, now, args.feeling);
+  const bulk = bulkCheck(state, now);
   const dietBreak = dietBreakDue(state, now, args.feeling === 'hard' || stuck.length >= 2);
   return {
     checkIn: checkInStatus(state, now), trainedDays: review.thisWeek, facts: review.facts, missing: review.missing,
@@ -173,7 +244,7 @@ export function getReview(state, args, now = coachNow()) {
     daily: dailyAverages(state, dayFromNumber(dayNumber(dayKey(now)) - 6), dayKey(now)), dailyTargets: dailyTargets(state),
     stuck: limits.trainingPaused ? [] : stuck.map(({ exercise, stuckSince, why }) => ({ exercise, since: stuckSince, why })),
     ...(!foodOnly(state) && !practiceOnly(state) && setsPerMuscle(state, now) ? { setsPerMuscle: setsPerMuscle(state, now) } : {}),
-    ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
+    ...(bulk ? { bulkCheck: bulk } : {}), ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     ...(needs ? { realNeeds: needs.doubtful ? { why: needs.why } : { theyUse: needs.calories, estimate: needs.estimate, ...(needs.targetThen ? { targetNow: needs.targetNow, targetThen: needs.targetThen } : {}), why: needs.why, how: needs.targetThen ? 'Offer to go by this. On a yes, pass useRealNeeds true to finish_check_in.' : 'They follow their own number, so this is only good to know.' } } : {}),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
     notices: [...notices, ...painNotices(args), ...(args.feeling ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],

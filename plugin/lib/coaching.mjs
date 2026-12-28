@@ -165,6 +165,9 @@ function safePlan(raw, limits, details) {
 }
 
 // Weigh-ins and meals from before a food change say nothing about the new target.
+// Healthy, but close to the lowest healthy weight.
+const isLean = ({ height, weight }, under = 20) => height > 0 && weight > 0 && !isUnderweight({ height, weight }) && weight / (height / 100) ** 2 < under;
+
 export function setPlan(goal, plan) {
   if (goal.plan.calories !== plan.calories) goal.foodSince = dayKey(coachNow());
   if (plan.calories < 0) goal.dietSince ??= goal.plan.calories < 0 ? goal.startedOn : dayKey(coachNow());
@@ -262,7 +265,11 @@ export function coachProfile(state) {
   const plan = mergedPlan(state, limits);
   // Feeding a baby takes energy, and eating far too little can cost milk.
   const feeding = { fully: 400, partly: 200 }[details.breastfeeding] ?? 0;
-  if (feeding && plan?.calories < -10) plan.calories = -10;
+  // The same for someone who has little left to lose.
+  const lean = isLean(details);
+  if ((feeding || lean) && plan?.calories < -10) plan.calories = -10;
+  const least = plan?.calories < 0 && isLean(details, 19);
+  if (least) plan.calories = 0;
   const days = Math.min(7, details.workoutDays ?? 3);
   const average = numbers?.calories && numbers.restDayCalories ? Math.round((numbers.calories * days + numbers.restDayCalories * (7 - days)) / 7) : numbers?.calories;
   const off = plan?.calories < 0 ? dietBreakOn(state, today) : null;
@@ -275,7 +282,7 @@ export function coachProfile(state) {
     ...details, goal: goal?.text ?? '', goalStarted: goal?.startedOn, plan, cardioIsMain: Boolean(goal?.plan.cardio),
     workoutDays: Math.min(practiceDays(state) ?? details.workoutDays ?? 3, Math.max(1, gymDays(details).length)), equation: details.sex, activity: activities[details.activity],
     // A break from the diet means eating at maintenance, whatever number they diet with.
-    calorieOverride: (off && !numbers?.prescribed ? '' : average) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]) + feeding, ...(feeding ? { feeding, leastCalories: 1800 } : {}),
+    calorieOverride: (off && !numbers?.prescribed ? '' : average) ?? '', ...(numbers?.prescribed ? { prescribed: true } : {}), ...(numbers?.proteinGrams ? { proteinOverride: numbers.proteinGrams } : {}), extraBurn: cardioBurn(state, today, activities[details.activity]) + feeding, ...(feeding ? { feeding, leastCalories: 1800 } : {}), ...(feeding || lean ? { smallDiet: true } : {}), ...(least ? { dietDone: true } : {}),
     ...(needsShare(state) === 1 ? {} : { needsShare: needsShare(state) }), foodHold: limits.foodHold, foodSince: [goal?.foodSince ?? '', ...turns].sort().at(-1), paused: limits.trainingPaused, blockedGroups: limits.blockedGroups,
   };
 }
@@ -325,6 +332,10 @@ export function coachingContext(state) {
     : 'The calorie target stops at ' + food.calories + ', because eating less than that without a doctor isn’t safe. Losing weight will be slow, and more walking helps more than less food.');
   if (wantsChange && !food && countsFood(state)) notices.push('There’s no calorie number yet: ' + whyNoTarget(profile) + ' Until then, use portions and the weight trend.');
   if (profile.feeding) notices.push('They’re breastfeeding, so the food target includes about ' + profile.feeding + ' kcal more a day, and it never goes under 1800. Losing about half a kilo a week at most is fine once feeding goes well. Drink when thirsty, feed or pump before training, and ask now and then if they still breastfeed.');
+  if (profile.dietDone ? !limits.foodHold && !hidesNumbers(state) && !own?.prescribed : wantsChange && isLean(details) && plan.calories < 0) {
+    const { height, weight } = details;
+    notices.push('They’re already close to the lowest healthy weight for their height, which is about ' + Math.ceil(18.5 * (height / 100) ** 2) + ' kg, and they weigh ' + weight + ' kg. So ' + (profile.dietDone ? 'the diet is done, and the target is now what they use.' : 'the target is never more than 10% under what they use, and losing should stop well before that line.') + ' Say it once, kindly: keeping this weight, eating enough protein, and lifting changes how they look more than losing more. If food or weight is on their mind a lot, a doctor is the right person to talk to.');
+  }
   if (limits.underweight) notices.push('The calorie plan excludes a deficit because your weight is below the screening range or you reported being underweight.');
   const care = trainingCare(state.limits);
   if (care.stopped.length) notices.push(waitForDoctor(care));
@@ -358,6 +369,9 @@ export function coachingContext(state) {
       notices.push('Check habits and milestones against these limits before suggesting them.');
     }
   }
+
+  const why = !targets.calories && !food && !wantsChange && goal && countsFood(state) && !limits.foodHold && !limits.underweight && !hidesNumbers(state) ? whyNoTarget(profile) : '';
+  if (/^the estimate/.test(why)) notices.push('There’s no calorie number for them: ' + why + ' That’s no problem. Go by portions, protein in every meal, and the weight trend. If their doctor or dietitian gave them a number, save it. Losing weight without trying is a reason to see a doctor.');
 
   return {
     facts: state.facts,

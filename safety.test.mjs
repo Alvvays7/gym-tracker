@@ -174,7 +174,7 @@ test('a small injury leaves the rest of the body to train, but only when they cl
     valid(state);
     const today = getToday(state, { anyway: true }, at(0));
     assert.equal(today.type, 'train');
-    assert.ok(!names(today).some(name => /squat|lunge|leg press|step-up|run/i.test(name)));
+    assert.ok(!names(today).some(name => /squat|lunge|leg press|step-up|\brun/i.test(name)));
   }
   for (const text of ['It feels a bit better', 'I am not ready', 'Maybe I can train my upper body?', 'I want to train but not today', 'I don’t want to train the rest', 'My ankle still hurts']) {
     const { state, id } = hurt();

@@ -218,7 +218,7 @@ test('period dates keep water from being read as fat', () => {
       const water = turn < 3 ? 1.6 - turn * 0.5 : turn >= 22 ? (turn - 21) * 0.25 : 0;
       changeLog(state, 'log_meal', { label: 'Food', calories, protein: 100, day: key(day) }, at(day));
       changeLog(state, 'log_weight', { weight: Math.round((70 - day * 0.04 + water) * 10) / 10, unit: 'kg', day: key(day) }, at(day));
-      if ([17, 45].includes(day)) reviews.push(getReview(state, { feeling: 'right' }, at(day)));
+      if ([17, 26, 45].includes(day)) reviews.push(getReview(state, { feeling: 'right' }, at(day)));
     }
     return { state, reviews };
   };
@@ -226,10 +226,10 @@ test('period dates keep water from being read as fat', () => {
   const { state, reviews } = weeks(true);
   assert.ok(!reviews.some(food));
   assert.match(reviews[0].facts.join(), /water comes on before a period/);
-  assert.match(reviews[1].facts.join(), /same time last cycle/);
+  assert.match(reviews[2].facts.join(), /same time last cycle/);
   valid(state);
   assert.deepEqual(state.log.periods, [key(0), key(28), key(56)]);
-  assert.match(weeks(false).reviews[0].missing.join(), /Ask once, kindly/);
+  assert.match(weeks(false).reviews.map(({ missing }) => missing.join()).join(), /Ask once, kindly/);
   assert.equal(changeLog(state, 'log_day', { periodStarted: true, day: key(58) }, at(59)).period.insteadOf, key(56));
   changeLog(state, 'log_day', { periodStarted: false, day: key(58) }, at(59));
   assert.deepEqual(state.log.periods, [key(0), key(28)]);

@@ -31,6 +31,26 @@ export function dietBreakDue(state, now, tired = false) {
   };
 }
 
+// Muscle is slow, so after months of eating more a growing share of the new weight is fat. Null while there's no reason to ask.
+export function bulkCheck(state, now) {
+  const [goal] = liveGoals(state);
+  const { limits } = coachingContext(state);
+  const { plan } = goal ?? {};
+  if (!(plan?.calories > 0) || plan.phases || limits.foodHold || limits.underweight || hidesNumbers(state)) return null;
+  const today = dayNumber(dayKey(now));
+  const since = dayNumber(goal.revisions.every(revision => revision.plan.calories > 0) ? goal.startedOn : goal.foodSince ?? goal.startedOn);
+  const weeks = Math.floor((today - since) / 7);
+  const mean = (from, to) => { const kilos = state.log.weights.filter(({ day }) => dayNumber(day) >= from && dayNumber(day) <= to).map(({ kg }) => kg); return kilos.length ? kilos.reduce((sum, kg) => sum + kg, 0) / kilos.length : null; };
+  const [first, last] = [mean(since - 7, since + 13), mean(today - 13, today)];
+  if (weeks < 16 || !first || !last) return null;
+  const share = last / first - 1;
+  // Once every six weeks is often enough to ask.
+  if (!(share >= 0.08 || (weeks >= 26 && share >= 0.04)) || (weeks - 16) % 6 > 1) return null;
+  const unit = state.log.weights.at(-1).unit;
+  const gained = Math.round((unit === 'lb' ? (last - first) / 0.45359237 : last - first) * 10) / 10;
+  return { weeks, gained, unit, why: 'They’ve been eating more for ' + weeks + ' weeks and are up ' + gained + ' ' + unit + ', about ' + Math.round(share * 100) + '%. The longer that goes on, the more of it is fat. Ask how they feel about how they look, and about their waist or photos. If they’re happy, go on. If not, offer four to eight weeks of eating at maintenance, and then a slow cut if they want one. Lifting stays the same.' };
+}
+
 export const dietBreakNote = (state, day) => {
   const now = dietBreakOn(state, day);
   return now && liveGoals(state)[0]?.plan.calories < 0 ? { dietBreak: { until: now.until, why: 'They eat at maintenance until then, and the goal goes on afterwards by itself. A kilo or so more on the scale is water and food.' } } : {};

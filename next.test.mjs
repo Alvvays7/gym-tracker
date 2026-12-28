@@ -35,7 +35,7 @@ test('any goal can have its own practice, next to the gym or instead of it', () 
   const state = person({ practice: toes, measure: { name: 'Fingertips to floor', unit: 'cm', target: 0, lessIsBetter: true }, by: key(84) }, {}, 'Touch my toes');
   valid(state);
   const today = getToday(state, {}, at(0));
-  assert.equal(today.exercises.length, 5);
+  assert.equal(today.exercises.length, 6);
   assert.deepEqual([today.practice[0].when, today.practice[0].moves.map(({ exercise }) => exercise)], ['after the session', ['Standing hamstring stretch', 'Jefferson curl']]);
   // Stretching on a day off doesn't use up a gym day, and doesn't become part of their routine.
   log(state, 0, [hold('Standing hamstring stretch', 40), lift('Jefferson curl', 5, [10, 10])]);

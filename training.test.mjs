@@ -120,8 +120,8 @@ test('tired days, time off, pain, and pregnancy never raise a weight', () => {
 test('today follows the plan, the week, and the saved limits', () => {
   const state = person();
   const today = getToday(state, {}, now);
-  assert.deepEqual([today.type, today.exercises.length, today.week], ['train', 5, { done: 0, planned: 3, daysLeft: 5 }]);
-  assert.ok(today.exercises.every(({ weight: kilos, sets, why }) => kilos === null && sets === 3 && why));
+  assert.deepEqual([today.type, today.exercises.length, today.week], ['train', 6, { done: 0, planned: 3, daysLeft: 5 }]);
+  assert.ok(today.exercises.every(({ exercise, weight: kilos, sets, why }) => kilos === null && sets === (/crunch/.test(exercise) ? 2 : 3) && why));
   changeCoaching(state, 'report_limit', { kind: 'movement', text: 'Bad knee', blockedGroups: ['knees'] });
   assert.ok(getToday(state, {}, now).exercises.every(({ exercise }) => !/leg press|squat/i.test(exercise)));
   assert.deepEqual(getToday(state, { exercises: [{ name: 'Squat' }, { name: 'Bench press' }] }, now).leftOut, ['Squat']);
@@ -177,6 +177,7 @@ test('people with their own routine get the session they did longest ago, and ca
 test('the weekly review measures the week and only suggests what the trend supports', () => {
   const state = person({ calories: -10 });
   assert.deepEqual(checkInStatus(state, now), { lastOn: null, dueInDays: 0 });
+  state.goals[0].dietSince = ago(60);
   for (let day = 20; day >= 0; day -= 2) changeLog(state, 'log_weight', { weight: 80 + day * 0.2, unit: 'kg', day: ago(day) }, now);
   workout(state, 1, { 'Bench press': [60, 8] });
   const before = JSON.stringify(state);

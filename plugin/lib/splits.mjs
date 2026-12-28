@@ -128,6 +128,6 @@ export function splitSession(state, plan, before, day, gymDays, blockedGroups) {
     name, area, sets: Math.min(5, (light ? Math.min(3, sets) : sets) + (inFocus(area) ? 1 : 0)),
     range: light ? [Math.max(8, reps[0]), Math.max(area === 'Calves' ? 15 : 12, reps[1])] : reps, ...(onTheBar ? { heavy: true } : {}),
   })).sort((first, second) => inFocus(second.area) - inFocus(first.area));
-  return { title: titles[next], split, exercises, belongs: belongs[next], pool: lists[next].flat().filter(possible) };
+  return { title: titles[next], split, exercises, belongs: belongs[next], turn, middleDay: next === { 'push pull legs': 'legs', 'upper lower': 'lower', 'body parts': 'shoulders' }[split], pool: lists[next].flat().filter(possible) };
 }
 

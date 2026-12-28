@@ -1,5 +1,5 @@
 import { coachNow } from './clock.mjs';
-import { cardioHistory, cardioStep, clock, isOffDay } from './cardio.mjs';
+import { cardioHistory, cardioStep, clock, isOffDay, timeFor } from './cardio.mjs';
 import { hidesNumbers, liveGoals } from './coaching.mjs';
 import { liftsOf } from './lift-goals.mjs';
 import { resultsOf } from './results.mjs';
@@ -34,11 +34,26 @@ function answer(goal, today, needed, details) {
   };
 }
 
+// A sprint is about tenths of a second, and those come slowly.
+function sprintForecast({ text: name, plan: { by, cardio: { distanceKm, minutes } } }, sessions) {
+  const metres = Math.round(distanceKm * 1000) + ' m';
+  const wanted = minutes ? Math.round(minutes * 600) / 10 : null;
+  const times = sessions.map(session => timeFor(session, distanceKm)).filter(Boolean);
+  const base = { goal: name, by, target: metres + (wanted ? ' in ' + wanted + ' seconds' : '') };
+  if (!times.length) return { ...base, verdict: 'unknown', why: 'There’s no time for ' + metres + ' yet. One all-out try after a long warm-up gives something to judge.' };
+  const best = Math.round(Math.min(...times) * 10) / 10;
+  const now = best + ' seconds';
+  if (!wanted || best <= wanted) return { ...base, now, verdict: 'reached' };
+  const share = Math.round((1 - wanted / best) * 100);
+  return { ...base, now, verdict: 'unknown', why: 'That’s about ' + Math.max(1, share) + '% faster than now. Someone new to sprinting often gains 3 to 5% in a few months, and after that it’s tenths a year.' + (share > 6 ? ' So agree on a step in between first, such as ' + Math.round(best * 0.96 * 10) / 10 + ' seconds.' : ' With regular sprinting and strength work, that’s realistic.') };
+}
+
 function cardioForecast(state, goal, today) {
   const { activity, distanceKm, minutes } = goal.plan.cardio;
   const wanted = distanceKm ?? minutes;
   if (!wanted) return null;
   const sessions = cardioHistory(state.log.workouts, activity).filter(session => !session.off && today - dayNumber(session.day) <= 42);
+  if (distanceKm < 0.4 && cardioKind(activity) === 'running') return sprintForecast(goal, sessions);
   const size = session => (distanceKm ? session.longestKm : session.longestSeconds / 60);
   const longest = Math.max(0, ...sessions.map(size));
   const unit = distanceKm ? 'km' : 'minutes';

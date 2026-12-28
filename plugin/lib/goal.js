@@ -101,8 +101,8 @@ export function readPlan(raw, base = defaultPlan) {
   const activity = words(plan.cardio?.activity, 60);
   const cardio = activity ? {
     activity,
-    ...(plan.cardio.distanceKm > 0 ? { distanceKm: between(plan.cardio.distanceKm, 0.2, 500, null) } : {}),
-    ...(plan.cardio.minutes > 0 ? { minutes: between(plan.cardio.minutes, 1, 1440, null) } : {}),
+    ...(plan.cardio.distanceKm > 0 ? { distanceKm: between(plan.cardio.distanceKm, 0.02, 500, null) } : {}),
+    ...(plan.cardio.minutes > 0 ? { minutes: between(plan.cardio.minutes, 0.05, 1440, null) } : {}),
     // How many days a week they want it, when they say so.
     ...(plan.cardio.days > 0 ? { days: Math.round(between(plan.cardio.days, 1, 7, null)) } : {}),
     // For hikes and mountains, the climb and the backpack matter as much as the distance.

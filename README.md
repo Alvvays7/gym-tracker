@@ -121,6 +121,11 @@ always runs out, the exercises you never reach come sooner. It offers to raise y
 programs such as 5/3/1, plans a long, a fast, and an easy day for short races such as 3 km
 or a 2 km row, and knows gym names such as OHP and RDL.
 
+Have your own program and want to run too? The runs land on your free days. After a race the
+weeks stay short until your legs are ready, a sore shin gets the bike instead, and 100 m goals
+get real sprint days. The weekly check-in tells water from fat, notices when meals are missing
+from the log, and gives one small step when protein or sleep is short.
+
 The plugin stores goals, details, limits, logs, preferences, and the last undo in
 `~/.gym-coach/data.json`, outside the installed copy. Existing facts carry
 forward on the next save. Forgetting a fact removes one exact match and can

@@ -1,7 +1,7 @@
 // A runner's week: one longer run, one or two faster ones, and easy runs between them.
 import { dayFromNumber, dayNumber } from './progress.js';
 
-export const runKinds = ['easy', 'long', 'intervals', 'tempo', 'goal pace'];
+export const runKinds = ['easy', 'long', 'intervals', 'tempo', 'goal pace', 'sprint'];
 const fastKinds = runKinds.slice(2);
 const clock = seconds => Math.floor(Math.round(seconds) / 60) + ':' + String(Math.round(seconds) % 60).padStart(2, '0');
 const between = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -26,7 +26,7 @@ export function timeCap(sessions) {
 
 // Short goals against the clock, such as 3 km in 12 minutes or a 2 km row: one longer easy day, one fast one, and the rest easy.
 const pieces = {
-  running: km => (km < 4 ? 400 : km <= 6 ? 800 : 1000), 'rowing machine': km => (km < 5 ? 500 : 1000), swimming: km => (km <= 0.4 ? 50 : km <= 1.5 ? 100 : 200),
+  running: km => (km < 0.8 ? 200 : km < 4 ? 400 : km <= 6 ? 800 : 1000), 'rowing machine': km => (km < 1 ? 250 : km < 5 ? 500 : 1000), swimming: km => (km <= 0.1 ? 25 : km <= 0.4 ? 50 : km <= 1.5 ? 100 : 200),
 };
 export function shortGoalDay({ kind, goal, best, fastest, turn, weeks, perWeek, felt, tenths }) {
   const km = goal.distanceKm;
@@ -43,10 +43,10 @@ export function shortGoalDay({ kind, goal, best, fastest, turn, weeks, perWeek, 
   const day = perWeek < 1.5 ? 1 : turn;
   if (day === 1 && weeks % 4 === 3) return { run: 'goal pace', value: km, change: 'same', why: status + 'Test day: warm up well, then do the whole ' + km + ' km as fast as they can hold evenly, and save the time.', parts: { warmUp: '10 minutes easy with a few faster bits', work: km + ' km for time', coolDown: '5 to 10 minutes easy' } };
   if (day === 1) {
-    const times = Math.round(between(3 + weeks * 0.5 + Math.min(2, km), 3, Math.max(4, Math.min(metres >= 1000 ? 6 : 8, km * 1200 / metres))));
+    const times = Math.round(between(3 + weeks * 0.5 + Math.min(2, km), 3, Math.max(4, Math.min(metres >= 1000 ? 6 : 8, km * 1200 / metres), km < 0.8 ? 6 : 0)));
     const [warm, rest] = kind === 'running' ? [1, 0.2] : [0, 0];
     return {
-      run: 'intervals', value: round(Math.min(times * (metres / 1000 + rest) + warm, Math.max(best * 1.3, km))), change: 'same',
+      run: 'intervals', value: round(Math.min(times * (metres / 1000 + rest) + warm, Math.max(best * 1.3, km, kind === 'running' ? 2.5 : kind === 'swimming' ? 0.2 : 1))), change: 'same',
       why: status + 'Fast day: ' + times + ' times ' + metres + ' m in ' + clock(target * metres / 1000) + ' each, with 2 minutes easy between.' + (wanted < now * 0.96 ? ' The goal is still a good way off, so this is a step towards it.' : ' That’s the pace the goal needs.') + ' If it falls apart, stop early.',
       parts: { warmUp: '10 minutes easy with a few faster bits', work: times + ' x ' + metres + ' m in ' + clock(target * metres / 1000), betweenThem: '2 minutes easy', coolDown: '5 minutes easy' },
     };
@@ -54,6 +54,20 @@ export function shortGoalDay({ kind, goal, best, fastest, turn, weeks, perWeek, 
   if (day > 1) return easy();
   const further = Math.min(Math.max(best * 1.1, km * 1.15), most);
   return { run: 'long', value: round(Math.max(further, km)), change: further > best * 1.01 ? 'up' : 'same', why: status + 'The longer one of the week, slow enough to talk. Going past the distance easily is what makes it feel short.' };
+}
+
+// 100 or 200 m is about speed, so there's no jogging in it: short sprints with full rest, longer ones at nearly full speed, and never two such days in a row.
+export function sprintDay({ goal, fastest, turn, weeks, felt, back }) {
+  const metres = Math.round(goal.distanceKm * 1000);
+  const status = fastest ? 'Their best ' + metres + ' m lately is ' + (Math.round(fastest * 10) / 10) + ' seconds' + (goal.minutes ? ', and the goal is ' + Math.round(goal.minutes * 600) / 10 : '') + '. ' : 'There’s no time for ' + metres + ' m yet, so ask for one or time it once they’ve warmed up well. ';
+  const parts = (work, betweenThem) => ({ warmUp: '10 minutes of easy jogging, leg swings, and high knees, then 3 runs that get faster bit by bit', work, betweenThem, coolDown: '5 minutes easy' });
+  const care = ' Stop as soon as they get slower or a hamstring feels tight.';
+  const day = (times, length, speed, betweenThem, why, change = 'same') => ({ run: 'sprint', value: times * length / 1000, change, why: status + why + care, parts: parts(times + ' x ' + length + ' m ' + speed, betweenThem) });
+  if (back || felt === 'hard') return day(4, Math.min(60, metres), 'at about 80%', '2 to 3 minutes of walking', back ? 'It’s been a while, so nothing at full speed today.' : 'The last one felt hard, so a relaxed one today.', 'down');
+  if (weeks < 2) return day(5 + weeks, Math.min(60, metres), 'at about 85 to 90%', '2 to 3 minutes of walking', 'The first two weeks stay just under full speed, because hamstrings need time to get used to sprinting.');
+  if (turn === 1 && weeks % 4 === 3) return day(1, metres, 'as fast as they can, for time', 'nothing after it', 'Test day: warm up very well, then one all-out ' + metres + ' m, and save the time.');
+  if (turn % 2 === 1) return day(Math.min(5, 3 + Math.floor(weeks / 4)), metres > 150 ? 150 : metres + 20, 'at about 95%', '5 to 6 minutes of walking', 'Longer sprints, to hold the speed to the end.');
+  return day(Math.min(8, 5 + Math.floor(weeks / 3)), 30, 'as fast as they can from standing', '2 to 3 minutes of walking', 'Short sprints, for a fast start.', 'up');
 }
 
 // What their best recent run says about the whole distance, in seconds.
