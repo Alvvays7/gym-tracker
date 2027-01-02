@@ -56,7 +56,7 @@ test('missed reps hold the weight, two misses step back, and warm-ups are ignore
   workout(state, 6, { 'Bench press': [62.5, 7, 6] });
   state.log.workouts.at(-1).exercises[0].sets.unshift({ weight: 30, reps: 12 });
   expects(weight(state, 'Bench press'), 'same', 62.5, 8, /Stay here/);
-  workout(state, 2, { 'Bench press': [62.5, 7, 7] });
+  workout(state, 2, { 'Bench press': [62.5, 7, 6] });
   expects(weight(state, 'Bench press'), 'down', 57.5, 8, /twice in a row/);
 });
 

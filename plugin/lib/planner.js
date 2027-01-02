@@ -211,6 +211,9 @@ const sameThing = [
   [/^dumbbell biceps? curls?$|^biceps? curls? dumbbells?$/, 'dumbbell curl'], [/^barbell biceps? curls?$/, 'barbell curl'], [/^ez(?: bar)? (?:biceps? )?curls?$/, 'ez bar curl'],
   [/^(?:cable |rope )face pulls?$/, 'face pull'], [/^(?:(?:one|single) arm )?dumbbell rows?$/, 'one arm dumbbell row'], [/^dumbbell hammer curls?$/, 'hammer curl'], [/^ez bar preacher curls?$/, 'preacher curl'],
   [/^(?:flat )?dumbbell (?:chest |flat )press(?:es)?$|^flat dumbbell press(?:es)?$/, 'dumbbell bench press'], [/^(?:glute drive|hip thrust machine|machine hip thrusts?)(?: machine)?$/, 'hip thrust machine'], [/^cable side raises?$/, 'cable lateral raise'],
+  [/^(?:ham|hammy|hamstring) curls?$/, 'leg curl'], [/^(seated|lying|standing|machine) (?:ham|hammy|hamstring) curls?$/, '$1 leg curl'], [/^(?:dumbbell |bent over |standing )*(?:rev(?:erse)? fl(?:y|ye|yes|ies|ys)|rear delt (?:fl(?:y|ye|yes|ies|ys)|raises?))$/, 'reverse fly'],
+  [/^t ?bar rows?$/, 't bar row'], [/^(?:hex|trap) bar (?:dead ?lifts?|dl)$/, 'trap bar deadlift'], [/^(seated |standing )?dumbbell (?:overhead|shoulder|military) press(?:es)?$/, '$1dumbbell shoulder press'], [/^(?:trx|suspension(?: trainer)?) (\w+?)s?$/, 'trx $1'],
+  [/^(?:dumbbell |cable )?(?:triceps? )kick ?backs?$|^kick ?backs?$/, 'triceps kickback'], [/^(?:air|body ?weight|free) squats?$/, 'bodyweight squat'],
   [/^planks? holds?$/, 'plank'], [/^ab wheel roll ?outs?$|^ab roll ?outs?$/, 'ab wheel'], [/^(?:bodyweight|triceps?|parallel bar|chest) dips?$/, 'dip'], [/^(?:ab )?crunch(?:es)? machine$|^machine (?:ab )?crunch(?:es)?$/, 'machine crunch'], [/^nordic (?:hamstring )?curls?$/, 'nordic curl'],
 ];
 const everydayName = (name) => {

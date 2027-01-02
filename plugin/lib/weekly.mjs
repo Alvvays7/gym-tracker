@@ -93,6 +93,22 @@ function waterLeaving(entries, today) {
   }
   return null;
 }
+// A stomach bug empties the gut and the muscles within days. None of that is fat, and it comes back with normal meals.
+function suddenDrop(entries, today) {
+  const points = entries.map(({ day, kg }) => ({ ago: today - dayNumber(day), kg }));
+  const mean = values => values.reduce((all, value) => all + value, 0) / values.length;
+  for (let back = 0; back <= 20; back += 1) {
+    const before = points.filter(({ ago }) => ago > back && ago <= back + 7);
+    const after = points.filter(({ ago }) => ago <= back && ago > back - 4);
+    const earlier = points.filter(({ ago }) => ago > back + 7 && ago <= back + 21);
+    if (before.length < 3 || after.length < 2 || !earlier.length) continue;
+    const usual = mean(before.map(({ kg }) => kg));
+    const pace = Math.max(0, Math.min(usual * 0.01, (mean(earlier.map(({ kg }) => kg)) - usual) / (mean(earlier.map(({ ago }) => ago)) - mean(before.map(({ ago }) => ago))) * 7));
+    const drop = usual - mean(after.map(({ kg }) => kg)) - pace * (mean(before.map(({ ago }) => ago)) - mean(after.map(({ ago }) => ago))) / 7;
+    if (drop >= Math.max(1, usual * 0.013)) return { drop, back };
+  }
+  return null;
+}
 function recentWaterJump(entries, today, rate) {
   for (const back of [0, 4, 7, 11, 14]) {
     const found = waterJump(entries, today - back);
@@ -224,6 +240,9 @@ function reviewed(state, feeling, now) {
   // Up to about 1.7% a week can still be water until there's a whole cycle to compare.
   const leaving = !quiet && !sameTime && review.rate < -0.8 ? waterLeaving(log.weights, today) : null;
   if (leaving) review.missing = review.missing.filter(line => !/losing more than 1%/.test(line)).map(line => line.replace(' That’s why your weight is dropping so fast.', ''));
+  const fell = !quiet && !leaving && review.rate < -0.5 ? suddenDrop(log.weights, today) : null;
+  const wasSick = log.breaks.some(({ kind, from, until }) => kind === 'sick' && dayNumber(until) > today - 15 && dayNumber(from) <= today);
+  if (fell || wasSick) review.missing = review.missing.filter(line => !/losing more than 1%/.test(line)).map(line => line.replace(' That’s why your weight is dropping so fast.', ''));
   const tooEarly = Boolean(cycle?.length && !sameTime && (review.rate === null ? settles : Math.abs(review.rate) <= 1.7));
   if (tooEarly) {
     review.rate = null;
@@ -267,6 +286,7 @@ function reviewed(state, feeling, now) {
     review.facts.push('Their weight jumped by about ' + Math.round(convert(step.jump, 'kg', unit) * 10) / 10 + ' ' + unit + ' within days, about ' + (step.back < 7 ? 'a week' : step.back < 14 ? 'two weeks' : step.back < 21 ? 'three weeks' : 'four weeks') + ' ago. That fast it’s almost never fat: it’s water, from salty food, creatine, hard training, travel, or a period, or a new scale. Ask which one fits. It hides what the diet does, so keep the food as it is, and judge the weigh-ins since then.');
   }
   if (leaving) review.facts.push('That drop is mostly water going again. About ' + Math.round(leaving.jump * (log.weights.at(-1).unit === 'lb' ? 1 / 0.45359237 : 1) * 10) / 10 + ' ' + log.weights.at(-1).unit + ' had come on within days a few weeks ago, such as on a holiday or before a period, and now they’re about where they would be without it. It isn’t losing too fast, so change no food for it, and judge the pace again in two weeks.');
+  if (fell) review.facts.push('Their weight fell by about ' + Math.round(convert(fell.drop, 'kg', log.weights.at(-1).unit) * 10) / 10 + ' ' + log.weights.at(-1).unit + ' within days' + (fell.back >= 4 ? ', about ' + (fell.back < 11 ? 'a week' : fell.back < 18 ? 'two weeks' : 'three weeks') + ' ago' : '') + '. That fast it’s water and an empty stomach, from being ill, hardly eating, or far fewer carbs, and most of it comes back. ' + (wasSick ? 'They were sick, so that explains it.' : 'Ask if they were ill.') + ' Leave the food target alone for now and judge it in two weeks. If they weren’t ill and it keeps falling, a doctor should hear about it.');
   // Water and a shrinking waist explain a scale that stands still.
   if (review.wrongWay && (water || step || leaving || tooEarly || shrinking)) review.missing = review.missing.filter(line => !/^Your weight has .* for weeks, and the plan/.test(line));
   const weekend = quiet || !['calories', 'both'].includes(review.focus ?? 'both') ? null : weekendFood(log.meals, profile, review, today);
@@ -278,7 +298,7 @@ function reviewed(state, feeling, now) {
   // Two quiet weeks on the scale with meals missing says more about the missing days than about the target.
   const dateGone = datePassed(liveGoals(state).slice(0, 1), now).length > 0;
   const gaps = profile.notCounting ? null : unloggedFood(log.meals, today);
-  const learned = quiet || gaps || leaving ? null : realNeeds(state, profile, now);
+  const learned = quiet || gaps || leaving || fell ? null : realNeeds(state, profile, now);
   // While water hides what the diet does, a lower target would be a guess.
   const needs = learned && (water || step) && !learned.doubtful && (learned.targetThen ?? learned.calories) < (learned.targetNow ?? learned.estimate) ? null : learned;
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
@@ -291,7 +311,9 @@ function reviewed(state, feeling, now) {
     // Then it's the weights that come down, and longer breaks can wait.
     && !(comesDown(hardWeeks) && key === 'rest')
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water || step || profile.goalWeight || dateGone) && ['calories', 'calorieOverride'].includes(key) && to < from)
-    && !((leaving || weekend) && ['calories', 'calorieOverride'].includes(key))
+    && !((leaving || weekend || fell) && ['calories', 'calorieOverride'].includes(key))
+    // Losing fast while ill isn't a diet that's too strict.
+    && !(wasSick && ['calories', 'calorieOverride'].includes(key) && to > from)
     && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
     // Near the bottom of the healthy range, or feeding a baby, the diet stays small.
     && !(profile.smallDiet && ['calories', 'calorieOverride'].includes(key) && to < from)
@@ -374,7 +396,7 @@ export function getReview(state, args, now = coachNow()) {
     ...(!foodOnly(state) && !practiceOnly(state) && setsPerMuscle(state, now) ? { setsPerMuscle: setsPerMuscle(state, now) } : {}),
     ...(bulk ? { bulkCheck: bulk } : {}), ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     ...(needs ? { realNeeds: needs.doubtful ? { why: needs.why } : { theyUse: needs.calories, estimate: needs.estimate, ...(needs.targetThen ? { targetNow: needs.targetNow, targetThen: needs.targetThen } : {}), why: needs.why, how: needs.targetThen ? 'Offer to go by this. On a yes, pass useRealNeeds true to finish_check_in.' : 'They follow their own number, so this is only good to know.' } } : {}),
-    ...(lighter ? { lighterWeights: 'The last check-in was too hard too. So once this one is saved, every weight starts about 10% lighter and builds back up by itself. Say so, and that it’s how people get stronger and not a step back.' } : {}),
+    ...(lighter ? { lighterWeights: 'The last check-in was too hard too. So once this one is saved, every weight starts about 10% lighter, bodyweight exercises get a few reps fewer, and both build back up by themselves. Say so, and that it’s how people get stronger and not a step back.' } : {}),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
     notices: [...notices, ...painNotices(args), ...(args.feeling || idle ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
   };

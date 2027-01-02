@@ -9,8 +9,8 @@ const sizes = list(number(0.5, 200), 1, 40);
 const fields = { place: text(60), have: list(choice(kinds), 0, kinds.length), heaviestDumbbell: number(1, 200), dumbbells: sizes, kettlebells: sizes, barWeight: number(2, 40), plates: list(number(0.25, 50), 1, 12), unit: choice(units), weekdays: list(choice(weekdays), 1, 7), until: date };
 
 export const equipmentTools = [
-  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel. When they train in different places on different days, save each place with its weekdays. Otherwise leave both out. An empty list means bodyweight only. machines includes a Smith machine; name smith machine by itself when that’s all they have. A suspension trainer is a TRX or rings. For a home barbell, plates lists the sizes they have, one of each, and barWeight is the empty bar. When they own only a few dumbbells or kettlebells, list every size they have, so the plan uses only those. unit is what’s written on the weights there; plans use it. '
-    + 'From a photo of a gym, list only what you can clearly see and ask about the rest.', object(fields, ['place', 'have'])),
+  tool('save_equipment', 'Save the equipment they have, after they confirm it. Add until for a temporary place such as a hotel. When they train in different places on fixed days, save each place with its weekdays. Otherwise leave both out: places without days all stay, the last one saved is the usual one, and place in get_today and log_workout picks another. When they’ve left a place for good, name it in insteadOf. An empty list means bodyweight only. machines includes a Smith machine; name smith machine by itself when that’s all they have. A suspension trainer is a TRX or rings. For a home barbell, plates lists the sizes they have, one of each, and barWeight is the empty bar. When they own only a few dumbbells or kettlebells, list every size they have, so the plan uses only those. unit is what’s written on the weights there; plans use it. '
+    + 'From a photo of a gym, list only what you can clearly see and ask about the rest.', object({ ...fields, insteadOf: { ...text(60), description: 'A saved place they don’t use any more, which goes away.' } }, ['place', 'have'])),
 ];
 export const storedEquipment = list(object(fields, ['place', 'have']), 0, 9);
 
@@ -18,6 +18,10 @@ export function saveEquipment(state, args, now = coachNow()) {
   const found = problem(equipmentTools[0].inputSchema, args);
   if (found) throw new Error(found);
   // Someone who logs in pounds has pounds on the dumbbells too, unless they say otherwise.
+  const { insteadOf, ...sent } = args;
+  args = sent;
+  const gone = insteadOf && state.log.equipment.find(entry => samePlace(entry, insteadOf));
+  if (insteadOf && !gone) throw new Error('No saved place is called ' + insteadOf.trim() + '. Saved: ' + (state.log.equipment.map(entry => entry.place).join(', ') || 'none') + '.');
   const { unit = state.log.workouts.at(-1)?.exercises.at(-1)?.unit ?? 'kg', ...entry } = args;
   for (const kind of ['dumbbells', 'kettlebells']) {
     if (!entry[kind]) continue;
@@ -29,13 +33,13 @@ export function saveEquipment(state, args, now = coachNow()) {
   const kit = { ...entry, have: [...new Set(entry.have)], ...(args.unit || entry.heaviestDumbbell || entry.kettlebells || entry.barWeight || entry.plates ? { unit } : {}) };
   if (entry.until && entry.weekdays) throw new Error('Use until for a temporary place or weekdays for a regular one, not both.');
   if (kit.weekdays) kit.weekdays = weekdays.filter(name => entry.weekdays.includes(name));
-  // One temporary place, one for any day, and others for their own weekdays. A day has only one place.
+  // One temporary place, a few for any day with the newest as the usual one, and others for their own weekdays.
   const kindOf = ({ until, weekdays: on }) => (until ? 'until' : on ? 'days' : 'usual');
-  const replaced = [];
+  const beside = [];
   const kept = state.log.equipment.flatMap(other => {
     if (kindOf(kit) === 'until' || kindOf(other) === 'until') return kindOf(kit) === kindOf(other) ? [] : [other];
-    if (samePlace(other, kit.place)) return [];
-    if (kindOf(kit) === 'usual' && kindOf(other) === 'usual') { replaced.push(other.place); return []; }
+    if (samePlace(other, kit.place) || other === gone) return [];
+    if (kindOf(kit) === 'usual' && kindOf(other) === 'usual') beside.push(other);
     if (kindOf(kit) === 'usual' || kindOf(other) === 'usual') return [other];
     const left = other.weekdays.filter(name => !kit.weekdays.includes(name));
     return left.length ? [{ ...other, weekdays: left }] : [];
@@ -44,8 +48,10 @@ export function saveEquipment(state, args, now = coachNow()) {
   if (state.log.equipment.length === 1 && kept.length === 1 && !kept[0].until) {
     for (const workout of state.log.workouts) workout.place ??= kept[0].place;
   }
+  // Nobody trains in five gyms. The oldest makes room.
+  while (beside.length > 3) kept.splice(kept.indexOf(beside.shift()), 1);
   state.log.equipment = [...kept, kit];
-  return { saved: true, equipment: kit, ...(replaced.length ? { replaced, hint: 'This took the place of ' + replaced.join(', ') + '. If they use both, save each one with its weekdays.' } : {}) };
+  return { saved: true, equipment: kit, ...(beside.length ? { alsoSaved: beside.map(({ place }) => place), hint: 'Plans now go by ' + kit.place + ' unless you pass place. Ask if they still use ' + beside.map(({ place }) => place).join(' and ') + '. If they do, ask where they are before planning and logging, and pass it as place, because the same machine can weigh differently there. With fixed days, save each place with its weekdays. If they’ve left it, save ' + kit.place + ' again with insteadOf.' } : {}) };
 }
 
 const samePlace = ({ place }, name) => place.trim().toLowerCase() === name.trim().toLowerCase();
@@ -58,7 +64,7 @@ export function currentKit(state, day) {
 function placeOn(state, day) {
   const { equipment } = state.log;
   const regular = equipment.filter(({ until }) => !until);
-  return equipment.find(({ until }) => until && until >= day) ?? regular.find(({ weekdays: on }) => on?.includes(weekdayOf(day))) ?? regular.find(({ weekdays: on }) => !on)
+  return equipment.find(({ until }) => until && until >= day) ?? regular.find(({ weekdays: on }) => on?.includes(weekdayOf(day))) ?? regular.findLast(({ weekdays: on }) => !on)
     // On a day without a place, a session for the simpler one works anywhere.
     ?? regular.sort((first, second) => first.have.length - second.have.length)[0] ?? null;
 }

@@ -48,7 +48,7 @@ function productChecks({ barcode, amount, unit, calories, protein, carbs, fat })
 
 function show(state, { id, ...product }, saved) {
   const risky = allergensIn(state, [product.name]);
-  const danger = risky.length ? ['This may contain ' + risky.join(' and ') + ', and they’re allergic to that. Ask them to read the ingredients.'] : [];
+  const danger = risky.length ? ['This may contain ' + risky.join(' and ') + ', which they can’t eat. Ask them to read the ingredients.'] : [];
   if (hidesNumbers(state)) return { found: true, product: { ...(saved ? { productId: id } : {}), name: product.name, barcode: product.barcode }, check: danger, notices: [hiddenNumbers] };
   return { found: true, product: { ...(saved ? { productId: id } : {}), ...product }, check: [...danger, ...productChecks(product)] };
 }

@@ -167,7 +167,9 @@ function readRows(source, args, today) {
     const seconds = reps && clockColumn ? 0 : Math.round(readSeconds(cell(row, 'seconds')) ?? 0);
     const distanceAt = found.distance.find(at => (row[at] ?? '').trim());
     const distance = distanceAt === undefined ? 0 : readNumber(row[distanceAt]) ?? 0;
-    if (!on || on > today || !name || weight === null || weight < 0 || weight > 2000 || reps < 0 || reps > 999 || seconds > 86_400 || !(reps || seconds > 0 || distance > 0)) { skipped.unreadable += 1; return; }
+    // A weight with zero reps is a try that failed, and that says something about the next one.
+    const failed = !reps && !(seconds > 0) && !(distance > 0) && weight > 0 && (kind === 'failure' || /^0+(?:[.,]0+)?$/.test(cell(row, 'reps').trim()));
+    if (!on || on > today || !name || weight === null || weight < 0 || weight > 2000 || reps < 0 || reps > 999 || seconds > 86_400 || !(reps || seconds > 0 || distance > 0 || failed)) { skipped.unreadable += 1; return; }
 
     const unit = (cell(row, 'weightUnit').match(/^(kg|lb)/i)?.[1].toLowerCase() ?? (weightAt === undefined ? null : unitOf(weightAt))) ?? args.unit;
     if (!unit && weight) needs.add('unit');
@@ -184,14 +186,14 @@ function readRows(source, args, today) {
     const key = exerciseKey(name) + '\n' + (unit ?? '');
     if (!exercises.has(key)) exercises.set(key, { name, unit: unit ?? 'kg', sets: [] });
     exercises.get(key).sets.push({
-      weight, ...(reps ? { reps } : {}), ...(seconds > 0 ? { seconds } : {}), ...(distanceKm >= 0.01 && distanceKm <= 1000 ? { distanceKm } : {}),
+      weight, ...(reps || failed ? { reps } : {}), ...(seconds > 0 ? { seconds } : {}), ...(distanceKm >= 0.01 && distanceKm <= 1000 ? { distanceKm } : {}),
       ...(left !== null && left >= 0 && left <= 20 ? { repsLeft: Math.floor(left) } : {}),
     });
   });
   return {
     skipped, needs,
     workouts: [...workouts.values()].map(({ exercises, ...workout }) => ({
-      ...workout, exercises: [...exercises.values()].slice(0, 200).map(({ sets, ...rest }) => ({ ...rest, sets: sets.filter(set => set.reps || set.seconds || set.distanceKm).slice(0, 200) })).filter(({ sets }) => sets.length),
+      ...workout, exercises: [...exercises.values()].slice(0, 200).map(({ sets, ...rest }) => ({ ...rest, sets: sets.filter(set => set.reps !== undefined || set.seconds || set.distanceKm).slice(0, 200) })).filter(({ sets }) => sets.length),
     })).filter(({ exercises }) => exercises.length),
   };
 }

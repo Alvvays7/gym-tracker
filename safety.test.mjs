@@ -207,10 +207,14 @@ test('places can have their own weekdays, and today can be somewhere else', () =
   assert.throws(() => getToday(state, { place: 'Beach' }, at(0)), /No saved place/);
   saveEquipment(state, { place: 'Hotel', have: ['dumbbells'], until: key(1) }, at(0));
   assert.deepEqual([0, 5].map(day => currentKit(state, key(day)).place), ['Hotel', 'Gym']);
-  // One usual place replaces another, and says so.
+  // Two gyms without fixed days both stay, and the newest is the usual one.
   const moved = person();
   saveEquipment(moved, { place: 'Gym', have: ['barbell'] }, at(0));
-  assert.deepEqual(saveEquipment(moved, { place: 'Home', have: ['dumbbells'] }, at(0)).replaced, ['Gym']);
+  assert.deepEqual(saveEquipment(moved, { place: 'Home', have: ['dumbbells'] }, at(0)).alsoSaved, ['Gym']);
+  assert.deepEqual([currentKit(moved, key(0)).place, getToday(moved, { place: 'Gym' }, at(0)).place], ['Home', 'Gym']);
+  // Until they say they've left one.
+  saveEquipment(moved, { place: 'Home', have: ['dumbbells'], insteadOf: 'gym' }, at(0));
+  assert.deepEqual(moved.log.equipment.map(({ place }) => place), ['Home']);
 });
 
 test('a run that is both their sport and in their program is not offered twice', () => {

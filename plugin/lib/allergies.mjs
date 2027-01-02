@@ -7,7 +7,8 @@ const list = names => new RegExp('(?<![\\p{L}\\p{M}])(?:' + names.normalize('NFC
 // It can't know every dish, so the coach still checks.
 const meatless = list('vegan, vegane*, vegano, vegana, végane*, veggie, vegetarian, vegetarisch*, vegetariano, vegetariana, végétarien*, plant based, meat free, meatless, mock, soya chunks, soy mince, quorn, beyond, impossible, veg burger, veg sausage*, veg mince, veg keema, veg kebab*, veg nuggets, veg biryani, eggless, शाकाहारी, वेज');
 const families = [
-  { is: /\b(?:peanuts?|groundnuts?)\b/, foods: /\b(?:peanuts?|groundnuts?|satay|moong ?phali|chikki|erdn[uü]ss\w*|cacahu\w+)\b/, more: list('erdnuss*, erdnüsse, cacahuete*, cacahuate*, cacahuète*, arachide*, arachidi, amendoim, amendoins, pinda*, orzech* ziemn*, mungfali, moongfali, singdana, shengdana, मूंगफली, मूँगफली') },
+  // “No nuts” nearly always means peanuts too. “Tree nuts” doesn't.
+  { is: /\b(?:peanuts?|groundnuts?)\b|^nuts?$/, foods: /\b(?:peanuts?|groundnuts?|satay|moong ?phali|chikki|erdn[uü]ss\w*|cacahu\w+)\b/, more: list('erdnuss*, erdnüsse, cacahuete*, cacahuate*, cacahuète*, arachide*, arachidi, amendoim, amendoins, pinda*, orzech* ziemn*, mungfali, moongfali, singdana, shengdana, मूंगफली, मूँगफली') },
   { is: /\b(?:tree nuts?|nuts?|almonds?|cashews?|walnuts?|hazelnuts?|pistachios?|pecans?)\b/, foods: /\b(?:(?:mixed |tree )?nuts?|almonds?|badam|cashews?|kaju|walnuts?|akhrot|hazelnuts?|pistachios?|pista|pecans?|macadamias?|brazil nuts?|nutella|praline|marzipan|pesto|baklava|frangipane)\b/, more: list('nüsse, nuss, haselnuss*, haselnüsse, walnuss*, walnüsse, mandel*, mandeln, pistazie*, nueces, nuez, almendra*, avellana*, anacardo*, pistacho*, noix, noisette*, amande*, cajou, pistache*, noci, noce, nocciol*, mandorl*, pistacchi*, nozes, avelã*, amêndoa*, caju, castanha*, orzech*, noten, amandel*, बादाम, काजू, अखरोट, पिस्ता') },
   { is: /\b(?:milk|dairy|lactose|casein|whey)\b/, foods: /\b(?:milk|milkshake|cheese\w*|butter|buttermilk|yogh?urts?|curd|dahi|raita|lassi|chaas|paneer|ghee|cream|whey|casein|kheer|kulfi|khoya|gulab jamun|latte|cappuccino|custard|quark|skyr|kefir|mozzarella|parmesan|cheddar|feta|ricotta|pizza|lasagn\w+|ice cream)\b/, free: /\b(?:vegan\w*|plant[- ]based|dairy[- ]free|milk[- ]free|lactose[- ]free|laktosefrei\w*)\b/, fake: /(?:oat|almond|soya?|coconut|rice|cashew|peanut|cocoa|shea|nut|hafer|mandel|soja|kokos|reis|nuss)[- ]?(?:milk|milch|butter|cream|yogh?urts?|joghurt|cheese|drink|creme)|(?:leche|lait|latte|leite) (?:de |d'|di )?(?:avena|almendras?|coco|soja|arroz|avoine|amandes?|riz|mandorla|soia|cocco|avena|riso|aveia|amêndoas?)|butternut|butter beans?|cream crackers?/g, more: list('*milch, milch*, käse*, *käse, kaese*, quark*, sahne*, *sahne, joghurt*, *joghurt, leche, queso*, nata, mantequilla, yogur*, lait, fromage*, beurre, crème, creme, yaourt*, latte, formaggi*, burro, panna cotta, con panna, alla panna, leite, queijo*, manteiga, iogurte*, mleko, ser, serek, masło, śmietan*, jogurt*, melk, kaas*, boter, doodh, dudh, makhan, chhachh, mawa, rabri, rasmalai, rasgulla, दूध, दही, पनीर, घी, मक्खन, मलाई, लस्सी, छाछ, रायता, खीर, चीज़, चीज') },
   { is: /\beggs?\b/, foods: /\b(?:eggs?|omelett?es?|frittata|mayo(?:nnaise)?|meringues?|quiche|bhurji|shakshuka|carbonara|custard)\b/, free: /\b(?:vegan|eggless|egg[- ]free)\b/, more: list('ei, eier*, *eier, rührei, spiegelei, omelett*, huevo*, tortilla española, oeuf*, œuf*, uova, uovo, frittat*, ovo, ovos, jajk*, jajecznic*, eieren, anda, ande, anda bhurji, अंडा, अंडे, अण्डा, ऑमलेट, आमलेट') },
@@ -21,13 +22,17 @@ const families = [
 
 const tidy = words => words.normalize('NFC').toLowerCase().replace(/’/g, "'").trim();
 
+// “I can't eat before a run” says when, and “I can't eat much” how much.
+const notFood = /^(?:before|after|until|till|when|while|at|in|on|during|late|early|so|as|too|that|this|it|them|much|many|a lot|lots|enough|more|less|well|properly|solid|breakfast|lunch|dinner|big|large|heavy|small|another|every|all|as soon|for|with|without|out|alone|anything(?! with)|something|if|because|right|first|again|a (?:big|large|full|whole|normal|third|second)|\d|one|two|three|four|five|six|spicy|hot|cold)\b/;
+
 // Allergies they mentioned in passing count too, so a remembered fact is enough.
 function fromFact(fact) {
   return tidy(fact).split(/[.!?;\n]|\bbut\b/).flatMap(part => {
     if (aboutOthers.test(part)) return [];
-    const match = part.match(/\b(?:allerg(?:ic|y|ies) to|intolerant (?:to|of)|anaphyla\w+ (?:to|from))\s+(.+)/) ?? part.match(/\b([\p{L}]+(?: nuts?)?) (?:allerg(?:y|ies)|intoleran(?:t|ce))\b/u) ?? part.match(/\b(coeliac|celiac)\b/);
-    if (!match || denied.test(part.slice(0, match.index)) || /\bnot (?:really |actually )?$/.test(part.slice(0, match.index))) return [];
-    return match[1].split(/,|\band\b|\bor\b|\/|&/).map(word => word.replace(/^\s*(?:all|any|most|some|raw|eating)\s+/, '').replace(/\s+(?:since|because|so|which|when|that)\b.*$/, '').trim()).filter(word => word && word.length <= 40);
+    const off = part.match(/(?:^\s*|\b(?:i|we) )(?:really )?(?:can't|cannot|can not|mustn't|must not|shouldn't|'?m not allowed to|am not allowed to) (?:eat|have|tolerate|digest|stomach) (?:any |anything with |food with |foods with )?(.+)/);
+    const match = (off && !notFood.test(off[1]) ? off : null) ?? part.match(/\b(?:allerg(?:ic|y|ies) to|intolerant (?:to|of)|anaphyla\w+ (?:to|from))\s+(.+)/) ?? part.match(/\b([\p{L}]+(?: nuts?)?) (?:allerg(?:y|ies)|intoleran(?:t|ce))\b/u) ?? part.match(/\b(coeliac|celiac)\b/);
+    if (!match || (match !== off && denied.test(part.slice(0, match.index))) || /\bnot (?:really |actually )?$/.test(part.slice(0, match.index))) return [];
+    return match[1].split(/,|\band\b|\bor\b|\/|&/).map(word => word.replace(/^\s*(?:all|any|most|some|raw|eating)\s+/, '').replace(/\s+(?:since|because|so|which|when|that)\b.*$/, '').trim()).filter(word => word && word.length <= 40 && !/^(?:it|they|this|these|that|because|so|since|i|my|we|makes?|gives?|otherwise) /.test(word));
   });
 }
 
@@ -55,7 +60,7 @@ export function allergensIn(state, names) {
 }
 
 export const mealNames = ({ label, items = [] }) => [label, ...items.map(({ name }) => name)].filter(Boolean);
-export const allergyNote = allergies => 'They’re allergic to ' + allergies.join(', ') + '. The check here only knows common names, so look at every ingredient yourself.';
+export const allergyNote = allergies => 'They can’t eat ' + allergies.join(', ') + ', from an allergy or something else. If you don’t know which, ask once: with an allergy, traces count too. The check here only knows common names, so look at every ingredient yourself.';
 
 // What people leave out by choice or faith.
 const meats = {
@@ -97,5 +102,5 @@ export const offDiet = (state, names) => dietOf(state).filter(diet => names.some
 }));
 
 // Why a food isn't for them, or an empty list.
-export const notForThem = (state, names) => [...allergensIn(state, names).map(allergy => 'may contain ' + allergy + ', and they’re allergic to that'), ...offDiet(state, names).map(diet => 'doesn’t fit how they eat (' + diet + ')')];
+export const notForThem = (state, names) => [...allergensIn(state, names).map(allergy => 'may contain ' + allergy + ', which they can’t eat'), ...offDiet(state, names).map(diet => 'doesn’t fit how they eat (' + diet + ')')];
 export const foodNotes = state => [...(allergiesOf(state).length ? [allergyNote(allergiesOf(state))] : []), ...(dietOf(state).length ? ['They eat ' + dietOf(state).join(', ') + '. Look at the ingredients yourself too, such as stock, gelatine, or sauces.'] : [])];

@@ -5,7 +5,7 @@ import { allergensIn, mealNames } from './allergies.mjs';
 import { breakOn, storedBreaks } from './breaks.mjs';
 import { cardioImprovements, oddDistance, quickest } from './cardio.mjs';
 import { coachingContext, coachProfile, painGroups, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom, storedInjuries } from './coaching.mjs';
-import { signInNote } from './conditions.mjs';
+import { painInNote, signInNote } from './conditions.mjs';
 import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { allowedMoves, cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
@@ -134,7 +134,9 @@ export function readExercises(exercises, workouts) {
   const newest = [...workouts].sort(byDay).reverse().flatMap(workout => workout.exercises);
   return exercises.reduce((all, { name, unit, sets, run }) => {
     const key = exerciseKey(name);
-    const known = newest.find(exercise => exerciseKey(exercise.name) === key);
+    // A run outside isn't “Treadmill” because that came first.
+    const inside = one => /\btreadmill\b/i.test(one);
+    const known = newest.find(exercise => exerciseKey(exercise.name) === key && (!cardioKind(name) || inside(exercise.name) === inside(name)));
     const bare = sets.find(set => set.reps === undefined && !set.seconds && !set.distanceKm);
     if (bare) throw new Error(name + ' needs reps, seconds, or a distance for every set.');
     const entry = {
@@ -227,6 +229,21 @@ export function recordPain(state, pain, day = dayKey(coachNow()), workoutId) {
 
 const isRepeat = (entries, entry) => entries.find(item => isDeepStrictEqual({ ...item, id: null }, { ...entry, id: null }));
 
+// “Pull-ups, 80 kg, 8 reps” from someone who weighs 80 kg nearly always means their own body and nothing extra.
+function withoutOwnWeight(state, exercises, workouts) {
+  const body = state.details.weight;
+  if (!body) return [];
+  return exercises.flatMap(({ name, unit, sets }) => {
+    if (!bodyweightMoves.test(name) || isAssisted(name) || /\b(?:weighted|machine)\b/i.test(name)) return [];
+    const own = sets.filter(({ weight }) => weight > 0 && Math.abs(convert(weight, unit, 'kg') - body) <= Math.max(1, body * 0.02));
+    const before = workouts.some(workout => workout.exercises.some(other => exerciseKey(other.name) === exerciseKey(name) && other.sets.some(set => convert(set.weight ?? 0, other.unit, 'kg') >= body * 0.6)));
+    if (!own.length || before) return [];
+    const typed = own[0].weight;
+    for (const set of own) set.weight = 0;
+    return [name + ' was saved as bodyweight, because ' + typed + ' ' + unit + ' is about what they weigh. Say so in a few words. If they really had ' + typed + ' ' + unit + ' extra hanging on them, correct it with sure.'];
+  });
+}
+
 function logWorkout(state, args, now) {
   const { workouts } = state.log;
   const { workoutId, addTo, again, pain, exercises } = args;
@@ -239,6 +256,7 @@ function logWorkout(state, args, now) {
     id: saved?.id ?? randomUUID(), day, ...pick(saved ?? {}, workoutFields), ...pick(args, workoutFields),
     exercises: addTo && done ? done.reduce(addSets, structuredClone(saved.exercises)) : done ?? saved.exercises,
   };
+  const asBody = done && !entry.sure ? withoutOwnWeight(state, entry.exercises, workouts.filter(other => other !== saved)) : [];
   // With more than one place, remember where it was, because machines differ.
   const { equipment } = state.log;
   if (args.place && !equipment.some(({ place }) => plain(place) === plain(args.place))) delete entry.place;
@@ -271,12 +289,14 @@ function logWorkout(state, args, now) {
   // Fainting tucked away in a note matters more than the weights.
   const sign = entry.note && !pain && !limits.trainingPaused && dayNumber(dayKey(now)) - dayNumber(day) <= 3 ? signInNote(entry.note) : null;
   const signed = sign && 'The note says “' + entry.note + '”. Talk about that before the workout. ' + sign + ' If it did happen, save it with report_limit, kind condition, in their words.';
+  const aching = !sign && entry.note && !pain && !limits.trainingPaused && dayNumber(dayKey(now)) - dayNumber(day) <= 3 && painInNote(entry.note);
   const avoided = allowedMoves(entry.exercises, limits.blockedGroups).removed.map(({ name }) => name);
   const records = bests.filter(line => !doubted(line));
   return {
     saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)].filter(line => !doubted(line)), ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
     ...(signed ? { first: signed } : {}),
-    check: [...checks, ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
+    ...(aching ? { askAbout: 'The note says “' + entry.note + '”. Ask which exercise brought it on and how bad it was. If it hurt during the workout, correct this workout with pain, so the next session goes by it. If it’s sharp, swollen, or still there tomorrow, leave it out with report_limit.' } : {}),
+    check: [...asBody, ...checks, ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}), ...(silent(entry, past, now) ? { ask: 'Nobody knows how hard these were. Ask how many more reps they had in their main lifts, and save it as repsLeft by correcting this workout with its workoutId. With plenty left, the weights go up much faster.' } : {}),
   };
 }
@@ -350,7 +370,7 @@ function logMeal(state, args, now) {
   meals.sort(byDay);
 
   const risky = allergensIn(state, mealNames(entry));
-  const danger = risky.length ? ['This may contain ' + risky.join(' and ') + ', and they’re allergic to that. Ask if it did and how they feel. Swelling, trouble breathing, or feeling faint needs emergency help now.'] : [];
+  const danger = risky.length ? ['This may contain ' + risky.join(' and ') + ', which they can’t eat. Ask if it did. If it’s an allergy, ask how they feel. Swelling, trouble breathing, or feeling faint needs emergency help now.'] : [];
   if (hidesNumbers(state)) {
     return { saved: true, mealId: entry.id, meal: { id: entry.id, day: entry.day, label: entry.label }, check: danger, notices: [...coachingContext(state).notices, hidden] };
   }

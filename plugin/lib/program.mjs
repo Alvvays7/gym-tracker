@@ -83,7 +83,7 @@ export function endsOnce({ once, sessions: all }) {
   return new Set(all.map(({ name }) => name.match(/\b(?:w|wk|week)\s*(\d+)/i)?.[1]).filter(Boolean)).size > 1;
 }
 export const finishedProgram = {
-  why: 'That was the last session of their program. Celebrate, say what they got out of it, and ask what’s next: do it again with the new weights, or a new one. Then save it with save_program. For the same one again, send every session again, and raise max where they got stronger.',
+  why: 'That was the last session of their program. Celebrate, say what they got out of it, and ask what’s next: do it again with the new weights, or a new one. Then save it with save_program. For the same one again, send every session again, and raise max where they got stronger. Where they missed the last set week after week, lower it by about 5 to 10%, so the reps are there again. That isn’t a step back: it’s how it keeps going.',
 };
 
 // The session for a day, or null on a day off with a fixed schedule. Something unrelated, such as a swim, doesn't use up a turn.

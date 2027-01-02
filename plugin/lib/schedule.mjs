@@ -70,6 +70,19 @@ function classes(state) {
   return found.filter(({ day }) => lifted.some(other => Math.abs(dayNumber(day) - other) <= 10));
 }
 
+// Pilates twice a week is the training of someone who does nothing else. Ten minutes of stretching isn't, and next to lifting it's extra.
+const fullClass = /\b(?:yoga|pilates|barre|tai chi|qi ?gong)\b/i;
+function onlyClasses(state) {
+  const { workouts } = state.log;
+  const found = workouts.filter(({ exercises }) => exercises.length && exercises.every(({ name }) => gentleClass.test(name)) && exercises.some(({ name }) => fullClass.test(name))
+    && exercises.reduce((all, { sets }) => all + sets.reduce((sum, { seconds }) => sum + (seconds ?? 0), 0), 0) >= 25 * 60);
+  // A class or two in the first days doesn't say they'll never lift, unless classes are the goal.
+  const meant = liveGoals(state).some(({ text }) => fullClass.test(text));
+  if (!found.length || state.log.program.length || !(meant || dayNumber(found.at(-1).day) - dayNumber(found[0].day) >= 7)) return new Set();
+  const other = workouts.filter(workout => workout.exercises.some(exercise => !gentleClass.test(exercise.name) && !daily.test(exercise.name) && !commute.test(exercise.name) && cardioKind(exercise.name) !== 'walking') && !isSmall(state, workout)).map(({ day }) => dayNumber(day));
+  return new Set(found.filter(({ day }) => !other.some(at => Math.abs(dayNumber(day) - at) <= 10)));
+}
+
 // A few unloaded exercises for a sore knee, a daily plank, or a push-up challenge. Good for them, but it isn't the session of the day.
 const smallMove = /\b(?:planks?|crunch(?:es)?|sit[- ]?ups?|clam ?shells?|glute bridges?|bird[- ]?dogs?|dead ?bugs?|(?:calf|heel|toe|leg|knee|straight[- ]leg) raises?|pull[- ]?aparts?|(?:external|internal) rotations?|rotator cuff|wall (?:slides?|angels?|sits?)|chin tucks?|scapula\w*|shoulder blades?|hip (?:abductions?|circles?|openers?)|monster walks?|(?:lateral|side) band walks?|quad sets?|heel slides?|ankle circles?|nordic curls?|eccentric (?:heel|calf)\w*|hollow|superman\w*|cat[- ]cow|neck (?:curls?|exercises?|isometrics?)|wrist curls?|finger extensions?|towel (?:curls?|scrunches))\b/i;
 const unloaded = ({ sets }) => sets.every(({ weight }) => !weight);
@@ -110,11 +123,13 @@ export function gymOnly(state, { small = false } = {}) {
   const little = new Set([...(small ? [] : state.log.workouts.filter(workout => isSmall(state, workout))), ...classes(state).filter(({ exercises }) => !exercises.some(({ name }) => wanted(name)))]);
   const side = name => !goals.includes(exerciseKey(name)) && (gentleClass.test(name) || daily.test(name) || commute.test(name) || (!walks && cardioKind(name) === 'walking'));
   if (!practice.size && !sports(state).length && !state.log.workouts.some(workout => byTitle(workout) || workout.exercises.some(({ name }) => side(name)) || commutes.size || little.size)) return state;
+  const classesOnly = onlyClasses(state);
   const extra = ({ name }) => side(name) || practice.has(exerciseKey(name)) || (!goals.includes(exerciseKey(name)) && Boolean(sportNamed(state, name)));
   // A run in their own program is part of that session, even when running is also their sport.
   const sessions = state.log.program[0]?.sessions ?? [];
   const inProgram = ({ title }, { name }) => Boolean(title) && sessions.some(session => session.name === title && session.exercises.some(entry => exerciseKey(entry.name) === exerciseKey(name)));
   const workouts = state.log.workouts.flatMap(workout => {
+    if (classesOnly.has(workout)) return [workout];
     if (little.has(workout) || commutes.has(workout) || byTitle(workout)) return [];
     const exercises = workout.exercises.filter(exercise => !extra(exercise) || inProgram(workout, exercise));
     // Saved as a session, it was one, even if pull-ups are also something they practise.

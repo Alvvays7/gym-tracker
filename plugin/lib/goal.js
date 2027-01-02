@@ -218,11 +218,15 @@ export const pregnantNow = new RegExp([
   '(?<!\\b(?:after|since|before|post|between)[ -](?:(?:my|the|a|first|second|third|last|two|three|four|both|having|being) ){0,2})',
   '\\bpregnan(?:t|cy)\\b(?! (?:weight|belly|pounds|kilos|kgs?|fat|body|pouch)\\b(?! gain))',
 ].join(''));
+// “My wife and I are pregnant” is about her body.
+export const notMine = words => words.replace(/\b(?:my (?:wife|girlfriend|partner|fianc\S+) and (?:i|me)|(?:i|me) and my (?:wife|girlfriend|partner|fianc\S+))(?: are|'re| am)?(?: \w+)? (pregnant|expecting|having a baby)\b/, 'my wife is $1');
+// Only someone who carries the baby counts down to their own C-section.
+export const beforeBirth = /\b(?:before|until|till|by) (?:my |the )?(?:(?:planned|scheduled) )?(?:c[- ]?section|caesarean|cesarean|due date)\b|\b(?:my due date|(?:my |a )?(?:planned|scheduled) (?:c[- ]?section|caesarean|cesarean))\b|\b(?:c[- ]?section|caesarean|cesarean) (?:is )?(?:in \w+ (?:days|weeks|months)|next (?:week|month))\b|\bbefore (?:i give|giving) birth\b/;
 export const denied = /\b(?:no|not|never|without|don't have|do not have|haven't|isn't)\b[^.,;]{0,20}$/;
 
 export function needsCare(text) {
   // Every message is checked, so skip what is about someone else or being ruled out.
-  for (const part of text.toLowerCase().replace(/’/g, "'").split(clauses)) {
+  for (const part of notMine(text.toLowerCase().replace(/’/g, "'")).split(clauses)) {
     if (aboutOthers.test(part)) continue;
     const says = (pattern) => {
       const found = part.match(pattern);
@@ -232,7 +236,7 @@ export function needsCare(text) {
       ?? part.match(/\b(1\d)[\s-]*(?:years?[\s-]old|yo\b|y\/o)/)?.[1]);
     if (age && age < 18) return 'young';
     if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorders?|bing(?:e|ed|ing)(?! ?-?watch\w*)|purg(?:e|ed|ing)|(?:make|making|made) myself (?:throw up|sick|vomit|puke)|(?:starve|starving|starved) myself)\b/)) return 'eating';
-    if (says(pregnantNow)) return 'medical';
+    if (says(pregnantNow) || says(beforeBirth)) return 'medical';
     if (says(/\b(?:postpartum|breast ?feeding|diabet\w*|(?:take|taking|use|using|need|inject\w*|on) (?:my )?insulin|insulin pump|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
   }
   return null;

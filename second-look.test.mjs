@@ -109,14 +109,15 @@ test('hardly eating all week isn’t called fine because of the weekend', () => 
   assert.match(week(1500, 3000), /Most days fit the food target/);
 });
 
-test('one easy day of their own doesn’t become the new weight, and two do', () => {
+test('an easy day or easy week of their own doesn’t become the new weight, and staying lighter does', () => {
   for (const [kilos, more] of [[60, { felt: 'easy' }], [90, {}]]) {
     const state = person();
     for (const day of [0, 3, 7]) log(state, day, [set('Squat', 120, 8)]);
     log(state, 10, [set('Squat', kilos, 8)], more);
     assert.equal(plan(state, 14, 'Squat').weight, 120);
     log(state, 14, [set('Squat', kilos, 8)], more);
-    assert.ok(plan(state, 17, 'Squat').weight <= kilos + 5);
+    log(state, 18, [set('Squat', kilos, 8)], more);
+    assert.ok(plan(state, 21, 'Squat').weight <= kilos + 5);
   }
   const heavy = person();
   log(heavy, 0, [set('Squat', 80, [8, 5, 3])]);
