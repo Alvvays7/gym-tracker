@@ -25,6 +25,7 @@ export function checkReminder(state, args, now = coachNow()) {
     if (coachingContext(state).limits.trainingPaused) return quiet('Training is paused.');
     const { type, title, minutes, exercises = [], practice, why, event, soFar } = getToday(state, {}, now);
     if (soFar) return quiet('They already started today.');
+    if (type === 'class') return remind({ title, minutes });
     if (type === 'train') return remind({ title, minutes, exercises: exercises.map(({ exercise }) => exercise).slice(0, 6), ...(practice ? { practice: practice.flatMap(({ moves }) => moves.map(({ exercise }) => exercise)) } : {}) });
     if (type !== 'completed' && practice) return remind({ title: 'Practice', practice: practice.flatMap(({ moves }) => moves.map(({ exercise }) => exercise)) });
     if (type === 'event') return remind({ event, say: 'Wish them well for today. No training.' });

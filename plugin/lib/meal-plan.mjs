@@ -2,7 +2,7 @@ import { coachNow } from './clock.mjs';
 import { randomUUID } from 'node:crypto';
 import { foodNotes, mealNames, notForThem } from './allergies.mjs';
 import { coachingContext, hiddenNumbers, hidesNumbers } from './coaching.mjs';
-import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
+import { createFood, impossible, mealTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { dayKey, nameWords } from './planner.js';
 import { productFood } from './products.mjs';
 import { dayFromNumber, dayNumber, weekdayOf } from './progress.js';
@@ -78,10 +78,12 @@ function planned(state, { days, copyOf, portion = 1, items, allergyChecked, ...f
     return createFood(item.product ? productFood(state, item) : item);
   });
   if (source) scaleFoods(foods, portion);
-  const meal = { label: source?.label, ...(source?.estimated ? { estimated: true } : {}), ...Object.fromEntries(nutrients.map(key => [key, null])), ...fields, ...(foods ? foodTotals(foods) : {}) };
+  const meal = { label: source?.label, ...(source?.estimated ? { estimated: true } : {}), ...Object.fromEntries(nutrients.map(key => [key, null])), ...fields };
+  const { totals, whole } = foods ? mealTotals(foods, source ? (source.partial ? { ...source, calories: null } : source) : fields, portion) : {};
+  Object.assign(meal, totals);
   if (foods && (!source || source.items)) {
     meal.items = plainFoods(foods);
-    if (meal.calories !== null && meal.items.some(({ calories }) => calories === null)) meal.partial = true;
+    if (meal.calories !== null && !whole) meal.partial = true;
   }
   if (source?.partial) meal.partial = true;
   const risky = allergyChecked ? [] : notForThem(state, mealNames(meal));
@@ -143,7 +145,7 @@ export function saveMealPlan(state, args, now = coachNow()) {
   return {
     saved: true, plannedMeals: added.length, ...(removed.length ? { replaced: removed.length } : {}),
     days: planDays.map(([day, entries]) => ({ day, meals: entries.map(({ id, label }) => ({ plannedId: id, label })), ...(quiet ? {} : dayTotals(entries)) })),
-    check: planDays.flatMap(([day, entries]) => dayCheck(state, day, entries)), notices: [...coachingContext(state).notices, ...foodNotes(state), ...(quiet ? [hiddenNumbers] : [])],
+    check: [...(quiet ? [] : new Set(added.flatMap(meal => impossible(meal).map(problem => '“' + meal.label + '”: ' + problem)))), ...planDays.flatMap(([day, entries]) => dayCheck(state, day, entries))], notices: [...coachingContext(state).notices, ...foodNotes(state), ...(quiet ? [hiddenNumbers] : [])],
   };
 }
 

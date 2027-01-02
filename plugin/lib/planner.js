@@ -191,7 +191,7 @@ const shortNames = [
   [/^ohp$|^(?:(?:standing|strict|barbell) )*(?:military|strict|overhead) press$/, 'overhead press'], [/\brdls?\b/, 'romanian deadlift'], [/\bsldls?\b/, 'stiff leg deadlift'], [/^cgbp$/, 'close grip bench press'], [/^bss$/, 'bulgarian split squat'],
   [/^((?:(?:flat|incline|decline|barbell|dumbbell|smith|smith machine|machine|paused|close grip|wide grip) )*)bench$/, '$1bench press'], [/^(incline|decline) dumbbell bench(?: press)?$|^dumbbell (incline|decline) bench(?: press)?$/, '$1$2 dumbbell press'],
   [/^(?:barbell )?(?:(?:high|low) bar )?(?:back )?squats?$/, 'squat'], [/^(?:conventional|regular) (?:barbell )?deadlifts?$/, 'deadlift'], [/^(?:lat )?pull ?downs?$|^lat pulls?$/, 'lat pulldown'], [/\blat(?=(?:eral)? raises?\b|s? raises?\b)\w*/, 'lateral'], [/\bleg ext\b/, 'leg extension'], [/^bi curls?$/, 'biceps curl'],
-  [/^bulgarians?$/, 'bulgarian split squat'], [/\bsmith (?!machine\b)/, 'smith machine '],
+  [/^bulgarians?$/, 'bulgarian split squat'], [/^deads$/, 'deadlift'], [/^(?:weighted )?chins$/, 'chin up'], [/^(incline|decline) (?:dumbbells?|dumbbell press)$|^dumbbells? (incline|decline)$/, '$1$2 dumbbell press'], [/^flat dumbbells?$/, 'dumbbell bench press'], [/^romanians?$/, 'romanian deadlift'], [/\bsmith (?!machine\b)/, 'smith machine '],
 ];
 export function fullName(name) {
   const plain = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell').replace(/\bkb\b/g, 'kettlebell').replace(/\bdead[\s-]+lift/g, 'deadlift').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();

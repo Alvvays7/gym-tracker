@@ -64,8 +64,10 @@ export function reviewWeek({ profile, sets, sessions, meals, weights, checkIns, 
   const ago = (days) => dayFromNumber(dayNumber(today) - days);
   const trained = trainingDays(sets, sessions);
   const inWeek = (start, end) => trained.filter((day) => day >= ago(start) && day <= ago(end)).length;
-  const thisWeek = inWeek(6, 0);
-  const lastWeek = inWeek(13, 7);
+  // Today isn't missed yet, so without a workout today the week is the seven days before it.
+  const shift = trained.includes(today) ? 0 : 1;
+  const thisWeek = inWeek(6 + shift, shift);
+  const lastWeek = inWeek(13 + shift, 7 + shift);
   // Only judge the week before if the person had already started.
   const hadLastWeek = trained.length > 0 && trained[0] <= ago(13);
 

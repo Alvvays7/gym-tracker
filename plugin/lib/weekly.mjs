@@ -10,6 +10,7 @@ import { setsPerMuscle } from './muscle-sets.mjs';
 import { cardioWeeks, isOffDay } from './cardio.mjs';
 import { dailyAverages, dailyTargets } from './daily.mjs';
 import { coachingContext, coachProfile, foodOnly, gymDays, hidesNumbers, liveGoals, setPlan } from './coaching.mjs';
+import { painInNote, seriousInNote } from './conditions.mjs';
 import { countsFood } from './food-guide.mjs';
 import { getForecast } from './forecast.mjs';
 import { repSets } from './logging.mjs';
@@ -407,6 +408,7 @@ export function saveCheckIn(state, args, now = coachNow()) {
   const goal = state.goals.find(({ id }) => id === state.activeGoalId);
   if (!goal) throw new Error('There’s no goal yet, so there’s nothing to check in on.');
   const { feeling, note, changes: asked = [], useRealNeeds } = args;
+  const serious = note ? seriousInNote(note) : null;
   const { profile, review, suggested, needs, lighter } = reviewed(state, feeling, now);
   // The shared rules can add a protective food change. Here the person has already decided, so only what they chose counts.
   const allowed = readChanges(asked, profile, { review, suggested, feeling }).filter(({ key }) => asked.some(change => change.key === key));
@@ -443,6 +445,7 @@ export function saveCheckIn(state, args, now = coachNow()) {
       const change = allowed.find(entry => entry.key === key);
       return { key, asked: to, saved: change?.to ?? null };
     }),
-    notices: painNotices(args),
+    ...(serious?.first ? { first: serious.first } : {}),
+    notices: [...(serious?.ask ? [serious.ask] : []), ...(!serious && feeling !== 'pain' && note && painInNote(note) ? ['The note says “' + note + '”. Ask what hurts, since when, and with which exercise. If it’s more than a sore muscle, use report_limit before suggesting more training.'] : []), ...painNotices(args)],
   };
 }

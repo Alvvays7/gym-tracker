@@ -137,7 +137,7 @@ export function readPlan(raw, base = defaultPlan) {
     reps,
     rest: Math.round(between(plan.rest, 30, 300, base.rest) / 15) * 15,
     focus: Array.isArray(plan.focus) ? [...new Set(plan.focus.map(focusArea))].filter(Boolean).slice(0, 3) : base.focus,
-    equipment: oneOf(plan.equipment, Object.keys(equipmentNames), base.equipment),
+    equipment: oneOf(equipmentKind(plan.equipment, base.equipment), Object.keys(equipmentNames), base.equipment),
     experience,
     track: oneOf(plan.track, ['strength', 'weight', 'calories'], base.track),
     habits: Array.isArray(plan.habits) ? labels(plan.habits, 90) : base.habits,
@@ -321,6 +321,17 @@ function readExperience(text) {
   if (/\b(?:never|beginner|newbie|just start\w*|starting out|first time|brand new|new to|no experience)\b|^\s*(?:new|none|zero)\b/i.test(text)) return 'new';
   if (/\b(?:advanced|experienced|(?:[2-9]|[1-9]\d|two|three|four|five|many|several)\+? years?)\b/i.test(text)) return 'experienced';
   return /\b(?:months?|a year|1 year|one year|on and off|intermediate|used to (?:lift|train)|some experience|a bit|a little)\b|^\s*some\b/i.test(text) ? 'some' : null;
+}
+
+// The plan only knows three places, but people write “none”, “dumbbells only”, or “resistance bands”.
+function equipmentKind(value, otherwise) {
+  if (typeof value !== 'string' || Object.hasOwn(equipmentNames, value)) return value || otherwise;
+  const words = value.toLowerCase().replace(/’/g, "'");
+  const there = words.replace(/\b(?:no|without|not|don't have|can't use)\b(?: an?y?\b| a\b)?[^,.;]*?(?=$|[,.;]|\b(?:but|only|just)\b)/g, ' ');
+  if (/\b(?:barbells?|racks?|machines?|cables?|smith)\b|\b(?<!home )(?<!garage )gym\b|fitness|studio/.test(there)) return 'gym';
+  if (/\b(?:dumb ?bells?|kettle ?bells?|db|dbs|kb|kbs|weights|hanteln?|kurzhanteln?|mancuernas?|halt[eè]res?|home gym|garage gym)\b/.test(there)) return 'dumbbells';
+  // Bands, bars, and straps are added by what's saved for the place.
+  return /\b(?:none|nothing|no|without|body ?-?weight|calisthenics|bands?|pull-?up bar|mat|home|park|floor|ohne|keine?|sin|sans|aucun|ninguno|nada)\b/.test(words) ? 'bodyweight' : otherwise;
 }
 
 function readEquipment(text) {

@@ -38,6 +38,26 @@ export function foodTotals(foods) {
   }));
 }
 
+// “600 kcal, with chicken and rice” says more than foods without numbers, so the meal's own numbers stay.
+export function mealTotals(foods, own = {}, portion = 1) {
+  const sums = foodTotals(foods);
+  const kept = nutrients.filter(key => own[key] != null && foods.some(food => foodValue(food, key) == null) && own[key] * portion >= (sums[key] ?? 0));
+  return { totals: { ...sums, ...Object.fromEntries(kept.map(key => [key, round(key, own[key] * portion)])) }, whole: kept.includes('calories') || !foods.some(food => foodValue(food, 'calories') == null) };
+}
+
+// What can't be true, whatever the food is. Alcohol and fibre only ever explain a little.
+export function impossible({ calories, protein, carbs, fat, items = [] }) {
+  const sum = 4 * (protein ?? 0) + 4 * (carbs ?? 0) + 9 * (fat ?? 0);
+  const all = ![protein, carbs, fat].includes(null);
+  const heavy = items.find(({ amount, unit, ...food }) => /^(?:g|grams?)$/i.test(unit ?? '') && (food.protein ?? 0) + (food.carbs ?? 0) + (food.fat ?? 0) > amount * 1.05 + 1);
+  return [
+    calories !== null && (all ? Math.abs(sum - calories) : sum - calories) > Math.max(60, calories * 0.25)
+      && (all ? 'The protein, carbs, and fat add up to about ' + Math.round(sum) + ' kcal, not ' + calories + '. Check them unless it has alcohol or a lot of fibre.'
+        : 'The ' + [protein && 'protein', carbs && 'carbs', fat && 'fat'].filter(Boolean).join(' and ') + ' alone ' + ([protein, carbs, fat].filter(Boolean).length === 1 ? 'is' : 'come to') + ' about ' + Math.round(sum) + ' kcal, more than the ' + calories + ' saved. One of the numbers is wrong, so check them.'),
+    heavy && heavy.amount + ' g of ' + heavy.name + ' can’t have more protein, carbs, and fat than it weighs. Check the numbers, which may be for a different amount.',
+  ].filter(Boolean);
+}
+
 export function plainFoods(foods) {
   return foods.map((food) => ({
     name: food.name.trim(),

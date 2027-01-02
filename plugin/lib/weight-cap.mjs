@@ -7,7 +7,7 @@ const amount = '(?:about |around )?(\\d+(?:[.,]\\d+)?|' + Object.keys(words).fil
 const numbers = [
   new RegExp("\\b(?:not?|nothing|never|avoid|without|n't|cannot|neither|stop)\\b[^.;]{0,45}?\\b(?:over|more than|heavier than|above|beyond|exceed(?:ing)?|bigger than)\\s+" + amount),
   new RegExp("(?:ca|should|do|must|could|wo|am|is)n't\\b[^.;]{0,45}?\\b(?:over|more than|heavier than|above|beyond|exceed(?:ing)?)\\s+" + amount),
-  new RegExp('\\b(?:max(?:imum)?(?: weight)?(?: of| is)?|up to|at most|limit(?:ed)?(?: weight)?(?: of| is| to)?|(?:stay|keep(?: it)?|lift(?:ing)?|carry(?:ing)?|weights?) (?:under|below|less than)|only (?:lift |carry |allowed (?:to lift )?)?(?:up to )?)\\s*' + amount),
+  new RegExp('\\b(?:allow(?:s|ed)?(?: me)?(?: to lift)?(?: up to)?|max(?:imum)?(?: weight)?(?: of| is)?|up to|at most|limit(?:ed)?(?: weight)?(?: of| is| to)?|(?:stay|keep(?: it)?|lift(?:ing)?|carry(?:ing)?|weights?) (?:under|below|less than)|only (?:lift |carry |allowed (?:to lift )?)?(?:up to )?)\\s*' + amount),
   new RegExp(amount + '(?: is)?(?: the| my)? (?:max(?:imum)?|limit|lifting (?:limit|restriction))\\b'),
 ];
 const noHeavy = /\b(?:no|not?|avoid|without|never|nothing|stop|can't|cannot|don't|shouldn't|mustn't)\b[^.;]{0,25}\bheavy (?:lifting|weights?|loads?|objects?|things?|stuff|training|exercises?)\b|\b(?:not|don't|can't|cannot|never|avoid|shouldn't|mustn't|no)\b (?:to |allowed to |supposed to )?(?:lift\w*|carry\w*)[^.;]{0,20}\bheavy\b|\bnothing (?:too )?heavy\b|\bonly (?:lift )?light weights?\b|\blight weights? only\b/;
@@ -20,16 +20,28 @@ const legs = /\b(?:legs?|knees?|ankles?|foot|feet|hips?)\b/;
 const legMoves = /\b(?:leg|squats?|lunges?|step[- ]?ups?|calf|calves|hips?|glutes?|dead ?lifts?|rdls?|romanian|good mornings?)\b/i;
 const seatedLegs = /\bleg (?:press|curls?|extensions?)\b|\bcalf\b|\bhip (?:ab|ad)duct\w*|\bglute (?:bridges?|kickbacks?)\b|\bbodyweight\b/i;
 
+// The same in German, Spanish, French, Italian, Portuguese, Dutch, Polish, and Hindi, where the number decides and the rest only has to fit.
+const kilosElsewhere = /(\d+(?:[.,]\d+)?) ?(?:kgs?\b|kilos?\b|kilogram\S*|किलो\S*|किग्रा)/;
+const atMostElsewhere = /maximal|höchstens|nichts (?:über|schwerer)|nicht (?:mehr|schwerer|über)|nicht .{0,25}(?:über|mehr als)|bis zu|más de|m[aá]ximo|hasta|plus de|pas plus|maximum|au-delà|massimo|non più|più di|oltre|mais (?:de|do que)|até|niet (?:meer|zwaarder)|meer dan|hooguit|zwaarder dan|powyżej|więcej niż|maksymalnie|najwyżej|(?:se|से) (?:zyada|jyada|upar|ज़्यादा|ज्यादा|ऊपर|अधिक)/;
+const liftingElsewhere = /\bheb|\btrag|gewicht|\barzt|ärztin|levant|cargar|\bpesas?\b|m[eé]dic[oa]|doctora?\b|médecin|docteur|port(?:er|are|ar)\b|soulev|sollev|alzare|dottor|carregar|tillen|\bdokter|huisarts|dźwig|podnos|lekar|utha|daktar|उठा|डॉक्टर|डाक्टर|वज़न|वजन/;
+const scaleElsewhere = /abnehm|zunehm|abgenommen|zugenommen|adelgaz|perder|engordar|bajar|maigrir|perdre|grossir|dimagr|ingrass|emagrec|afvallen|aankomen|schudn|przyty|ghata|badha|घटा|बढ़ा/;
+const heavyElsewhere = /\b(?:nichts?|keine?n?) (?:\S+ )?schwer\S*|\bnada (?:muy )?pesado|\bsin (?:cargar|levantar) peso|\brien de (?:trop )?lourd|\b(?:pas|sans) (?:de )?charges? lourdes?|\bniente di pesante|\b(?:niente|non) .{0,15}pes(?:i|o|ante) ?(?:pesanti)?\b|\bniets? zwaars?|\bniet zwaar|\bnic ciężkiego|\b(?:bhaari|bhari|heavy) .{0,15}\b(?:mat|nahi|nahin|mana)\b|भारी.{0,20}(?:मत|नहीं|मना)/;
+
 // The most a sentence allows, or null. Without a number it's 10 kg, which is what doctors usually mean, until they've asked.
 export function capIn(text) {
   const said = text.toLowerCase().replace(/’/g, "'");
   const found = numbers.map(pattern => said.match(pattern)).find(Boolean);
-  if (found && aboutLifting.test(said) && !(aboutScale.test(said) && !/\b(?:lift\w*|carry\w*|heavier)\b/.test(said))) {
+  if (found && (aboutLifting.test(said) || /^(?:nothing|not|no more than|max\w*)\b/.test(said.trim())) && !(aboutScale.test(said) && !/\b(?:lift\w*|carry\w*|heavier)\b/.test(said))) {
     const number = Number(found[1].replace(',', '.')) || words[found[1]];
     if (number) return { number, unit: /^(?:l|p)/.test(found[2]) ? 'lb' : 'kg', told: true, perHand: /\b(?:per|each|in (?:one|each)) (?:hand|arm|side)\b/.test(said) };
   }
-  return noHeavy.test(said) ? { number: 10, unit: 'kg', told: false, perHand: false } : null;
+  if (noHeavy.test(said)) return { number: 10, unit: 'kg', told: false, perHand: false };
+  const amountSaid = said.match(kilosElsewhere);
+  if (amountSaid && atMostElsewhere.test(said) && liftingElsewhere.test(said) && !scaleElsewhere.test(said)) return { number: Number(amountSaid[1].replace(',', '.')), unit: 'kg', told: true, perHand: false };
+  return !amountSaid && heavyElsewhere.test(said) ? { number: 10, unit: 'kg', told: false, perHand: false } : null;
 }
+// Whether it's about one lift or a part of the body, or about everything.
+export const capForAll = text => !(text.toLowerCase().match(lifts) || arms.test(text.toLowerCase()) || legs.test(text.toLowerCase()));
 
 // Everything they reported counts, until a doctor has cleared it.
 const caps = limits => limits.flatMap(limit => {
@@ -77,6 +89,15 @@ export function withinCap(limits, load) {
   // Far lighter than usual, a few more reps are fine.
   const light = fits(load.weight, load.unit) < load.weight * 0.7 && load.reps;
   return { ...rest, weight: fits(load.weight, load.unit), ...(light ? { reps: '12–15', aim: 12 } : {}), change: 'down', why };
+}
+
+// What they did is over what they were told. Nobody celebrates that.
+export function overAllowed(limits, { name, unit, sets }) {
+  const top = Math.max(0, ...sets.filter(({ reps }) => reps !== 0).map(({ weight }) => weight ?? 0));
+  const most = top && withinCap(limits, { exercise: name, weight: top, unit });
+  const cap = capFor(limits, name);
+  if (!cap || !most || most.weight === top || (most.weight && top <= most.weight * 1.05)) return null;
+  return name + ' at ' + top + ' ' + unit + ' is more than they were told (' + said(cap) + '). Don’t praise it. Ask how it felt, then and the day after, and whether the doctor has said more is fine. If so, save the new limit or clear this one with their words.';
 }
 
 // What to tell them about it, and when to ask again.

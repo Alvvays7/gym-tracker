@@ -29,7 +29,7 @@ const conditions = {
   'missed periods': { light: true, food: true, tip: 'noPeriod',
     words: /^(?!.*\b(?:menopaus\w*|perimenopaus\w*|pill|iud|coil|mirena|implant|contracepti\w*|birth control|depo|hysterectomy|breast ?-?feed\w*|nursing|pregnan\w*|testosterone)\b).*(?:\b(?:haven't|have not|hasn't|not|no|without|missed|missing|skipped)\b[^.]{0,15}\bperiods?\b(?=[^.]*\b(?:(?:[2-9]|1\d|two|three|four|five|six|seven|eight|nine|ten|several|many|a few|couple of) (?:months|cycles)|for months|(?:[89]|1\d|2\d) weeks|half a year|a year|since (?:i|last|january|february|march|april|may|june|july|august|september|october|november|december)\w*)\b)|\b(?:[2-9]|two|three|four|five|six|several) (?:missed|months without|months since)\b[^.]{0,20}\bperiods?\b|\b(?:lost|losing) my periods?\b|\b(?:stopped (?:getting|having)|no longer (?:get|have)|don't (?:get|have)) (?:my |a )?periods?\b(?! (?:pain|cramps))|\bmy periods? (?:(?:has|have|just) )*(?:stopped|disappeared|vanished|gone away|went away|(?:is|are) gone)\b|\bget(?:ting)? my periods? back\b|\bamenorrh\w*\b)/ },
   'eating far too little': { food: true, reported: true, tip: 'tooLittle',
-    words: /^(?!.*\b(?:burn\w*|deficit of|less than i|breakfast|lunch|dinner|snack|shake|fast(?:ing)? days?|kj)\b).*\b(?:eat|eating|ate|eaten|live on|living on|survive on|consume|having|have|get)\b[^.]{0,25}?\b[1-9]\d{2} ?(?:k?cals?|kcals?|calories)\b(?! (?:more|extra|less|deficit|surplus|over|under|below|above))|^.*\b[1-9]\d{2} ?(?:k?cals?|calories) (?:a|per) day\b(?! (?:more|extra|less|deficit|surplus|over|under|below|above))/ },
+    words: /^(?!.*\b(?:burn\w*|deficit of|less than i|breakfast|lunch|dinner|snack|shake|fast(?:ing)? days?|kj|yesterday|today|last night|this morning|so far|was (?:sick|ill|unwell)|had (?:the )?flu)\b).*\b(?:eat|eating|ate|eaten|live on|living on|survive on|consume|having|have|get)\b[^.]{0,25}?\b[1-9]\d{2} ?(?:k?cals?|kcals?|calories)\b(?! (?:more|extra|less|deficit|surplus|over|under|below|above))|^.*\b[1-9]\d{2} ?(?:k?cals?|calories) (?:a|per) day\b(?! (?:more|extra|less|deficit|surplus|over|under|below|above))/ },
   // Wanting a baby isn't being pregnant yet, so nothing is held back.
   pregnancy: { words: new RegExp(pregnantNow.source + '|' + beforeBirth.source), tip: 'pregnancy' },
   'after birth': { gentle: true, words: /\bpost-?partum\b|\bgave birth\b|\bgiven birth\b|\bhad (?:a|my|our) (?:\w+ )?baby\b/, tip: 'birth' },
@@ -78,6 +78,8 @@ const conditions = {
   'everyday condition': { light: true, reported: true, words: /\bmenopaus\w*\b|\bperimenopaus\w*\b|\bpcos\b|\bpolycystic\b|\bendometriosis\b|\bthyroid\w*\b|\bhypothyroid\w*\b|\bhashimoto\w*\b|\bcholesterol\b|\badhd\b|\bautis\w*\b|\b(?:anti-?)?depress\w*\b|\bdeaf\w*\b|\bhard of hearing\b|\bhearing (?:loss|aids?)\b|\banxiety\b|\bpanic attacks?\b|\bbipolar\b|\bptsd\b|\bmigraines?\b|\bscoliosis\b|\bibs\b|\birritable bowel\b|\bcrohn\w*\b|\bcolitis\b|\bibd\b|\breflux\b|\bgerd\b|\bintoleran\w*\b|\bcoeliac\b|\bceliac\b|\becze?ma\b|\bpsoriasis\b|\bflat feet\b|\blow blood pressure\b|\b(?:dizz\w*|light-?headed)\b[^.]{0,20}\b(?:stand\w*|get(?:ting)? up)\b|\binsomnia\b|\bsleep apno?ea\b|\bhay ?fever\b|\bsickle[- ]cell trait\b|\ballerg\w*\b/, tip: 'everyday' },
   // Signs that need a doctor before anyone thinks about a session. What to say is in warnings, by their words.
   'warning sign': { stop: true, reported: true, tip: 'warning' },
+  // A doctor's “no training” without a reason. doctor-says.mjs reads it.
+  'told not to train': { stop: true, words: null, tip: 'rest' },
   other: { light: true, tip: 'other' },
 };
 // A condition nobody here knows only holds training back when a doctor has said something about it.
@@ -127,6 +129,7 @@ const tips = {
   iron: 'Being tired and breathless is the iron, not laziness, so go easier until it’s treated. Ask if a doctor is treating it, and never suggest iron tablets without a blood test.',
   organs: 'Training usually helps, and heavy fatigue on some days is normal. How much protein, salt, and fluid is for their care team to say, so never set those.',
   everyday: 'It doesn’t change the training plan.',
+  rest: 'A doctor or physio said no training for now, so the plan waits. Ask why, for how long, and what they may still do, such as walking or swimming. What the doctor allowed is fine, and worth planning.',
   held: 'Weights stay where they are, and sessions are a little shorter, until a doctor or physio says they can train normally. Ask exactly what they were told to avoid, and save those movements with report_limit.',
   bleeding: 'Lifting and cardio are usually fine, and good for them. What matters is falls and knocks, so no contact sports and nothing they could fall from. A blow to the head needs a hospital check even if they feel fine. A swollen, hot joint, a big bruise without a reason, or bleeding that doesn’t stop is one for the doctor. With haemophilia, ask what their care team said about heavy lifting.',
   fusion: 'Ask when it was and what the surgeon or physio allows now. The fused part doesn’t bend, so the hips and the parts next to it do more. Keep the back still and supported: machines, chest-supported rows, leg press with the lower back flat, walking. New numbness, a weak leg, or trouble peeing is an emergency.',
@@ -191,8 +194,23 @@ export function warningIn(text) {
   return warnings.find(entry => { const found = words.match(entry.words); return found && !entry.unless?.test(words) && !denied.test(words.slice(0, found.index)); }) ?? null;
 }
 
+// Nobody should find out weeks later what someone wrote next to their squats.
+const noWish = /\b(?:don't|do not|didn't) (?:\w+ )?want to (?:live|be alive|be here|exist|go on|wake up)(?: any ?more)?\b|\b(?:kill|harm\w*|cutting) myself\b(?! (?:shav\w*|cook\w*|on|with the))|\b(?:want(?:ed)? to|going to|gonna|thinking (?:of|about)|feel like|urge to) (?:\w+ )?(?:hurt\w*|cut\w*) myself\b|\bend (?:it all|my life|things for good)\b|\bsuicid\w*|\bno (?:reason|point) (?:to|in) liv\w*|\bbetter off (?:dead|without me)\b|\bwish i (?:was|were) (?:dead|not here)\b|\bwant(?:ed)? to die\b(?! (?:after|during|from|on|in the last|halfway|at the end|when|by|doing)\b)|\bcan't go on\b(?! (?:with|like this with|after))|\bnicht mehr leben\b|\bumbringen\b|\bno quiero (?:vivir|seguir viviendo)\b|\bplus envie de vivre\b|\bne veux plus vivre\b|\bnon voglio più vivere\b|\bnão quero (?:mais )?viver\b|\bniet meer leven\b|\bnie chc\S* (?:już )?żyć\b|\bje+na nahi\b|जीना नहीं|मरना चाह/;
+const aboutLimits = /\b(?:squats?|legs?|leg day|burpees|set|sets|reps?|cardio|workout|wod|class|run|hills?|sprints?)\b/;
+const purged = /\b(?:threw up|throw up|vomit\w*|puk\w*|sick)\b[^.]{0,30}\bon purpose\b|\b(?:made|make|making) myself (?:throw up|sick|vomit|puke)\b|\bpurg(?:e|ed|ing)\b|\blaxatives?\b/;
+const low = /\b(?:pointless|hopeless|worthless)\b|\b(?:cried|crying|in tears)\b|\bno (?:motivation|energy|joy|interest) (?:at all|for anything|left|in anything)\b|\b(?:depressed|so down|really down|can't cope|burn(?:ed|t) out|hate (?:myself|my body))\b/;
+// What needs an answer before anything about training, whether it's next to a workout or in a check-in.
+export function seriousInNote(note) {
+  const words = note.toLowerCase().replace(/’/g, "'");
+  if (aboutOthers.test(words)) return null;
+  const wish = words.match(noWish);
+  if (wish && !(/want(?:ed)? to die|kill myself/.test(wish[0]) && aboutLimits.test(words)) && !/\b(?:didn't|not|almost|don't) (?:want to )?$/.test(words.slice(0, wish.index))) return { first: 'The note says “' + note + '”. This comes before everything else, and training talk stops. Be warm and take it seriously. Ask plainly whether they’re thinking of ending their life or hurting themselves, and whether they’re safe right now. Ask them to call their local emergency number or a crisis line now, and to stay with someone they trust.' };
+  if (purged.test(words) && !/\b(?:not|never|didn't|no) (?:\w+ )?(?:on purpose|purg)/.test(words)) return { first: 'The note says “' + note + '”. Talk about that first, kindly and without judging. Don’t praise any weight loss or bring up calories. Report it with report_limit, kind health, in their words, and gently suggest a doctor or an eating disorder helpline. Fainting, a racing or uneven heartbeat, or blood needs a doctor today.' };
+  return low.test(words) && !/\b(?:happy tears|cr(?:ied|ying) (?:of|with) (?:joy|laugh\w*)|no longer|not) /.test(words) ? { ask: 'The note says “' + note + '”. Ask how they are before any numbers, and listen. A bad day needs nothing but kindness and an easy session, or a walk. If it’s been like this for two weeks or more, or they can’t enjoy anything, suggest talking to a doctor or someone they trust. If they say they can’t go on, ask plainly if they’re safe.' } : null;
+}
+
 // What someone writes next to a workout happened while training, so less has to be said than elsewhere.
-const duringTraining = /\b(?:nearly|almost|about to|felt like|thought i(?:'d| would| was going to)?|just) (?:\w+ )?(?:pass(?:ed|ing)? out|faint\w*|black(?:ed|ing)? out)\b|\b(?:passed|blacked) out\b|\bfainted\b|\bchest (?:pains?|tightness|pressure|hurt|felt tight)\b|\b(?:pain|pressure|tightness) (?:in|on) (?:my |the )?chest\b/;
+const duringTraining = /\b(?:nearly|almost|about to|felt like|thought i(?:'d| would| was going to)?|just) (?:\w+ )?(?:pass(?:ed|ing)? out|faint\w*|black(?:ed|ing)? out)\b|\b(?:passed|blacked) out\b|\bfainted\b|\bchest (?:pains?|tightness|pressure|hurts?|felt tight)\b(?! (?:when|while|on|from|during|after) (?:i )?(?:\w+ )?(?:bench\w*|press\w*|push-?ups?|dips?|fl(?:y|ys|yes|ies)))|\b(?:pain|pressure|tightness) (?:in|on) (?:my |the )?chest\b/;
 export function signInNote(note) {
   const words = note.toLowerCase().replace(/’/g, "'");
   const found = words.match(duringTraining);
@@ -205,13 +223,17 @@ export function signInNote(note) {
   if (fits(/\b(?:dizz\w*|light-?headed\w*|woozy|saw stars|seeing stars|room (?:was )?sp[iu]n\w*)\b/)) return 'Ask when it came and how long it lasted. Standing up after a hard set is often too little water, food, or breath: get up slowly and sit between sets. With chest pain, a racing or skipping heart, fainting, or if it keeps coming back, a doctor comes before the next session.';
   return null;
 }
-const spotWords = '(?:ankle|foot|heel|toe|knee|hip|groin|(?:lower |upper )?back|shoulder|neck|elbow|wrist|hand|finger|thumb|forearm|shin|achilles|hamstring|rib|knee ?cap)s?';
+const spotWords = '(?:ankle|foot|heel|toe|knee|hip|groin|(?:lower |upper )?back|shoulder|neck|elbow|wrist|hand|finger|thumb|forearm|shin|achilles|hamstring|rib|knee ?cap|chest|pec)s?';
 const sinew = '(?:bi?ceps|triceps|pecs?|chest|hamstrings?|quads?|calf|groin|back|shoulder|knee|muscles?|tendon|ligament|achilles|hip|elbow|wrist|ankle|ab|lat)s?';
-const tornNow = new RegExp('\\b(?:heard|felt|feel|hear)\\b[^.]{0,20}\\b(?:pop|snap|rip|tear)(?:ped|ped out|ping)?\\b|\\b(?:tore|ripped|snapped|ruptured)\\b[^.]{0,25}\\b' + sinew + '\\b|\\b' + sinew + ' (?:just |suddenly )?(?:popped|snapped|tore|gave (?:way|out)|ripped)\\b|\\bsomething (?:\\w+ )?(?:popped|snapped|tore|ripped|gave way)\\b');
-const hurtSpot = new RegExp('\\b' + spotWords + '\\b[^.]{0,15}\\b(?:hurts?|hurting|painful|aching|ached|killing me|in pain|pain|playing up|acting up|bothered|bothering|twinge[ds]?|tweaked|flar\\w+ up)\\b|\\b(?:pain|twinge|sharp pain|stabbing) (?:in|on|at) (?:my |the |one )?(?:left |right )?' + spotWords + '\\b|\\b(?:tweaked|hurt|strained|pulled) (?:my |the )?(?:left |right )?' + spotWords + '\\b');
+const tornNow = new RegExp('\\b(?:heard|felt|feel|hear)\\b[^.]{0,20}\\b(?:pop|snap|rip|tear)(?:ped|ped out|ping)?\\b(?! (?:music|songs?|quiz|concert|radio|art|stuff|hits?))|\\b(?:tore|ripped|snapped|ruptured)\\b[^.]{0,25}\\b' + sinew + '\\b|\\b' + sinew + ' (?:just |suddenly )?(?:popped|snapped|tore|gave (?:way|out)|ripped)\\b|\\bsomething (?:\\w+ )?(?:popped|snapped|tore|ripped|gave way)\\b');
+const hurtSpot = new RegExp('\\b' + spotWords + '\\b[^.]{0,15}\\b(?:hurts?|hurting|painful|aching|ached|killing me|in pain|pain|playing up|acting up|bothered|bothering|twinge[ds]?|tweaked|flar\\w+ up)\\b|\\b(?:pain|twinge|sharp pain|stabbing) (?:in|on|at) (?:my |the |one )?(?:left |right )?' + spotWords + '\\b|\\b(?:tweaked|hurt|strained|pulled) (?:my |the )?(?:left |right )?' + spotWords + '\\b|\\b(?:elbow|knee|shoulder|wrist|ankle|hip|achilles)s? (?:(?:is|are|was|were|felt|feels|got|a|an?|bit|little|tad|slightly|really|quite|pretty|very|still|so) )*sore\\b');
+// The same in other languages. Sore muscles have their own words there.
+const hurtsElsewhere = /\btut (?:\S+ )?weh\b|\btun (?:\S+ )?weh\b|schmerz|\bme duelen?\b|\bdolor\b|\bmal (?:au|à la|à l'|aux)\b|\bdouleur|\bfa(?:nno)? male\b|\bdolore\b|\bdói\b|\bdoem\b|\bdor (?:n[oa]s?|de|em)\b|\bdoet (?:\S+ )?(?:pijn|zeer)\b|\bpijn\b|\bboli\b|\bból\b|\bdard\b|दर्द/;
+const fineElsewhere = /\b(?:kein\w*|ohne|sin|sans|senza|nessun\w*|sem|geen|zonder|bez|nahi|nahin|nicht|no|pas|non|não|niet|nie)\b|नहीं|muskelkater|agujetas|courbatures|spierpijn|zakwas/;
 // A sore joint in a note isn't an alarm, but the next session should know.
 export function painInNote(note) {
   const words = note.toLowerCase().replace(/’/g, "'");
+  if (hurtsElsewhere.test(words) && !fineElsewhere.test(words)) return true;
   const found = words.match(hurtSpot);
   return Boolean(found) && !aboutOthers.test(words) && !denied.test(words.slice(0, found.index)) && words.replace(painFree, '') === words && !/\b(?:doms|sore from|from yesterday|gone|better|less|no more|disappeared|went away|last (?:week|month|year)|years? ago|used to|so (?:it|that) (?:doesn't|won't)|to avoid|in case)\b/.test(words);
 }
@@ -317,7 +339,10 @@ const serious = new RegExp([
 ].join('|'));
 // Nobody wears one without a reason.
 const wearing = /\b(?:in|have|got|wear(?:ing)?|with|need) (?:a |an |my |this )?(?:(?:plaster|arm|leg|wrist|hard|new|big|full|ankle|finger|knee) )*(?:cast|splint|sling|plaster|air ?cast|walking boot|moon ?boot|neck brace|halo)\b(?! (?:iron|off))|\b(?:cast|splint|plaster|sling|boot) (?:is )?on (?:my|the) (?:left |right |broken )?(?:arm|forearm|wrist|hand|finger|thumb|leg|shin|ankle|foot|knee|toe)\b|\b(?:on|use|using|need|with|walk\w* on) (?:\w+ )?crutches\b/;
-export const inCast = text => { const words = text.toLowerCase().replace(/’/g, "'"); const found = words.match(wearing); return Boolean(found) && !denied.test(words.slice(0, found.index)) && !aboutOthers.test(words) && !longAgo.test(words) && !/\b(?:cast|splint|boot|sling|crutches|plaster) (?:came |is |was |now )?off\b|\b(?:off|out of|no longer|last year|months? ago)\b/.test(words); };
+const wearingElsewhere = /\b(?:gips|eingegipst|krücken|gehstützen|orthese|yeso|enyesad[oa]|escayola\w*|muletas|férula|béquilles|attelle|plâtre|dans le plâtre|gesso|ingessat[oa]|stampelle|tala|engessad[oa]|krukken|spalk|gipsie|kulach|baisakhi)\b|béquilles|plâtre|krücken|प्लास्टर|बैसाखी|\b(?:haath|pair|hath|paon) (?:mein|me|par|pe) plaster\b/;
+// A splint only at night, such as for carpal tunnel, doesn't stop anyone from training.
+const atNight = /\b(?:at|every|during the|through the|over) nights?\b|\bnight(?:ly)? (?:splint|brace)\b|\b(?:when|while) (?:i )?(?:sleep\w*|asleep)\b|\b(?:to|in) bed\b/;
+export const inCast = text => { const words = text.toLowerCase().replace(/’/g, "'"); if (atNight.test(words)) return false; const found = words.match(wearing) ?? words.match(wearingElsewhere); return Boolean(found) && !denied.test(words.slice(0, found.index)) && !aboutOthers.test(words) && !longAgo.test(words) && !/\b(?:seit|ist|war) .{0,15}\b(?:ab|weg)\b|\b(?:sin|ya no|plus de|senza|kein\w*|geen|bez) /.test(words) && !/\b(?:cast|splint|boot|sling|crutches|plaster) (?:came |is |was |now )?off\b|\b(?:off|out of|no longer|last year|months? ago)\b/.test(words); };
 export function isSeriousInjury(text) {
   if (inCast(text) && !readCondition(text)) return true;
   const words = text.toLowerCase().replace(/’/g, "'");

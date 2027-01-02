@@ -9,7 +9,8 @@ import { dietTypes } from './allergies.mjs';
 import { adviceFirst, bodyIn, bodyTypes, bumpIn, canBeCleared, conditionOf, conditionTypes, illnessIn, isSeriousInjury, isUrgentNeck, holdsFood, inCast, passingIn, readCondition, stopsTraining, trainingCare, unfit, warningIn } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
 import { aboutOthers, focusArea, focusAreas, milestoneDates, needsCare, notMine, readPlan } from './goal.js';
-import { capIn, capNotes } from './weight-cap.mjs';
+import { capForAll, capIn, capNotes } from './weight-cap.mjs';
+import { doctorNotes, movesIn, restIn, timeIsUp } from './doctor-says.mjs';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, jointGroups, movementGroups as broadGroups, proteinTarget } from './planner.js';
 import { saveSore, soreMuscles, soreNote } from './soreness.mjs';
 import { followAge, validAge } from './ages.mjs';
@@ -347,6 +348,7 @@ export function coachingContext(state) {
   const care = trainingCare(state.limits);
   if (care.stopped.length) notices.push(waitForDoctor(care));
   if (state.limits.some(({ kind }) => kind === 'injury')) notices.push('Training is paused until you clearly ask to resume.');
+  notices.push(...doctorNotes(state.limits, dayKey(coachNow())));
   notices.push(...capNotes(state.limits, dayKey(coachNow()), (day, days) => dayFromNumber(dayNumber(day) + days)));
   if (care.tips.length) notices.push('Because of ' + care.names.join(' and ') + ': ' + care.tips.join(' '));
   if (phased && goal.phase < phased.length - 1 && !limits.foodHold && !hidesNumbers(state)) {
@@ -393,7 +395,7 @@ export function coachingContext(state) {
 }
 
 function addLimit(state, kind, text, blockedGroups = [], care = null, condition = null, area) {
-  const existing = state.limits.find(limit => limit.kind === kind && limit.text === text);
+  const existing = state.limits.find(limit => limit.kind === kind && limit.text === text && !(condition && limit.condition && limit.condition !== condition && (condition === 'told not to train' || limit.condition === 'told not to train')));
   if (existing) {
     existing.blockedGroups = [...new Set([...existing.blockedGroups, ...blockedGroups])];
     if (condition) existing.condition = condition;
@@ -419,6 +421,24 @@ export const soreFrom = (state, text, kind, area) => (state.log && !['health', '
 // Food stays at maintenance with these, whichever kind they were reported as.
 const aboutBaby = ['pregnancy', 'after birth', 'pregnancy loss', 'fertility treatment'];
 
+const raised = /\b(?:now|again|already|can lift|may lift|allow\w*|up to|from now|more)\b|\b(?:jetzt|wieder|ahora|ya|maintenant|adesso|ora|agora|nu|weer|teraz|już|ab|abhi)\b|अब/i;
+// The newest word from the doctor counts. An old one that stands for something else, such as a hernia, stays until it's cleared.
+function newerCap(state, text, ids) {
+  const now = capIn(text);
+  if (!capForAll(text)) return;
+  for (const limit of [...state.limits]) {
+    const before = ids.includes(limit.id) || limit.cleared || ['injury', 'underweight'].includes(limit.kind) ? null : capIn(limit.text);
+    if (!before || !capForAll(limit.text) || conditionOf(limit) !== 'other') continue;
+    if (convert(now.number, now.unit, 'kg') > convert(before.number, before.unit, 'kg') && !raised.test(text)) continue;
+    state.limits = state.limits.filter(({ id }) => id !== limit.id);
+    saveHealed(state, { since: limit.reportedOn, all: 'weights' });
+  }
+}
+
+// After an operation or a heart attack the wait was longer than the days since they said so here.
+const waitedSince = limit => (['recent surgery', 'heart attack or stroke', 'aneurysm', 'cancer treatment', 'blood clot'].includes(conditionOf(limit)) ? [limit.reportedOn, dayFromNumber(dayNumber(dayKey(coachNow())) - 42)].sort()[0] : limit.reportedOn);
+const trainedLately = state => Boolean(state.log?.workouts.some(({ day }) => dayNumber(dayKey(coachNow())) - dayNumber(day) <= 14));
+
 export function recordLimits(state, text, kind, blockedGroups = [], named = null, area) {
   // Signs that need a doctor count whatever they were reported as, unless it's already clear what they come from.
   const warning = (!named || ['other', 'warning sign'].includes(named)) && ['health', 'condition', 'injury'].includes(kind) && !blockedGroups.length && !readCondition(text) ? warningIn(text) : null;
@@ -430,21 +450,29 @@ export function recordLimits(state, text, kind, blockedGroups = [], named = null
   // A doctor's limit in a goal or a fact counts as much as one they report.
   const capped = kind !== 'injury' && Boolean(capIn(text)) && (Boolean(kind) || doctor.test(text.toLowerCase()));
   const condition = named && named !== 'other' ? named : readCondition(text, kind === 'condition') ?? (kind === 'health' && ['numbness or weakness', 'eating far too little'].includes(readCondition(text, true)) ? readCondition(text, true) : null) ?? (kind === 'condition' || capped ? 'other' : null);
-  const food = (kind === 'health' && condition !== 'trying for a baby' && !(capped && condition === 'other')) || care || aboutBaby.includes(condition) || holdsFood(condition);
+  const food = (kind === 'health' && condition !== 'trying for a baby' && !((capped || restIn(text)) && [null, 'other'].includes(condition))) || care || aboutBaby.includes(condition) || holdsFood(condition);
   const ids = [];
   // The pregnancy is over once the baby is there, or lost.
   if (['after birth', 'pregnancy loss'].includes(condition)) state.limits = state.limits.filter(limit => conditionOf(limit) !== 'pregnancy');
   // Nobody is still trying once they're pregnant.
   if (['pregnancy', 'after birth'].includes(condition)) state.limits = state.limits.filter(limit => conditionOf(limit) !== 'trying for a baby');
   // In a goal or a fact, “my knee hurts when I squat” says what to leave out too. Anything more than that comes in as an injury.
-  const spot = !kind && !blockedGroups.length && !condition && achesDoing.test(text) && /\b(?:when(?:ever)?|during|on|while)\b/i.test(text) && !happened.test(text.replace(achesDoing, '')) && !pastWords.test(text) ? groupsAround({ text }) : [];
+  // A neck that aches from the desk is a reason to ask and to leave a few things out, not to stop.
+  const mild = /\b(?:from (?:the |my |sitting|work)\w*|want to (?:fix|get rid|strengthen)|fix (?:it|that)|posture|stiff\w*|stronger|strengthen)\b/i.test(text) && !/\b(?:can't|cannot|severe\w*|numb\w*|tingl\w*|sudden\w*|since (?:the|my|a) (?:fall|accident|crash)|fell|sharp|unbearable|down my)\b/i.test(text);
+  const spot = !kind && !blockedGroups.length && !condition && achesDoing.test(text) && (mild || /\b(?:when(?:ever)?|during|on|while)\b/i.test(text)) && !happened.test(text.replace(achesDoing, '')) && !pastWords.test(text) ? groupsAround({ text }) : [];
   if (spot.length) ids.push(addLimit(state, 'movement', text, spot, null, null, area));
   else if (kind === 'injury' || (!around && injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups, null, null, area));
   else if (blockedGroups.length) ids.push(addLimit(state, 'movement', text, blockedGroups, null, null, area));
   if (food) ids.push(addLimit(state, 'health', text, [], care ?? (aboutBaby.includes(condition) || holdsFood(condition) ? 'medical' : null), condition));
-  else if (condition) ids.push(addLimit(state, 'condition', text, [], null, condition));
+  else if (condition && !(condition === 'other' && restIn(text))) ids.push(addLimit(state, 'condition', text, [], null, condition));
+  // “No training for six weeks” counts next to whatever it's for.
+  if (['health', 'condition', 'movement'].includes(kind) && restIn(text) && !state.limits.some(limit => ids.includes(limit.id) && (limit.kind === 'injury' || stopsTraining(limit)))) ids.push(addLimit(state, 'condition', text, [], null, 'told not to train'));
+  if (capped) newerCap(state, text, ids);
   // “My doctor cleared me after my heart attack” already has the answer in it.
-  for (const limit of state.limits) if (ids.includes(limit.id) && !limit.cleared && stopsTraining(limit) && clearedAlready(text)) limit.cleared = dayKey(coachNow());
+  for (const limit of state.limits) if (ids.includes(limit.id) && !limit.cleared && stopsTraining(limit) && clearedAlready(text)) {
+    limit.cleared = dayKey(coachNow());
+    if (!trainedLately(state)) saveHealed(state, { since: waitedSince(limit), all: 'everything' });
+  }
   if (kind === 'underweight' || underweightWords.test(text)) ids.push(addLimit(state, 'underweight', text));
   return ids;
 }
@@ -471,13 +499,17 @@ function strangeBody({ age, height, weight }, given) {
 
 // “Get rid of my knee pain” names a knee that hurts, so nothing loads it until they've said more.
 const joints = '(?:knees?|(?:lower |upper )?back|shoulders?|hips?|elbows?|wrists?|ankles?|neck|foot|feet|heels?|shins?|achilles)';
-const achingJoint = new RegExp('\\b' + joints + ' (?:pain|ache|aches|problems?|trouble|issues?)\\b|\\b(?:pain|ache) in (?:my |the |both )?(?:left |right )?' + joints + '\\b|\\bmy (?:left |right )?' + joints + ' (?:hurts?|aches?|(?:is|are) (?:always |so |really )?(?:sore|painful|killing me))\\b|\\b(?:bad|painful|aching) ' + joints + '\\b', 'i');
+const achingJoint = new RegExp('\\b' + joints + ' (?:pain|ache|aches|problems?|trouble|issues?)\\b|\\b(?:pain|ache) in (?:my |the |both )?(?:left |right )?' + joints + '\\b|\\bmy (?:left |right )?' + joints + ' (?:hurts?|aches?|(?:is|are) (?:always |so |really )?(?:sore|painful|killing me))\\b|\\b(?:bad|painful|aching) ' + joints + '\\b|\\bpain[- ]free (?:\\w+ )?' + joints + '\\b|\\b' + joints + '\\b[^.]{0,20}\\b(?:stops?|to stop|stopped|quits?) (?:hurting|aching)\\b|\\b' + joints + ' (?:is |are |feels? )?pain[- ]free\\b|\\b' + joints + '\\b[^.]{0,15}\\bwithout (?:any )?pain\\b', 'i');
+const onceHurt = /\b(?:recover\w*|rehab\w*|back|return\w*|again|after|since|following|from)\b[^.]{0,40}\b(?:surgery|operation|[apm]cl|menisc\w*|replacement|fracture|broken \w+|tear|torn \w+|injur\w*|slipped dis[ck]|hernia|dislocat\w*)\b/i;
 function achingGoal(state, text, goal) {
   const words = text.replace(/’/g, "'");
   const found = words.match(achingJoint);
+  // “Football again after my ACL” is a reason to ask, not to leave anything out.
+  if (!found && onceHurt.test(words) && !aboutOthers.test(words.toLowerCase()) && !restrictions(state).trainingPaused && !(goal && onceHurt.test(goal.text))) return { askFirst: 'The goal mentions an old injury or operation. Before the first session, ask when it was, whether a doctor or physio has cleared them for everything, and what still bothers them: pain, swelling, stiffness, giving way, or not trusting it. Report what’s still there with report_limit. Without a go-ahead for jumping, sprinting, or contact, start with strength and let a physio decide on the rest.' };
   if (!found || /\b(?:without|no|avoid\w*|prevent\w*|not get|stay free|never)\b[^.,;]{0,20}$/i.test(words.slice(0, found.index)) || pastWords.test(words) || /\b(?:gone|no longer|used to|healed|recovered)\b/i.test(words) || aboutOthers.test(words.toLowerCase()) || (goal && achingJoint.test(goal.text.replace(/’/g, "'")))) return null;
   const spot = groupsAround({ text: found[0] });
-  const open = spot.filter(group => !restrictions(state).blockedGroups.includes(group));
+  const mine = state.limits.find(limit => limit.kind === 'movement' && limit.text === text);
+  const open = spot.filter(group => mine?.blockedGroups.includes(group) || !restrictions(state).blockedGroups.includes(group));
   if (!open.length || restrictions(state).trainingPaused) return null;
   const id = addLimit(state, 'movement', text, spot);
   return { leftOut: { limitId: id, why: 'The goal says something hurts, so exercises that load it are left out for now.', next: 'Before the first session, ask since when, what brings it on, and whether anyone has looked at it. Pain at night or at rest, after a fall, with swelling, numbness, or that gets worse needs a doctor first. Strong muscles around a joint often help, so if some of these exercises feel fine, clear this with their words and report only what hurts.' } };
@@ -490,6 +522,7 @@ function saveGoal(state, { text, goalId, plan, alongside = false }) {
   if (goalId && !goal) throw new Error('That goal ID was never saved.');
   const words = text.trim();
   recordLimits(state, words);
+  // The same words can have been saved as what to leave out a line above.
   const aching = words === goal?.text ? null : achingGoal(state, words, goal);
   const entry = { text: words, plan: safePlan({ ...goal?.plan, ...plan }, restrictions(state), state.details) };
   // “Abs” is saved as core. That isn't a change they need to hear about.
@@ -607,7 +640,7 @@ const clearedAlready = text => doctor.test(text.toLowerCase()) && goAhead.test(t
 
 function requireClear(state, limit, text) {
   if (stopsTraining(limit)) {
-    if (typeof text === 'string' && clearedByDoctor(text)) return;
+    if (typeof text === 'string' && (clearedByDoctor(text) || (conditionOf(limit) === 'told not to train' && timeIsUp(limit, dayKey(coachNow())) && confirmsClear(text)))) return;
     throw new Error('Ask whether a doctor has cleared them to train, and quote their answer. Until then, training waits.');
   }
   if (!confirmsClear(text) && !(limit.kind === 'injury' && trainsAround(text))) throw new Error(limit.kind === 'injury'
@@ -715,6 +748,11 @@ export function changeCoaching(state, name, args) {
       if (kind === 'movement' && inCast(text)) return changeCoaching(state, name, { ...args, kind: 'injury' });
       // A limit in kilos isn't a movement to leave out. It's the most any exercise gets.
       if (['movement', 'health'].includes(kind) && !blockedGroups.length && !args.area && !exercise && capIn(text) && [null, 'other'].includes(readCondition(text, true) ?? null) && !needsCare(text)) return changeCoaching(state, name, { ...args, kind: 'condition' });
+      // “No squats” from a doctor is a movement to leave out, and “no lifting” is no training for now.
+      if (kind === 'movement' && !blockedGroups.length && !args.area && !exercise && restIn(text)) return changeCoaching(state, name, { ...args, kind: 'condition' });
+      const named = ['health', 'condition', 'movement'].includes(kind) && !args.condition && !blockedGroups.length && !args.area && !exercise && !restIn(text) ? movesIn(text, kind === 'movement') : [];
+      const without = [...new Set(named.flatMap(move => (groups.includes(move) ? [move, 'impact'] : groupsFor(move))))];
+      if (without.length && (kind === 'movement' || [null, 'other'].includes(readCondition(text, true) ?? null))) return { limitIds: recordLimits(state, text.trim(), 'movement', without), ...(kind === 'movement' ? {} : { savedAs: 'movement' }), next: 'This leaves out ' + named.map(move => (move === 'impact' ? 'running and jumping' : move === 'feet' ? 'what loads the foot' : move.toLowerCase())).join(' and ') + ' and what loads the same spots, until the doctor says it’s fine. Ask what it’s for and whether anything close to it is allowed, and say what’s left to train.' };
       // A sore elbow is enough to know what to leave out.
       const around = kind === 'movement' && !blockedGroups.length ? groupsAround({ area: args.area, text }) : blockedGroups;
       if (kind === 'movement' && !around.length) throw new Error('Nothing saved: it isn’t clear which exercises to leave out. Add the body area, or blockedGroups with one or more of ' + groups.join(', ') + '.');
@@ -757,6 +795,9 @@ export function changeCoaching(state, name, args) {
       const told = state.limits.filter(({ id, cleared }) => limitIds.includes(id) && cleared && cleared === dayKey(coachNow()) && clearedAlready(text));
       if (told.length) return { limitIds, next: 'A doctor already said yes, so training goes on, carefully: weights stay where they are for now. Ask if the doctor set any limits, such as a heart rate or a weight. ' + trainingCare(told).tips.join(' ') };
       const cap = capNotes(state.limits.filter(({ id }) => limitIds.includes(id)), dayKey(coachNow()), (day, days) => dayFromNumber(dayNumber(day) + days));
+      const stricter = cap.length && capIn(text) && capForAll(text) && state.limits.find(limit => !limitIds.includes(limit.id) && !limit.cleared && capForAll(limit.text) && capIn(limit.text) && convert(capIn(limit.text).number, capIn(limit.text).unit, 'kg') < convert(capIn(text).number, capIn(text).unit, 'kg'));
+      if (stricter) cap.push('But “' + stricter.text + '” still holds too, and it’s stricter, so the plan goes by that. Ask if the new one takes its place, and then clear the old one with their words.');
+      if (limitIds.some(id => state.limits.find(limit => limit.id === id)?.condition === 'told not to train')) cap.push('Training waits. Ask what it’s for, for how long, and what’s still allowed, such as walking. Ask again when the time is over.');
       const held = state.limits.find(limit => limitIds.includes(limit.id) && holdsFood(conditionOf(limit)));
       const next = [first, ...cap, held ? trainingCare([held]).tips.join(' ') : null].filter(Boolean).join(' ');
       return { limitIds, ...(next ? { next } : {}) };
@@ -766,19 +807,34 @@ export function changeCoaching(state, name, args) {
       const index = state.limits.findIndex(limit => limit.id === args.limitId);
       if (index === -1) return { cleared: false };
       requireClear(state, state.limits[index], args.text);
+      const today = dayKey(coachNow());
+      const cap = capIn(state.limits[index].text);
+      // “Up to 20 kg now” isn't the end of it, only the next step.
+      const step = cap && capIn(args.text);
+      if (step) {
+        const [{ text: before, reportedOn }] = state.limits.splice(index, 1);
+        saveHealed(state, { since: reportedOn, all: 'weights' });
+        return { cleared: true, limitIds: recordLimits(state, args.text.trim(), 'condition'), next: 'The new limit counts from now on, instead of “' + before + '”. Weights go up to it a step at a time.' };
+      }
+      if (cap && ['health', 'condition', 'movement'].includes(state.limits[index].kind)) saveHealed(state, capForAll(state.limits[index].text) ? { since: state.limits[index].reportedOn, all: 'weights' } : { since: state.limits[index].reportedOn, groups: state.limits[index].text.toLowerCase().match(/squat|dead ?lift|bench|press|row|curl|lunge/g)?.flatMap(groupsFor) ?? [] });
       if (stopsTraining(state.limits[index])) {
         // Cleared to train isn't the same as nothing to look out for.
-        state.limits[index].cleared = dayKey(coachNow());
-        return { cleared: true, stillCareful: args.limitId, next: 'They can train again, carefully. Weights stay where they are until they ask to clear this too.' };
+        saveHealed(state, { since: waitedSince(state.limits[index]), all: 'everything' });
+        if (conditionOf(state.limits[index]) === 'told not to train') {
+          state.limits.splice(index, 1);
+          return { cleared: true, next: 'They can train again. The first session is clearly lighter than before, and it goes up a step each time it feels fine the day after. Ask if the doctor set any limits.' };
+        }
+        state.limits[index].cleared = today;
+        return { cleared: true, stillCareful: args.limitId, next: 'They can train again, carefully, and clearly lighter than before. Weights stay there until they ask to clear this too.' };
       }
       if (canBeCleared(state.limits[index]) && [doctor, doctorElsewhere].some(pattern => pattern.test(args.text.toLowerCase()))) {
-        state.limits[index].cleared = dayKey(coachNow());
-        return { cleared: true, stillRemember: args.limitId, next: 'Weights can go up again. The advice for this condition stays.' };
+        state.limits[index].cleared = today;
+        return { cleared: true, stillRemember: args.limitId, next: (cap ? 'The first sessions start clearly lighter than before the limit, and go up a step at a time. ' : 'Weights can go up again. ') + 'The advice for this condition stays.' };
       }
       const [limit] = state.limits.splice(index, 1);
       const around = limit.kind === 'injury' && trainsAround(args.text);
       if (around && !limit.blockedGroups.length) limit.blockedGroups = groupsAround(limit);
-      if (!['injury', 'movement'].includes(limit.kind)) return { cleared: true };
+      if (!['injury', 'movement'].includes(limit.kind)) return { cleared: true, ...(cap ? { next: 'The first sessions start clearly lighter than before the limit, and go up a step each time it feels fine the day after.' } : {}) };
       if (limit.kind === 'movement' || !limit.blockedGroups.length) {
         const groups = limit.blockedGroups.length ? limit.blockedGroups : groupsAround(limit);
         saveHealed(state, { since: limit.reportedOn, groups });

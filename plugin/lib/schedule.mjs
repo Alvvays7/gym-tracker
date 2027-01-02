@@ -72,6 +72,26 @@ function classes(state) {
 
 // Pilates twice a week is the training of someone who does nothing else. Ten minutes of stretching isn't, and next to lifting it's extra.
 const fullClass = /\b(?:yoga|pilates|barre|tai chi|qi ?gong)\b/i;
+const danceClass = /\b(?:zumba|ballet|danc(?:e|ing)|aerobics)\b/i;
+const alsoLifts = /\b(?:gym|lift(?:s|ing)?|weights|weight training|strength|muscles?|barbells?|dumbbells?|bench|squats?|deadlifts?|pull[- ]?ups?|push[- ]?ups?|hypertrophy|bulk\w*|handstand|splits)\b/i;
+const besideIt = /\b(?:not|no|hate|don't like|instead of|rather than|quit|stop|besides|next to|alongside|on top of|as well as|for my|in addition to|injured (?:in|at|doing))(?: (?:my|the|doing|going to|weekly|daily|any))*\s*$/i;
+// Someone whose goal is Pilates wants their Pilates planned, and not bench presses on every day without a class.
+export function classGoal(state) {
+  const live = liveGoals(state).filter(({ plan }) => !plan.foodOnly);
+  if (!live.length || state.log.program.length) return null;
+  const found = live.map(({ text, plan }) => {
+    if (plan.cardio || plan.practice || plan.targetLift || plan.hyrox || plan.event || alsoLifts.test(text)) return null;
+    const said = text.match(fullClass) ?? text.match(danceClass);
+    return said && !besideIt.test(text.slice(0, said.index).replace(/’/g, "'")) ? said[0] : null;
+  });
+  if (found.includes(null)) return null;
+  // Once they lift as well, both are planned.
+  const last = state.log.workouts.at(-1)?.day;
+  if (state.log.workouts.some(workout => dayNumber(last) - dayNumber(workout.day) <= 14 && workout.exercises.some(isStrength) && !isSmall(state, workout))) return null;
+  const name = found[0].toLowerCase();
+  return /^danc/.test(name) ? 'Dancing' : name[0].toUpperCase() + name.slice(1);
+}
+
 function onlyClasses(state) {
   const { workouts } = state.log;
   const found = workouts.filter(({ exercises }) => exercises.length && exercises.every(({ name }) => gentleClass.test(name)) && exercises.some(({ name }) => fullClass.test(name))

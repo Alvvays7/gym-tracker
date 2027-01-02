@@ -361,8 +361,8 @@ function planCardio(state, name, { now = coachNow(), asked = {}, ...how } = {}) 
   const pain = state.log.pain.filter(({ day, exercise }) => exercise && exerciseKey(exercise) === key && day >= last.day && ago(day) <= 42).at(-1);
   if (pain) return result('down', best * 0.5, 'It hurt on ' + pain.day + ', so do about half, easy, and stop if it comes back.');
   const away = ago(last.day);
-  const healed = away < 28 ? backFrom(state, name, last.day, today) : null;
-  if (healed) return result('down', best * healed.factor * 0.6, 'The first time since the injury, so short and easy. If it feels fine the day after, the next one can be a little longer. If it hurts, stop and report it.', { afterInjury: true });
+  const healed = away < 28 ? backFrom(state, name, last.day, today, true) : null;
+  if (healed) return result('down', best * healed.factor * 0.6, 'The first time since ' + healed.what + ', so short and easy. If it feels fine the day after, the next one can be a little longer. If it hurts, stop and report it.', { afterInjury: true });
   // The long run was one day a week, so a usual one says more about where to start again.
   if (away >= 28 && cardioKind(name) === 'running' && byDistance) return result('down', Math.min(away >= 56 ? 5 : 8, usualBefore * (away >= 56 ? 0.4 : 0.5)), 'It’s been ' + Math.floor(away / 7) + ' weeks. The lungs come back fast, but tendons and shins need a few weeks, so start short and slow, with a day between runs for the first two weeks.');
   if (away >= 14 && !big) return result('down', best * (away >= 56 ? 0.4 : away >= 28 ? 0.6 : 0.8), 'It’s been ' + Math.floor(away / 7) + ' weeks. Start shorter and easy; it comes back quickly.');

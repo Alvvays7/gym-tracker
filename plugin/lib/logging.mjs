@@ -5,12 +5,13 @@ import { allergensIn, mealNames } from './allergies.mjs';
 import { breakOn, storedBreaks } from './breaks.mjs';
 import { cardioImprovements, oddDistance, quickest } from './cardio.mjs';
 import { coachingContext, coachProfile, painGroups, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom, storedInjuries } from './coaching.mjs';
-import { painInNote, signInNote } from './conditions.mjs';
+import { painInNote, seriousInNote, signInNote } from './conditions.mjs';
 import { saveSore, soreNote } from './soreness.mjs';
-import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
+import { createFood, foodTotals, impossible, mealTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { allowedMoves, cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
 import { believable, bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, isAssisted, localDate, weightTrend } from './progress.js';
 import { unlikely } from './first-weights.mjs';
+import { overAllowed } from './weight-cap.mjs';
 import { currentKit, storedEquipment } from './equipment.mjs';
 import { finishedProgram, programSummary, storedProgram } from './program.mjs';
 import { bodyAreas, choice, date, flag, integer, list, number, object, orNull, problem, string, text, tool } from './schema.mjs';
@@ -287,16 +288,17 @@ function logWorkout(state, args, now) {
   const checks = [...workoutChecks(entry, earlier, state.details), ...entry.exercises.flatMap(({ name }) => { const odd = !entry.sure && oddDistance(workouts, name, day); return odd ? [name + ' is ' + odd.km + ' km, about ' + odd.times + ' times their longest lately. ' + askFirst + ' is the distance right? A missing point makes 5.5 into 55. Until then the plan doesn’t go by it. If it’s right, correct this workout with just sure.'] : []; })];
   const doubted = line => entry.exercises.some(({ name }) => line.startsWith(name) && checks.some(check => check.startsWith(name) && check.includes(askFirst)));
   // Fainting tucked away in a note matters more than the weights.
-  const sign = entry.note && !pain && !limits.trainingPaused && dayNumber(dayKey(now)) - dayNumber(day) <= 3 ? signInNote(entry.note) : null;
+  const serious = entry.note && dayNumber(dayKey(now)) - dayNumber(day) <= 14 ? seriousInNote(entry.note) : null;
+  const sign = entry.note && !serious?.first && !pain && !limits.trainingPaused && dayNumber(dayKey(now)) - dayNumber(day) <= 3 ? signInNote(entry.note) : null;
   const signed = sign && 'The note says “' + entry.note + '”. Talk about that before the workout. ' + sign + ' If it did happen, save it with report_limit, kind condition, in their words.';
   const aching = !sign && entry.note && !pain && !limits.trainingPaused && dayNumber(dayKey(now)) - dayNumber(day) <= 3 && painInNote(entry.note);
   const avoided = allowedMoves(entry.exercises, limits.blockedGroups).removed.map(({ name }) => name);
   const records = bests.filter(line => !doubted(line));
   return {
     saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)].filter(line => !doubted(line)), ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
-    ...(signed ? { first: signed } : {}),
-    ...(aching ? { askAbout: 'The note says “' + entry.note + '”. Ask which exercise brought it on and how bad it was. If it hurt during the workout, correct this workout with pain, so the next session goes by it. If it’s sharp, swollen, or still there tomorrow, leave it out with report_limit.' } : {}),
-    check: [...asBody, ...checks, ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
+    ...(serious?.first ? { first: serious.first } : signed ? { first: signed } : {}),
+    ...(serious?.ask && !aching ? { askAbout: serious.ask } : aching ? { askAbout: 'The note says “' + entry.note + '”. Ask which exercise brought it on and how bad it was. If it hurt during the workout, correct this workout with pain, so the next session goes by it. If it’s sharp, swollen, or still there tomorrow, leave it out with report_limit.' } : {}),
+    check: [...entry.exercises.flatMap(exercise => overAllowed(state.limits.filter(({ reportedOn }) => !(day < reportedOn)), exercise) ?? []), ...asBody, ...checks, ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}), ...(silent(entry, past, now) ? { ask: 'Nobody knows how hard these were. Ask how many more reps they had in their main lifts, and save it as repsLeft by correcting this workout with its workoutId. With plenty left, the weights go up much faster.' } : {}),
   };
 }
@@ -354,9 +356,12 @@ function logMeal(state, args, now) {
   }
   if (args.items || source?.items) {
     entry.items = plainFoods(foods);
-    Object.assign(entry, foodTotals(foods));
+    // An ingredient list added to a plain meal doesn't take its numbers away.
+    const own = source ? (source.partial ? { ...source, calories: null } : source) : { ...(saved && !saved.items ? pick(saved, mealFields) : {}), ...args };
+    const { totals, whole } = mealTotals(foods, own, source ? portion : 1);
+    Object.assign(entry, totals);
     delete entry.partial;
-    if (entry.calories !== null && entry.items.some(item => item.calories === null)) entry.partial = true;
+    if (entry.calories !== null && !whole) entry.partial = true;
   } else if (saved?.items && nutrients.some(key => Object.hasOwn(args, key))) {
     // New totals no longer match the old food list.
     delete entry.items;
@@ -374,12 +379,10 @@ function logMeal(state, args, now) {
   if (hidesNumbers(state)) {
     return { saved: true, mealId: entry.id, meal: { id: entry.id, day: entry.day, label: entry.label }, check: danger, notices: [...coachingContext(state).notices, hidden] };
   }
-  const { calories, protein, carbs, fat } = entry;
-  const fromMacros = [protein, carbs, fat].includes(null) ? null : 4 * protein + 4 * carbs + 9 * fat;
+  const { calories, protein } = entry;
   const check = [
     ...danger,
-    calories !== null && fromMacros !== null && Math.abs(fromMacros - calories) > Math.max(60, calories * 0.25)
-      && 'The protein, carbs, and fat add up to about ' + Math.round(fromMacros) + ' kcal, not ' + calories + '. Check them unless it has alcohol or a lot of fibre.',
+    ...impossible(entry),
     (calories > 3000 || entry.items?.some(item => item.calories > 2000)) && 'That’s a lot for one meal. Check the numbers and the amounts, in case of a typo or a whole pack.',
     protein > 200 && 'More than 200 g of protein in one meal is unusual. Check it.',
     calories === null && countsFood(state) && 'No calories are saved for this meal, so the day’s total is incomplete.',

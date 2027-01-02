@@ -13,7 +13,7 @@ import { countsFood } from './food-guide.mjs';
 import { timedProgress } from './timed.mjs';
 import { resultChanges } from './results.mjs';
 import { calorieTarget, dayKey, exerciseKey, proteinTarget } from './planner.js';
-import { believable, between, calorieAverage, calorieDays, convert, dayFromNumber, dayNumber, isAssisted, strengthHistory, weightTrend } from './progress.js';
+import { believable, between, bodyShare, calorieAverage, calorieDays, convert, dayFromNumber, dayNumber, isAssisted, strengthHistory, weightTrend } from './progress.js';
 import { integer, object, problem, text, tool } from './schema.mjs';
 
 export const progressTools = [
@@ -25,7 +25,10 @@ progressTools[0].annotations.readOnlyHint = true;
 const one = value => Math.round(value * 10) / 10;
 const setOn = ({ day, set }) => ({ day, set: describeSet({ weight: set.weight, reps: set.reps }, set.unit) });
 
-function thenAndNow({ name, unit, points }) {
+// Their own body is most of the work in these, so going from 4 to 14 kg in the hands isn't three times as strong.
+const bodyPart = name => bodyShare(name) || (/\bleg (?:press|curl|extension)|\bmachine\b|\bseated\b/i.test(name) ? 0 : /\b(?:split squats?|lunges?|step[- ]?ups?|pistols?|calf|goblet|single[- ]leg|one[- ]leg|back extensions?|glute bridges?|cossack|sit[- ]?ups?)\b/i.test(name) ? 0.75 : 0);
+
+function thenAndNow({ name, unit, points }, bodyKg) {
   const first = points[0];
   const now = points.at(-1);
   const best = points.reduce((top, point) => (point.value > top.value ? point : top));
@@ -34,10 +37,14 @@ function thenAndNow({ name, unit, points }) {
     return { exercise: name, sessions: points.length, from: setOn(first), now: setOn(now), trend: less ? (less > 0 ? 'up' : 'down') : 'steady', change: less ? Math.abs(less) + ' ' + now.set.unit + (less > 0 ? ' less help' : ' more help') : 'same help' };
   }
   const change = now.value - first.value;
+  const own = unit === 'reps' ? 0 : convert((bodyKg ?? 0) * bodyPart(name), 'kg', unit);
+  // Without a body weight, or from a very small start, a percentage says something silly.
+  const silly = unit !== 'reps' && ((bodyPart(name) && !own) || change > first.value + own);
+  const heavier = one(convert(now.set.weight, now.set.unit, unit) - convert(first.set.weight, first.set.unit, unit));
   return {
     exercise: name, sessions: points.length, from: setOn(first), now: setOn(now), ...(best !== now && best !== first ? { best: setOn(best) } : {}),
     trend: Math.abs(change) < first.value * 0.01 ? 'steady' : change > 0 ? 'up' : 'down',
-    change: unit === 'reps' ? change + ' reps' : Math.abs(one(change / first.value * 100)) + '% ' + (change < 0 ? 'weaker' : 'stronger') + ' by estimate',
+    change: unit === 'reps' ? change + ' reps' : silly && heavier ? Math.abs(heavier) + ' ' + unit + (heavier > 0 ? ' heavier' : ' lighter') : Math.abs(one(change / (first.value + own) * 100)) + '% ' + (change < 0 ? 'weaker' : 'stronger') + ' by estimate',
   };
 }
 
@@ -59,7 +66,7 @@ export function getProgress(state, args, now = coachNow()) {
     const [cardio] = lift ? [] : cardioProgress(state, normal, exercise);
     if (cardio) return { weeks, ...cardio };
     if (!lift) return { exercise, weeks, sessions: 0, missing: ['No normal sessions of this exercise in the last ' + weeks + ' weeks.'] };
-    return { weeks, ...thenAndNow(lift), history: lift.points.slice(-30).map(setOn) };
+    return { weeks, ...thenAndNow(lift, state.details.weight), history: lift.points.slice(-30).map(setOn) };
   }
 
   const profile = coachProfile(state);
@@ -69,7 +76,7 @@ export function getProgress(state, args, now = coachNow()) {
   const firstDay = [trained[0], ...meals.filter(inRange).slice(0, 1).map(({ day }) => day)].filter(Boolean).sort()[0];
   const span = trained.length ? Math.max(1, (dayNumber(today) - dayNumber(trained[0]) + 1) / 7) : 0;
   const cardio = cardioProgress(state, normal);
-  const compared = lifts.filter(({ points }) => points.length > 1).map(thenAndNow);
+  const compared = lifts.filter(({ points }) => points.length > 1).map(lift => thenAndNow(lift, state.details.weight));
 
   const trend = quiet ? [] : between(weightTrend(weights, weights.at(-1)?.unit), start, today);
   const [from, to] = [trend[0], trend.at(-1)];
