@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { dietTypes } from './allergies.mjs';
 import { adviceFirst, bodyIn, bodyTypes, bumpIn, canBeCleared, conditionOf, conditionTypes, illnessIn, isSeriousInjury, isUrgentNeck, passingIn, readCondition, stopsTraining, trainingCare, unfit, warningIn } from './conditions.mjs';
 import { cardioBurn } from './burn.mjs';
-import { focusArea, focusAreas, milestoneDates, needsCare, readPlan } from './goal.js';
+import { aboutOthers, focusArea, focusAreas, milestoneDates, needsCare, readPlan } from './goal.js';
 import { allowedMoves, calorieTarget, whyNoTarget, dayKey, exerciseKey, isUnderweight, jointGroups, movementGroups as broadGroups, proteinTarget } from './planner.js';
 import { saveSore, soreMuscles, soreNote } from './soreness.mjs';
 import { followAge, validAge } from './ages.mjs';
@@ -84,7 +84,7 @@ const planFields = {
 };
 
 export const coachingTools = [
-  tool('save_details', 'Save details the user gave. Height is in cm, weight is in kg, and workoutDays is weekly gym or goal sessions, without sports. Saving a list or dailyTargets replaces it.', object({ ...detailFields, ...listFields, ...extraFields, dailyTargets })),
+  tool('save_details', 'Save details the user gave. Height is in cm, weight is in kg, and workoutDays is weekly gym or goal sessions, without sports. Saving a list or dailyTargets replaces it.', object({ ...detailFields, ...listFields, ...extraFields, dailyTargets, sure: { ...flag, description: 'Only after a check, when they confirm that an unusual age, height, or weight is right.' } })),
   tool('save_goal', 'After the user approves the goal and plan, save their own words in text. Supply goalId to revise an existing goal. Set alongside when they want this next to their current goal; otherwise a new goal replaces it.',
     object({ text: string, goalId: string, plan: object(planFields), alongside: flag }, ['text', 'plan'])),
   tool('set_active_goals', 'Choose which saved goals count now, up to three, after the user agrees. The first one leads: it sets food, sets, and reps. The others add their focus, cardio, habits, and milestones. Goals left out are kept, but paused.',
@@ -403,6 +403,9 @@ function addLimit(state, kind, text, blockedGroups = [], care = null, condition 
 }
 
 const injuryWords = /\bi (?:just |recently )?(?:hurt|injured|sprained|strained|tore|broke|fractured|pulled) my\b(?! (?:\w+ )?(?:streak|diet|fast|habits?|routine|rules?|promise|plan|phone|watch|scales?|glasses|bike|car|laptop|record|pb|pr|best|feelings)\b)|\bmy [\w -]{1,40} (?:hurts|is injured|is in pain)\b|\bi (?:have|got|suffered) (?:an? |a \w+ )?(?:injury|sprain|fracture|tear)\b/i;
+// “My elbow hurts when I curl”, saved as something to train around, is exactly that. Something that was hurt or torn still pauses.
+const achesDoing = /\bmy [\w -]{1,40} (?:hurts|is in pain)\b/i;
+const happened = /\b(?:hurt|injured|sprained|strained|tore|torn|broke|broken|fractured|pulled|popped|injury|sprain|fracture|tear|swollen|swelling)\b/i;
 const underweightWords = /\bi(?:['’]m| am) (?:currently |still |clinically )?underweight\b/i;
 
 // "I tore my ACL in 2015" is history. The AI can still report it if it matters now.
@@ -421,12 +424,18 @@ export function recordLimits(state, text, kind, blockedGroups = [], named = null
   const sore = soreFrom(state, text, kind, area);
   if (sore) { saveSore(state, sore, dayKey(coachNow()), randomUUID()); return []; }
   const care = needsCare(text);
+  const around = kind === 'movement' && blockedGroups.length && achesDoing.test(text) && !happened.test(text);
   const condition = named && named !== 'other' ? named : readCondition(text, kind === 'condition') ?? (kind === 'health' && readCondition(text, true) === 'numbness or weakness' ? 'numbness or weakness' : null) ?? (kind === 'condition' ? 'other' : null);
   const food = (kind === 'health' && condition !== 'trying for a baby') || care || aboutBaby.includes(condition);
   const ids = [];
   // The pregnancy is over once the baby is there, or lost.
   if (['after birth', 'pregnancy loss'].includes(condition)) state.limits = state.limits.filter(limit => conditionOf(limit) !== 'pregnancy');
-  if (kind === 'injury' || (injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups, null, null, area));
+  // Nobody is still trying once they're pregnant.
+  if (['pregnancy', 'after birth'].includes(condition)) state.limits = state.limits.filter(limit => conditionOf(limit) !== 'trying for a baby');
+  // In a goal or a fact, “my knee hurts when I squat” says what to leave out too. Anything more than that comes in as an injury.
+  const spot = !kind && !blockedGroups.length && !condition && achesDoing.test(text) && /\b(?:when(?:ever)?|during|on|while)\b/i.test(text) && !happened.test(text.replace(achesDoing, '')) && !pastWords.test(text) ? groupsAround({ text }) : [];
+  if (spot.length) ids.push(addLimit(state, 'movement', text, spot, null, null, area));
+  else if (kind === 'injury' || (!around && injuryWords.test(text) && !pastWords.test(text))) ids.push(addLimit(state, 'injury', text, blockedGroups, null, null, area));
   else if (blockedGroups.length) ids.push(addLimit(state, 'movement', text, blockedGroups, null, null, area));
   if (food) ids.push(addLimit(state, 'health', text, [], care ?? (aboutBaby.includes(condition) ? 'medical' : null), condition));
   else if (condition) ids.push(addLimit(state, 'condition', text, [], null, condition));
@@ -438,6 +447,20 @@ export function recordLimits(state, text, kind, blockedGroups = [], named = null
 function adjustments(asked, saved) {
   return Object.keys(asked).filter(key => key !== 'reason' && !isDeepStrictEqual(asked[key] ?? null, saved[key] ?? null))
     .map(key => ({ field: key, asked: asked[key], saved: saved[key] ?? null }));
+}
+
+// Inches typed as centimetres, or pounds as kilos, would make every target wrong.
+function strangeBody({ age, height, weight }, given) {
+  const grown = !(age < 14);
+  const inches = value => Math.round(value * 2.54) + ' cm';
+  if (given.age < 8) return given.age + ' years old can’t be right for someone using this.';
+  if (given.height && grown && (height < 130 || height > 220)) return height + ' cm is very unusual.' + (height >= 48 && height <= 84 ? ' Is it ' + height + ' inches, which is ' + inches(height) + '?' : height < 48 ? ' Is a digit missing, or was it feet?' : ' Is it a typo?');
+  if (given.weight && grown && weight < 30) return weight + ' kg is very unusual for an adult. Is a digit missing?' + (weight >= 7 && weight <= 25 ? ' Or is it stone, which is ' + Math.round(weight * 6.35) + ' kg?' : '');
+  if ((given.weight || given.height) && grown && height && weight) {
+    const share = weight / (height / 100) ** 2;
+    if (share < 12) return weight + ' kg at ' + height + ' cm doesn’t fit together. Is one of them a typo?';
+  }
+  return null;
 }
 
 function saveGoal(state, { text, goalId, plan, alongside = false }) {
@@ -594,8 +617,13 @@ const invalidArguments = () => new Error('Unknown tool or invalid tool arguments
 export function changeCoaching(state, name, args) {
   switch (name) {
     case 'save_details': {
+      const { sure, ...given } = args;
+      args = given;
+      if (sure !== undefined && typeof sure !== 'boolean') throw invalidArguments();
       if (!Object.keys(args).length || args.ageOn || !validDetails(args)) throw invalidArguments();
       if (args.birthday && !validAge(args.birthday, dayKey(coachNow()))) throw new Error('That date of birth can’t be right. Ask again.');
+      const strange = sure ? null : strangeBody({ ...state.details, ...args }, args);
+      if (strange) throw new Error('Nothing was saved. ' + strange + ' Ask kindly, without judging, and send it again. If it’s right, add sure.');
       if (args.fasting && Object.keys(args.fasting).length && hidesNumbers(state)) throw new Error('With an eating disorder, don’t plan fasting. Say kindly that their care team, and for a religious fast their religious leader too, should decide this with them.');
       checkTargets({ ...state.details, ...args });
       if (args.foodTargets && !isDeepStrictEqual(args.foodTargets, state.details.foodTargets ?? {})) for (const goal of liveGoals(state)) goal.foodSince = dayKey(coachNow());
@@ -612,8 +640,11 @@ export function changeCoaching(state, name, args) {
       if (args.trainingDays?.length && !args.workoutDays) state.details.workoutDays = Math.max(1, gymDays(state.details).length);
       for (const key of Object.keys(listFields)) if (state.details[key]?.length === 0) delete state.details[key];
       if (state.details.dailyTargets && !Object.keys(state.details.dailyTargets).length) delete state.details.dailyTargets;
+      // Many people weigh this much, so it's saved. But 180 pounds typed as kilos looks the same.
+      const { height, weight } = state.details;
+      const pounds = !sure && (args.weight || args.height) && height && weight / (height / 100) ** 2 > 50 && weight * 0.4536 / (height / 100) ** 2 < 32 ? ['If they gave the weight without saying kilos, ask whether it’s pounds: ' + weight + ' lb is ' + Math.round(weight * 0.4536) + ' kg. If they said kilos, it’s right, so don’t ask and don’t comment on it.'] : [];
       const odd = (args.knownLifts ?? []).filter(({ exercise, weight, unit, reps = 1 }) => unlikely(exercise, convert(weight, unit, 'kg') * (1 + (reps > 1 ? reps : 0) / 30), state.details));
-      return { saved: true, ...(odd.length ? { check: odd.map(({ exercise, weight, unit }) => exercise + ' at ' + weight + ' ' + unit + ' is more than nearly anyone lifts. Ask if that’s right.') } : {}) };
+      return { saved: true, ...(odd.length || pounds.length ? { check: [...pounds, ...odd.map(({ exercise, weight, unit }) => exercise + ' at ' + weight + ' ' + unit + ' is more than nearly anyone lifts. Ask if that’s right.')] } : {}) };
     }
     case 'save_goal':
       if (!only(args, ['text', 'plan', 'goalId', 'alongside']) || !['undefined', 'boolean'].includes(typeof args.alongside) || !nonempty(args.text) || !record(args.plan) ||
@@ -650,6 +681,10 @@ export function changeCoaching(state, name, args) {
       if (!only(args, ['kind', 'text', 'blockedGroups', 'area', 'exercise', 'condition']) || (args.condition !== undefined && (!conditionTypes.includes(args.condition) || !['health', 'condition'].includes(kind))) ||
           ['area', 'exercise'].some(key => Object.hasOwn(args, key) && !nonempty(args[key])) || !limitTypes.includes(kind) ||
           !nonempty(text) || !validGroups(blockedGroups)) throw invalidArguments();
+      // A father's heart attack says nothing about what they can train. Their own birth, or a sentence that is also about them, still counts.
+      if (['health', 'condition'].includes(kind) && aboutOthers.test(text.toLowerCase()) && !/\b(?:i|i['’](?:m|ve)|me|myself|born|birth|breast\s?-?feed\w*)\b/i.test(text)) {
+        return { limitIds: [], notSaved: 'This is about someone else, so nothing changes in their own training or food, and nothing is saved.', next: /\b(?:heart|stroke|cardiac|died|dead|sudden\w*)\b/i.test(text) ? 'Say something kind first. Heart trouble in the family, above all before 55 in a man or 65 in a woman, is worth telling their own doctor, once. Ask if they ever had chest pain, fainting, or odd breathlessness themselves. If not, training is one of the best things they can do about it.' : 'Say something kind, and ask if it changes their time or energy. If it is about them too, report it again in their own words.' };
+      }
       // A sore elbow is enough to know what to leave out.
       const around = kind === 'movement' && !blockedGroups.length ? groupsAround({ area: args.area, text }) : blockedGroups;
       if (kind === 'movement' && !around.length) throw new Error('Nothing saved: it isn’t clear which exercises to leave out. Add the body area, or blockedGroups with one or more of ' + groups.join(', ') + '.');

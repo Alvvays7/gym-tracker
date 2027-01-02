@@ -12,7 +12,7 @@ const legs = name => areaOf(name).some(area => /legs/.test(area)) || /\b(?:calf|
 const back = name => !legs(name) && (areaOf(name).includes('back') || /\bface pulls?\b|\brear delts?\b|\breverse fl|\bshrugs?\b|\bsupermans?\b|\bsnow angels?\b/i.test(name));
 const chest = name => !legs(name) && !back(name) && areaOf(name).includes('chest') && !/\bpike\b/i.test(name);
 const triceps = name => /\btriceps?\b|\bpush ?-?downs?\b|\bskull ?crushers?\b|\bkickbacks?\b/i.test(name);
-const biceps = name => !legs(name) && /\bcurls?\b/i.test(name);
+const biceps = name => !legs(name) && !/\bneck\b/i.test(name) && /\bcurls?\b/i.test(name);
 const shoulders = name => !legs(name) && !back(name) && !chest(name) && /\braises?\b|\b(?:overhead|shoulder|military|arnold|push|kettlebell) press\b|\bpike\b|\bshoulder taps?\b/i.test(name);
 const push = name => chest(name) || shoulders(name) || (!legs(name) && triceps(name));
 const pull = name => back(name) || biceps(name);

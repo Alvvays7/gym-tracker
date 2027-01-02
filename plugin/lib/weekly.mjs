@@ -15,6 +15,7 @@ import { getForecast } from './forecast.mjs';
 import { repSets } from './logging.mjs';
 import { measurementChanges } from './measurements.mjs';
 import { cycleToday, sameTimeLastCycle } from './periods.mjs';
+import { comesDown, hardInARow } from './hard-weeks.mjs';
 import { realNeeds } from './real-needs.mjs';
 import { calorieTarget, dayKey } from './planner.js';
 import { believable, calorieDays, convert, dayFromNumber, dayNumber, weekdayOf } from './progress.js';
@@ -65,6 +66,8 @@ function weekendFood(meals, profile, { rate, target, halfLogged }, today) {
   // One party isn't a habit.
   if (!most || most.more < Math.max(350, target * 0.15) || most.rest > target * 1.05 || mean(days) < target * 1.03 || most.on.filter(({ calories }) => calories > target * 1.1).length < most.on.length * 0.6) return null;
   const round = value => Math.round(value / 50) * 50;
+  // Hardly eating all week is what makes the weekend so big.
+  if (most.rest < target * 0.8) return 'The food swings a lot: about ' + round(most.rest) + ' kcal on most days, far under the target of ' + target + ', and about ' + round(most.high) + ' on ' + most.names.join('s and ') + 's. Eating that little is what makes the big days come, so the first change is eating more on the other days, up to the target, with a proper breakfast or lunch and enough protein. The weekend usually gets smaller by itself then. No blame, no skipped meals, and no extra training to make up for it. Ask kindly how the big days feel. If it’s eating without being able to stop, or they’re afraid of food or make themselves sick, report it with report_limit and leave all numbers alone.';
   return 'Most days fit the food target, at about ' + round(most.rest) + ' kcal. ' + most.names.join('s and ') + 's come to about ' + round(most.high) + ', and that takes back much of what the other days save. Nothing is wrong with the other days, so don’t make them stricter without asking. Let them pick: plan the one meal or evening that matters most and keep the rest of those days normal, watch the drinks and snacks, or eat about ' + Math.min(200, round((mean(days) - target) * 7 / 5)) + ' kcal less on the other five and keep the weekends freer. No blame, and no skipped meals to make up for it.';
 }
 
@@ -211,6 +214,7 @@ function reviewed(state, feeling, now) {
     goalProgress: { goal: profile.goal, habitsByDay, milestones: ticks.filter(({ kind }) => kind === 'milestone').map(({ label }) => label) },
   }, now);
   const today = dayNumber(dayKey(now));
+  const hardWeeks = feeling === 'hard' && !foodOnly(state) && !practiceOnly(state) ? hardInARow(log.checkIns, dayKey(now)) + 1 : 0;
   const idle = idleWeeks(state, log, today);
   if (idle) {
     // Someone who never got going needs a smaller plan as much as someone who stopped.
@@ -274,12 +278,18 @@ function reviewed(state, feeling, now) {
   // Two quiet weeks on the scale with meals missing says more about the missing days than about the target.
   const dateGone = datePassed(liveGoals(state).slice(0, 1), now).length > 0;
   const gaps = profile.notCounting ? null : unloggedFood(log.meals, today);
-  const needs = quiet || gaps || leaving ? null : realNeeds(state, profile, now);
+  const learned = quiet || gaps || leaving ? null : realNeeds(state, profile, now);
+  // While water hides what the diet does, a lower target would be a guess.
+  const needs = learned && (water || step) && !learned.doubtful && (learned.targetThen ?? learned.calories) < (learned.targetNow ?? learned.estimate) ? null : learned;
   // Planned time off isn't a sign that the plan is too much or too little, and a shrinking waist means the food already works.
   const suggested = (profile.plan ? suggestChanges(profile, review, feeling) : []).filter(({ key, from, to }) => !(key === 'workoutDays' && to > gymDays(state.details).length) && !((practiceOnly(state) || foodOnly(state)) && ['workoutDays', 'sets', 'rest'].includes(key))
     && !(gaps && ['calories', 'calorieOverride'].includes(key) && to < from)
     // Without a workout there's nothing that felt too hard or too easy.
     && !(idle && ['sets', 'rest'].includes(key))
+    // Two short sessions are already the small version.
+    && !(idle && key === 'workoutDays' && from <= 2)
+    // Then it's the weights that come down, and longer breaks can wait.
+    && !(comesDown(hardWeeks) && key === 'rest')
     && !(rested.length && ['workoutDays', 'sets'].includes(key)) && !((shrinking || water || step || profile.goalWeight || dateGone) && ['calories', 'calorieOverride'].includes(key) && to < from)
     && !((leaving || weekend) && ['calories', 'calorieOverride'].includes(key))
     && !(['calories', 'calorieOverride'].includes(key) && nearDietBreak(state, dayKey(now)))
@@ -312,6 +322,7 @@ function reviewed(state, feeling, now) {
     review.missing.push(gaps === 'weekends' ? 'Their weight holds steady, and no full weekend day is logged in the last two weeks. Weekends are where most of it usually is, so ask kindly what they looked like, and log the next two weekends before changing the target. Don’t suggest eating less yet.'
       : 'Their weight holds steady, but ' + gaps + ' of the last 14 days have no full food log, so nobody knows whether the target works. Ask what those days looked like, and log them for two weeks before changing the target. Don’t suggest eating less yet.');
   }
+  if (hardWeeks >= 3 && !idle) review.missing.push(hardWeeks + ' check-ins in a row were too hard. By now it’s rarely the sets or the breaks. Ask about sleep, stress, work, and how much they eat, above all on a diet, and offer an easy week or one training day fewer. Tired for weeks without a reason is one for a doctor, who can check things such as iron and thyroid.');
   if (foodOnly(state)) review.facts = review.facts.filter(fact => !/^You trained/.test(fact));
   if (profile.prescribed && !leaving && Math.abs(review.rate ?? 0) > 1) review.facts.push('Their weight is changing by more than 1% a week. Their food numbers come from a professional, so ask them to say so there soon.');
   const least = calorieTarget(profile)?.lowest;
@@ -327,7 +338,7 @@ function reviewed(state, feeling, now) {
   if (!quiet && !log.periods.length && state.details.sex === 'female' && state.details.age >= 14 && state.details.age <= 52 && !state.limits.length && suggested.some(({ key }) => ['calories', 'calorieOverride'].includes(key))) {
     review.missing.push('Before changing food: if they get periods, the water around one can look just like this. Ask once, kindly, whether one is close or just started. If they want it counted, save the first day with log_day.');
   }
-  return { profile, checkIns, review, suggested, needs, idle };
+  return { profile, checkIns, review, suggested, needs, idle, lighter: comesDown(hardWeeks) && !idle && log.workouts.length > 0 };
 }
 
 function checked(name, args) {
@@ -349,7 +360,7 @@ export function checkInStatus(state, now = coachNow()) {
 export function getReview(state, args, now = coachNow()) {
   checked('review_week', args);
   const { limits, notices } = coachingContext(state);
-  const { review, suggested, needs, idle } = reviewed(state, args.feeling, now);
+  const { review, suggested, needs, idle, lighter } = reviewed(state, args.feeling, now);
   const stuck = stuckLifts(state, now);
   const due = limits.trainingPaused || practiceOnly(state) || foodOnly(state) ? null : easyWeekDue(state, stuck.length, now, args.feeling);
   const bulk = bulkCheck(state, now);
@@ -363,6 +374,7 @@ export function getReview(state, args, now = coachNow()) {
     ...(!foodOnly(state) && !practiceOnly(state) && setsPerMuscle(state, now) ? { setsPerMuscle: setsPerMuscle(state, now) } : {}),
     ...(bulk ? { bulkCheck: bulk } : {}), ...(due ? { easyWeekDue: due } : {}), ...(dietBreak ? { dietBreakDue: dietBreak } : {}), neglected: foodOnly(state) ? [] : neglectedAreas(state, limits.blockedGroups, now), measurements: measurementChanges(state, dayFromNumber(dayNumber(dayKey(now)) - 42)),
     ...(needs ? { realNeeds: needs.doubtful ? { why: needs.why } : { theyUse: needs.calories, estimate: needs.estimate, ...(needs.targetThen ? { targetNow: needs.targetNow, targetThen: needs.targetThen } : {}), why: needs.why, how: needs.targetThen ? 'Offer to go by this. On a yes, pass useRealNeeds true to finish_check_in.' : 'They follow their own number, so this is only good to know.' } } : {}),
+    ...(lighter ? { lighterWeights: 'The last check-in was too hard too. So once this one is saved, every weight starts about 10% lighter and builds back up by itself. Say so, and that it’s how people get stronger and not a step back.' } : {}),
     suggested: suggested.map(({ key, from, to, label, why }) => ({ key, from, to, label, why })),
     notices: [...notices, ...painNotices(args), ...(args.feeling || idle ? [] : [foodOnly(state) ? 'Ask how the week of eating felt before suggesting changes: too easy, about right, or too hard.' : 'Ask how training felt before suggesting changes: too easy, about right, too hard, or something hurt.'])],
   };
@@ -373,7 +385,7 @@ export function saveCheckIn(state, args, now = coachNow()) {
   const goal = state.goals.find(({ id }) => id === state.activeGoalId);
   if (!goal) throw new Error('There’s no goal yet, so there’s nothing to check in on.');
   const { feeling, note, changes: asked = [], useRealNeeds } = args;
-  const { profile, review, suggested, needs } = reviewed(state, feeling, now);
+  const { profile, review, suggested, needs, lighter } = reviewed(state, feeling, now);
   // The shared rules can add a protective food change. Here the person has already decided, so only what they chose counts.
   const allowed = readChanges(asked, profile, { review, suggested, feeling }).filter(({ key }) => asked.some(change => change.key === key));
   if (useRealNeeds && !(needs?.share)) throw new Error('There’s no realNeeds to go by right now. It takes about four weeks of full food days and regular weigh-ins.');
@@ -397,7 +409,7 @@ export function saveCheckIn(state, args, now = coachNow()) {
 
   const today = dayKey(now);
   const earlier = state.log.checkIns.find(({ day }) => day === today);
-  const labels = [...allowed.map(({ label }) => label), ...(useRealNeeds ? ['Real needs: about ' + needs.calories + ' kcal a day'] : [])];
+  const labels = [...allowed.map(({ label }) => label), ...(lighter && !earlier ? ['Weights: about 10% lighter next time, then back up'] : []), ...(useRealNeeds ? ['Real needs: about ' + needs.calories + ' kcal a day'] : [])];
   // A second check-in on the same day adds to the first.
   state.log.checkIns = [...state.log.checkIns.filter(entry => entry !== earlier), {
     day: today, feeling, ...(note ? { note } : earlier?.note ? { note: earlier.note } : {}),

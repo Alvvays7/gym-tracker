@@ -5,6 +5,7 @@ import { allergensIn, mealNames } from './allergies.mjs';
 import { breakOn, storedBreaks } from './breaks.mjs';
 import { cardioImprovements, oddDistance, quickest } from './cardio.mjs';
 import { coachingContext, coachProfile, painGroups, liveGoals, hiddenNumbers as hidden, hidesNumbers, recordLimits, soreFrom, storedInjuries } from './coaching.mjs';
+import { signInNote } from './conditions.mjs';
 import { saveSore, soreNote } from './soreness.mjs';
 import { createFood, foodTotals, nutrients, plainFoods, scaleFoods } from './meal-foods.js';
 import { allowedMoves, cardioKind, dayKey, exerciseKey, movementGroups, startOfWeek } from './planner.js';
@@ -34,7 +35,7 @@ import { bodyweightMoves, improvements, lastSets } from './workout-log.js';
 const units = ['kg', 'lb'];
 
 const setFields = {
-  weight: number(0, 2000), setting: text(40), reps: integer(1, 999), seconds: number(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
+  weight: number(0, 2000), setting: text(40), reps: { ...integer(0, 999), description: '0 for a try that failed.' }, seconds: number(1, 86_400), distanceKm: number(0.01, 1000), repsLeft: integer(0, 20),
   climbM: integer(1, 9000), side: choice(['left', 'right']),
 };
 // How the day went. Exact weights and bad-day sessions depend on these.
@@ -119,6 +120,7 @@ export function repSets(workouts, bodyKg) {
 
 export function describeSet(set, unit) {
   const load = set.weight === null ? set.setting ?? 'weight unknown' : set.weight ? set.weight + ' ' + unit : '';
+  if (set.reps === 0 && !set.seconds && !set.distanceKm) return (load || 'bodyweight') + ', failed';
   const work = [set.reps && (load || 'bodyweight') + ' x ' + set.reps, set.seconds && (set.seconds % 60 ? set.seconds + ' s' : set.seconds / 60 + ' min'),
     set.distanceKm && set.distanceKm + ' km', set.climbM && set.climbM + ' m up', set.side].filter(Boolean).join(', ');
   return work + (!set.reps && load ? ' with ' + load : '') + (set.repsLeft === undefined ? '' : ' (' + set.repsLeft + ' left)');
@@ -133,12 +135,12 @@ export function readExercises(exercises, workouts) {
   return exercises.reduce((all, { name, unit, sets, run }) => {
     const key = exerciseKey(name);
     const known = newest.find(exercise => exerciseKey(exercise.name) === key);
-    const bare = sets.find(set => !set.reps && !set.seconds && !set.distanceKm);
+    const bare = sets.find(set => set.reps === undefined && !set.seconds && !set.distanceKm);
     if (bare) throw new Error(name + ' needs reps, seconds, or a distance for every set.');
     const entry = {
       ...(run && cardioKind(name) === 'running' ? { run } : {}), name: known?.name ?? name.trim(), unit: unit ?? known?.unit ?? newest[0]?.unit ?? 'kg',
       // A band has no kilos, so there’s nothing missing to ask for.
-      sets: sets.map(set => (set.reps && !set.weight && /\bbands?(?:ed)?\b/i.test(name) && !isAssisted(name) ? given({ ...set, weight: null, setting: set.setting ?? 'band' }) : given({ ...set, weight: set.weight ?? (!set.reps || bodyweightMoves.test(name) ? 0 : null) }))),
+      sets: sets.map(set => (set.reps && !set.weight && /\bbands?(?:ed)?\b/i.test(name) && !isAssisted(name) ? given({ ...set, weight: null, setting: set.setting ?? 'band' }) : given({ ...set, weight: set.weight ?? (set.reps === undefined || bodyweightMoves.test(name) ? 0 : null) }))),
     };
     return addSets(all, entry);
   }, []);
@@ -266,10 +268,14 @@ function logWorkout(state, args, now) {
   const { limits, notices } = coachingContext(state);
   const checks = [...workoutChecks(entry, earlier, state.details), ...entry.exercises.flatMap(({ name }) => { const odd = !entry.sure && oddDistance(workouts, name, day); return odd ? [name + ' is ' + odd.km + ' km, about ' + odd.times + ' times their longest lately. ' + askFirst + ' is the distance right? A missing point makes 5.5 into 55. Until then the plan doesn’t go by it. If it’s right, correct this workout with just sure.'] : []; })];
   const doubted = line => entry.exercises.some(({ name }) => line.startsWith(name) && checks.some(check => check.startsWith(name) && check.includes(askFirst)));
+  // Fainting tucked away in a note matters more than the weights.
+  const sign = entry.note && !pain && !limits.trainingPaused && dayNumber(dayKey(now)) - dayNumber(day) <= 3 ? signInNote(entry.note) : null;
+  const signed = sign && 'The note says “' + entry.note + '”. Talk about that before the workout. ' + sign + ' If it did happen, save it with report_limit, kind condition, in their words.';
   const avoided = allowedMoves(entry.exercises, limits.blockedGroups).removed.map(({ name }) => name);
   const records = bests.filter(line => !doubted(line));
   return {
     saved: true, workoutId: entry.id, workout: describeWorkout(entry), improved: [...improvements(repSets([entry], state.details.weight), earlier), ...cardioImprovements(state, entry, past)].filter(line => !doubted(line)), ...(records.length ? { records } : {}), ...(finished ? { programFinished: finishedProgram.why } : {}), ...(timed ? { timed } : {}),
+    ...(signed ? { first: signed } : {}),
     check: [...checks, ...(avoided.length ? ['They should be avoiding ' + avoided.join(', ') + '. Ask how it felt.'] : [])], notices,
     ...(sore ? { savedAsSoreness: soreNote(sore) } : pain ? { painPatterns: painPatterns(state, now) } : {}), ...(silent(entry, past, now) ? { ask: 'Nobody knows how hard these were. Ask how many more reps they had in their main lifts, and save it as repsLeft by correcting this workout with its workoutId. With plenty left, the weights go up much faster.' } : {}),
   };

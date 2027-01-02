@@ -1,5 +1,6 @@
 import { coachNow } from './clock.mjs';
 import { bodyOf, fillers, gentleMoves, gentleStart, trainingCare, unfit } from './conditions.mjs';
+import { easedOn } from './hard-weeks.mjs';
 import { ideasFor, areaOf, neglectedAreas } from './balance.mjs';
 import { breakOn, comingBack, easyWeekDue, isOff, raceAfterSick } from './breaks.mjs';
 import { anyCardio, cardioHistory, cardioMinutes, clock, easeReason, isCardio, isMachineCardio, isOffDay, isTired, nextCardio, runsApart, usuallyTired, walkFirst } from './cardio.mjs';
@@ -23,7 +24,7 @@ import { isSore, soreNote, soreOn } from './soreness.mjs';
 import { clearDay, easeForEvent, eventPhase, forLegs, generatedTitles, fitnessClass, gymOnly, isAvoided, isGymDay, legsRest, nextGymDay, sportsOn } from './schedule.mjs';
 import { bodyShare, convert, dayFromNumber, dayNumber, estimatedMax, isAssisted, localDate, weekdayOf } from './progress.js';
 import { splitSession } from './splits.mjs';
-import { fullBody, liftingDays, withCore } from './full-body.mjs';
+import { focusMoves, fullBody, inFocus, liftingDays, withCore } from './full-body.mjs';
 import { hyroxNote, hyroxSession } from './hyrox.mjs';
 import { warmUpFor } from './warm-up.mjs';
 import { choice, flag, integer, list, number, object, problem, text, tool } from './schema.mjs';
@@ -171,6 +172,26 @@ function withoutTypos(state, name, sessions) {
   return { found, doubt };
 }
 
+// An easy day they chose themselves: much lighter than all the days before it, and only once. Twice in a row it's their new weight.
+function ownLightDay(state, name, sessions, index) {
+  const session = sessions[index];
+  const before = sessions.slice(Math.max(0, index - 3), index);
+  if (isAssisted(name) || session.off || session.felt === 'hard' || !(session.weight > 0) || before.length < 2 || before.some(({ weight }) => !(weight > 0))) return false;
+  const body = (state.details.weight ?? 0) * bodyShare(name);
+  const strength = ({ weight, unit, reps }) => (convert(weight, unit, 'kg') + body) * (1 + Math.min(15, Math.max(...reps)) / 30);
+  const usual = before.map(strength).sort((first, second) => first - second)[before.length >> 1];
+  const [from, to] = [before[0].day, session.day];
+  const light = one => strength(one) < usual * 0.88;
+  // The way back after time off, pain, or a planned step down is lighter for a reason.
+  return light(session) && !before.some(light) && before.at(-1).felt !== 'hard' && Math.min(...before.at(-1).reps) >= Math.min(5, ...before[0].reps)
+    && !(sessions[index + 1] && light(sessions[index + 1]))
+    && [...before.slice(1), session].every((one, place) => daysBetween([...before, session][place].day, one.day) < 14)
+    && !state.log.breaks.some(({ kind, from: start, until }) => kind !== 'diet' && until >= from && start <= to)
+    && !(state.log.healed ?? []).some(({ day }) => daysBetween(day, to) <= 60 && day <= to)
+    && !state.log.pain.some(({ day, exercise }) => day >= from && day <= to && exercise && exerciseKey(exercise) === exerciseKey(name))
+    && !(easedOn(state.log.checkIns, to) >= from);
+}
+
 function historyOf(state, name, until, wanted, place, twice = null) {
   const key = exerciseKey(name);
   const { found: there, newPlace } = atThisPlace(state.log.workouts.filter(({ day }) => day <= until).flatMap(workout => workout.exercises
@@ -183,13 +204,17 @@ function historyOf(state, name, until, wanted, place, twice = null) {
   }
   const usual = found.at(-1)?.unit ?? 'kg';
   const unit = wanted ?? usual;
+  const lifts = found.flatMap(session => {
+    const sets = session.sets.filter(set => set.reps && set.weight !== null)
+      .map(set => ({ ...set, weight: session.unit === unit ? set.weight : wanted ? gymWeight(set.weight, session.unit, unit) : tidy(convert(set.weight, session.unit, unit)) }));
+    const found = sets.length ? workingSets(sets, twice) : null;
+    // A set that failed counts when it was at the weight of the others.
+    const failed = found && session.sets.some(set => set.reps === 0 && set.weight !== null && convert(set.weight, session.unit, unit) <= found.weight * 1.01);
+    return found ? [{ ...session, unit, ...found, ...(failed ? { failed } : {}) }] : [];
+  });
   return {
     unit, all: found, switched: unit !== usual, newPlace, doubt,
-    lifts: found.flatMap(session => {
-      const sets = session.sets.filter(set => set.reps && set.weight !== null)
-        .map(set => ({ ...set, weight: session.unit === unit ? set.weight : wanted ? gymWeight(set.weight, session.unit, unit) : tidy(convert(set.weight, session.unit, unit)) }));
-      return sets.length ? [{ ...session, ...workingSets(sets, twice) }] : [];
-    }),
+    lifts: lifts.map((session, index) => (!twice && ownLightDay(state, name, lifts, index) ? { ...session, off: true, light: true } : session)),
   };
 }
 
@@ -253,9 +278,13 @@ function plateau(sessions, easyWeeks) {
 }
 
 // Someone who trains in fives shouldn't be sent back to light weights because the plan says 8 to 12.
-function repRange(sessions, asked, plan, child, wasPlanned = () => false) {
+// Snatches and clean and jerks are done for one to three clean reps. More only makes them sloppy.
+const olympic = name => /\b(?:snatch(?:es)?|jerks?|cleans?)\b/i.test(name) && !/\b(?:dumbbell|db|kettlebell|kb|sandbag|grip|pulls?|dead ?lifts?|shrugs?|balance)\b/i.test(name);
+
+function repRange(sessions, asked, plan, child, wasPlanned = () => false, name = '') {
   if (child) return plan;
   if (asked) return [Math.min(...asked), Math.max(...asked)];
+  if (olympic(name)) { const fewest = Math.min(...sessions.slice(-4).map(({ reps }) => Math.max(...reps))); return [fewest, fewest + (fewest > 3 ? 2 : 1)]; }
   // A first weight from here that only allowed two reps was too heavy. It says nothing about the reps they like, unless they stick with it.
   const lately = sessions.slice(-4);
   if (lately.some(wasPlanned) && !(lately.length >= 4 && lately.at(-1).weight >= lately[0].weight)) return plan;
@@ -320,6 +349,21 @@ function withoutTest(sessions, low) {
 const isBodyweight = (state, name, kit) => bodyweightMoves.test(name) || (needs(name)?.length === 0
   && (kit ? !kit.have.some(item => ['barbell', 'dumbbells', 'kettlebells'].includes(item)) : /bodyweight|no equipment|none/i.test(coachProfile(state).plan?.equipment ?? '')));
 
+// Most people can't do a pull-up at first, and nobody can tell from age and weight alone.
+const fullPullUp = /^(?:(?:wide|neutral|close)[- ]grip |strict |bodyweight )?(?:pull|chin)[- ]?ups?$/i;
+const lowering = /^negative (?:pull|chin)[- ]?ups?$/i;
+const howToLower = 'step up on a chair so the chin is over the bar, lift the feet, and lower for about five seconds.';
+function barTooHard(state, day) {
+  const best = pattern => Math.max(-1, ...state.log.workouts.filter(workout => workout.day < day && daysBetween(workout.day, day) <= 120).flatMap(({ exercises }) => exercises).filter(({ name }) => pattern.test(name)).map(({ sets }) => Math.min(...sets.map(({ reps = 0 }) => reps))));
+  const pulled = best(fullPullUp);
+  if (pulled >= 0) return pulled < 1;
+  if ((state.details.knownLifts ?? []).some(({ exercise }) => /\b(?:pull|chin)[- ]?ups?\b/i.test(exercise) && !isAssisted(exercise))) return false;
+  const lowered = best(lowering);
+  if (lowered >= 0) return lowered < 6;
+  const { age, height, weight, sex } = state.details;
+  return sex === 'female' || coachProfile(state).plan?.experience === 'new' || age >= 50 || weight / (height / 100) ** 2 >= 27;
+}
+
 // Full push-ups on the floor are too hard for most people who start at home.
 const easierPushUps = /^(?:incline|wall) push[- ]?ups?$/i;
 const pushUpStart = 'First time logging this. Hands on a sturdy table or sofa, body in one line. The higher the hands, the easier, so a wall works too. Stop with two or three left. If twelve feel easy, do the next set on the floor and save it as push-ups, and the plan goes on from there.';
@@ -335,7 +379,10 @@ function floorTooHard(state, day) {
 const maxOf = ({ weight, reps = 1, monthsAgo = 0 }) => (reps > 1 ? estimatedMax({ weight, reps }) : weight) * (monthsAgo >= 24 ? 0.7 : monthsAgo >= 12 ? 0.75 : monthsAgo >= 3 ? 0.85 : 1);
 function startingPoint(state, name, today, range) {
   const kit = currentKit(state, today);
-  if (isBodyweight(state, name, kit) || isAssisted(name)) return {};
+  // Bands have a colour and no kilos.
+  if (isBodyweight(state, name, kit) || isAssisted(name) || isBand(name)) return {};
+  // With only a barbell at home, there's nothing to hold in each hand.
+  if (kit && needs(name)?.length === 0 && !barbell(name) && !kit.have.some(item => ['dumbbells', 'kettlebells', 'machines'].includes(item))) return { noWeight: true };
   const recent = state.log.workouts.slice(-30);
   const unit = kit?.unit ?? recent.flatMap(({ exercises }) => exercises).at(-1)?.unit ?? state.log.weights.at(-1)?.unit ?? 'kg';
   const logged = new Map(recent.flatMap(({ exercises }) => exercises).flatMap(exercise => {
@@ -461,6 +508,9 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
   if (usuallyTired(state, today)) [sleepHours, energy] = [undefined, undefined];
   const aimed = asked ? null : goalRange(state, name, today);
   if (aimed) range = aimed;
+  if (!asked && olympic(name)) range = [2, 3];
+  // Lowering from the bar is hard. Six slow ones are ready for a real pull-up.
+  if (!asked && lowering.test(name) && range[0] > 3) range = [3, 6];
   const { twice, sessions } = programDay(state, name, asked, title);
   const { unit, all, lifts: every, switched, newPlace, doubt } = historyOf(state, name, today, kit?.unit, kit?.place, twice);
   // The heavy day goes by the last heavy day, and the light day by the last light one.
@@ -478,6 +528,12 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
   if (hold !== null && !latest) {
     const careful = state.details.age >= 65 || coachProfile(state).plan?.experience === 'new';
     return { exercise: name, seconds: hold || (careful ? 20 : 30), change: 'first', why: 'First time logging this. ' + (isHold(name) ? 'Hold it for about that long, keep breathing, and stop when the position goes, even if that’s sooner.' : 'Work for about that long.') + ' Save the seconds of each set.' };
+  }
+  if (!lifts.length && latest?.sets.length && latest.sets.every(set => set.reps === 0)) {
+    if (fullPullUp.test(name)) return { exercise: name, reps: '1–3', weight: 0, aim: 1, change: 'down', lastTime, why: 'A full one doesn’t go yet, like for most people at first. Until it does, do ' + (kit?.have.includes('machines') ? 'assisted pull-ups on the machine.' : 'negative pull-ups: ' + howToLower + ' Three to six slow ones per set, and then try a full one again.') };
+    const tried = Math.max(...latest.sets.map(set => set.weight ?? 0));
+    const [low, high] = asked ? [Math.min(...asked), Math.max(...asked)] : range;
+    return { exercise: name, reps: showReps(low, high), ...(tried ? { weight: lighter(name, tried, latest.unit, 0.65, kit), unit: latest.unit, ...perHand } : { weight: 0 }), aim: low, change: 'down', lastTime, why: (tried ? tried + ' ' + latest.unit + ' didn’t move' : 'It didn’t work yet') + ' last time, and that’s a normal way to find out. ' + (tried ? 'Start clearly lighter, and go up when it feels easy.' : 'Take an easier version first, or go only part of the way down.') };
   }
   if (!lifts.length) {
     const [low, high] = asked ? [Math.min(...asked), Math.max(...asked)] : range;
@@ -497,9 +553,14 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
         : timed ? best >= 90 ? 'Last time the longest was ' + best + ' seconds, which is long enough. A harder version or some extra weight does more now than more time.' : 'Last time the longest was ' + best + ' seconds. Aim for about 5 more.' : 'Match last time, or go slightly further if it feels good.' };
     }
     const { noWeight, ...start } = startingPoint(state, name, today, [low, high]);
+    if (fullPullUp.test(name)) return {
+      exercise: name, reps: asked ? reps : '1–' + high, weight: null, change: 'first',
+      why: 'Never logged. Ask first if they can do one from hanging still. If yes: a few good ones per set, one or two left, even if that’s only two. If not, do ' + (kit?.have.includes('machines') ? 'assisted pull-ups on the machine' : 'negative pull-ups: ' + howToLower) + ' Log it under the name of what they did, and the plan goes on from there.',
+    };
+    if (lowering.test(name)) return { exercise: name, reps, weight: null, change: 'first', why: 'First time logging this. ' + howToLower[0].toUpperCase() + howToLower.slice(1) + ' Three good ones are enough. When six slow ones work in every set, a full pull-up is close.' };
     return {
       exercise: name, reps, weight: null, change: 'first', ...perHand, ...start,
-      why: easierPushUps.test(name) ? pushUpStart : noWeight ? 'First time logging this. Do it without weight, because the lightest one they have is a lot to start with. Stop with two or three reps left and save how many they did.' : isBodyweight(state, name, kit) ? 'First time logging this. Stop each set with two or three reps left and save how many they did.'
+      why: easierPushUps.test(name) ? pushUpStart : isBand(name) ? 'First time logging this. Start with a light band, or stand closer, and stop with three reps left. If it’s far too easy, take the next band. Save the band, such as “red band”, and the reps.' : noWeight ? 'First time logging this. Do it without weight, because nothing they have is light enough to start with. Stop with two or three reps left and save how many they did.' : isBodyweight(state, name, kit) ? 'First time logging this. Stop each set with two or three reps left and save how many they did.'
         : 'Never logged, so there’s no honest number to give. Start light, stop with three reps left, and save what they used.',
     };
   }
@@ -512,7 +573,7 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
   // With only tired days to go by, the best of them says the most. Going by the last one would make it lighter every time.
   const base = normal.at(-1) ?? lifts.filter(({ day }) => daysBetween(day, today) <= 60).reduce((best, entry) => (best && best.weight > entry.weight ? best : entry), null) ?? last;
   const { weight, reps, left } = base;
-  const [low, high] = repRange(normal.length ? normal : lifts, asked, range, !asked && isChild(state.details), last.weight ? suggestedFirst(state, name, lifts[0], unit) : undefined);
+  const [low, high] = repRange(normal.length ? normal : lifts, asked, range, !asked && isChild(state.details), last.weight ? suggestedFirst(state, name, lifts[0], unit) : undefined, name);
   // A stack in steps of 7 kg has 35 and 42, and nothing between.
   const stack = stackFor(state, name, weight, unit, kit, lifts);
   const sizes = stack ?? sizesFor(kit, name, unit);
@@ -520,7 +581,10 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
   // Rounds down to a weight that exists there.
   const loadable = (from, share = 1) => (stack ? Math.min(from, atMost(stack.list, from * share)) : lighter(name, from, unit, share, kit));
   const best = Math.max(...reps);
-  const worst = Math.min(...reps);
+  // One long set and then a few short ones after some breaths: rest-pause, or myo-reps. There the long set says how it's going.
+  const shorts = reps.slice(1);
+  const burst = reps[0] >= low && shorts.length >= 3 && shorts.every(count => count <= 6 && count <= reps[0] / 2) && Math.max(...shorts) - Math.min(...shorts) <= 2;
+  const worst = burst ? reps[0] : Math.min(...reps);
   // Their own body counts in a weighted pull-up, so 10 kg more isn't twice as hard as 5.
   const carried = weight ? convert((state.details.weight ?? 0) * bodyShare(name), 'kg', unit) : 0;
   const less = (from, share) => (carried ? tidy(Math.min(weight, Math.max(step, Math.floor(((from + carried) * share - carried) / step + 1e-9) * step))) : loadable(from, share));
@@ -588,6 +652,9 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
   // The first session back was already lighter. Going down again from there would lose ground for nothing.
   if (ease === 'back' && former && base.day >= former.since) return result('same', weight, low, 'The second easier session after being sick. Before that they did ' + former.weight + ' ' + unit + '. The same weight as last time, and stop each set with three reps left. If it goes well, the weight comes back quickly from here.', { eased: true });
   if (reason) return drop(ease === 'taper' && meetFor(state, name, today)?.left <= 5 ? 0.75 : 0.9, low, reason + ', so a little lighter than ' + (weight ? weight + ' ' + unit : 'usual') + '. Stop each set with three reps left.', { eased: true });
+  // Two check-ins in a row said it was too hard, so everything comes down once.
+  const tooHard = easedOn(state.log.checkIns, today);
+  if (tooHard && base.day <= tooHard && !normal.some(({ day }) => day > tooHard)) return drop(0.9, low, 'Training felt too hard at two check-ins in a row, so start about 10% lighter than ' + (weight ? weight + ' ' + unit : 'usual') + ' and build back up. Stop each set with two reps left.', { eased: true });
   if (pattern) return result('same', weight, Math.min(worst, high), recap + '. ' + pattern.summary + ' Suggest a swap, or keep it easy and pain-free. It doesn’t go up for now.', { painPattern: pattern.area });
   if (careful(state)) return result('same', weight, Math.min(worst, high), recap + '. Weights don’t go up while a health condition is saved. Stop each set with three reps left, and follow the care team’s advice.');
   // Asked for clearly more reps than they do now, so work back from their best set.
@@ -596,9 +663,20 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
     const estimate = less(weight, (1 + best / 30) / (1 + (low + 2) / 30));
     return result('down', estimate, low, recap + (asked ? '. Lighter, to fit ' + low + ' to ' + high + ' reps.' : '. That was too heavy for now, so take a real step back and build up again to ' + low + ' to ' + high + ' reps.'));
   }
+  const nothing = all.at(-1);
+  if (nothing.day > last.day && nothing.sets.length && nothing.sets.every(set => set.reps === 0)) {
+    const tried = convert(Math.max(...nothing.sets.map(set => set.weight ?? 0)), nothing.unit, unit);
+    // Something heavier that didn't go says nothing bad about the usual weight.
+    if (tried <= weight * 1.02) return drop(0.9, low, (weight ? tidy(tried) + ' ' + unit : 'It') + ' didn’t move last time. That can be one bad day, so take about 10% off, get clean reps, and build back up. If it happens again, ask about sleep, food, and pain.', { failed: true });
+  }
+  if (base.failed && !burst) {
+    const before = normal.at(-2);
+    if (before?.failed && before.weight === weight) return drop(0.9, low, recap + ', and a set failed, twice in a row. Take about 10% off and build back up.', { failed: true });
+    return result('same', weight, Math.max(1, Math.min(worst, high)), recap + ', and one set failed. Same weight again, with a longer rest before the last sets. It goes up when every set is done.', { failed: true });
+  }
   // Moving from eights to heavy fives is a jump in weight, not one small plate.
   const spare = high <= 2 ? 1 : 3;
-  if (weight && !assisted && !stuck && !topped && worst > high + (aimed ? 1 : 2) && base.felt !== 'hard' && left !== 0) {
+  if (weight && !assisted && !stuck && !topped && !burst && worst > high + (aimed ? 1 : 2) && base.felt !== 'hard' && left !== 0) {
     // Twelve reps say less about a heavy single than eight do, so the first step is ten percent at most.
     const next = carried ? tidy(Math.floor(((weight + carried) * (1 + worst / 30) / (1 + (low + spare) / 30) - carried) / step + 1e-9) * step)
       : loadable(weight * 1.1, Math.min(1, estimatedMax({ weight, reps: worst }) / (1 + (low + spare) / 30) / (weight * 1.1)));
@@ -623,7 +701,7 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
     const harder = enough && harderThan(name);
     const many = worst >= 20 ? recap + '. That’s mostly endurance now. ' : recap + ', so this one is too easy to build strength. ';
     if (harder) return result('harder', 0, 20, many + 'Offer ' + harder + ' instead, stopping with two reps left, even if that’s only five.', { harder });
-    if (enough) return result('harder', 0, 20, many + (kit?.have.includes('weight vest') ? 'Put on the weight vest, start light, and save its weight.' : 'Lower for three seconds each rep, pause at the bottom, or add a little weight, such as a backpack. Save the weight.'));
+    if (enough) return result('harder', 0, 20, many + (/\bneck\b/i.test(name) ? 'Go slower, three seconds each way, or hold a small plate on a folded towel, 1 to 2.5 kg, and save its weight. Never jerk it, and stop for any pain or tingling.' : kit?.have.includes('weight vest') ? 'Put on the weight vest, start light, and save its weight.' : 'Lower for three seconds each rep, pause at the bottom, or add a little weight, such as a backpack. Save the weight.'));
   }
   const harderNow = (why, extra) => {
     const harder = harderLoaded(name);
@@ -679,7 +757,7 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
     if (step / (weight + carried) > 0.1 && Math.max(worst + (left ?? 0), faded ? best - 2 : 0) < ready && !manages) {
       return result('same', weight, sizes?.theirs ? Math.min(ready, worst + 2) : ready, recap + '. The next weight up' + (sizes?.theirs && sizes.list.at(-1) > weight ? ' they have is ' + tidy(weight + step) + ' ' + unit + ', which' : '') + ' is a big jump, so get ' + ready + ' reps in every set first.', sizes?.theirs ? { reps: showReps(low, ready) } : {});
     }
-    return result('up', tidy(weight + step), after(weight + step), recap + '. ' + (worst >= high ? 'Every set reached ' + (sizes?.theirs ? worst : high) : faded ? 'The first set went past ' + high + ', and the later ones only fell off because they were tired' : easy ? 'There was plenty left' : 'The first set reached ' + high + ' twice in a row, and the others were close') + ', so add ' + step + ' ' + unit + '.');
+    return result('up', tidy(weight + step), after(weight + step), recap + '. ' + (burst && worst >= high ? 'The long first set went past ' + high + ', and with short breaks that’s the one that counts' : worst >= high ? 'Every set reached ' + (sizes?.theirs ? worst : high) : faded ? 'The first set went past ' + high + ', and the later ones only fell off because they were tired' : easy ? 'There was plenty left' : 'The first set reached ' + high + ' twice in a row, and the others were close') + ', so add ' + step + ' ' + unit + '.');
   }
   if (best < low) {
     const earlier = normal.at(-2);
@@ -688,7 +766,7 @@ function liftLoad(state, name, { reps: asked, range = [8, 12], now = coachNow(),
     }
     return result('same', weight, low, recap + '. Stay here until every set reaches ' + low + '.');
   }
-  return result('same', weight, Math.min(worst + quickly, high), recap + '. Keep the weight and add ' + (quickly > 1 && worst + 2 <= high ? 'one or two reps' : 'a rep') + '. It goes up when every set reaches ' + high + '.');
+  return result('same', weight, Math.min(worst + quickly, high), recap + '. Keep the weight and add ' + (quickly > 1 && worst + 2 <= high ? 'one or two reps' : 'a rep') + (burst ? ' in the long first set. It goes up when that one reaches ' : '. It goes up when every set reaches ') + high + '.');
 }
 
 // Dumbbells that stop too early for the weight they need mean more reps instead.
@@ -1100,7 +1178,7 @@ function fullSession(state, day, anyway, again = false, minutes = state.details.
     const lifts = (middleDay && !eventPhase(state, day) ? withCore(both, { equipment: profile.plan?.equipment, turn, perWeek: 1, allowed: canDo, gentle: state.limits.length > 0 || state.details.age >= 65 }) : both).map(({ reps, ...move }) => planned(move));
     if (!minutes) return { title: split.title, split: split.split, generated: true, exercises: lifts };
     const more = split.pool.filter(({ name }, index, all) => all.findIndex(other => other.name === name) === index).map(({ light, ...move }) => planned({ ...move, sets: Math.min(3, profile.plan?.sets ?? 3), range: [8, 12] }));
-    return { title: split.title, split: split.split, generated: true, room: minutes, exercises: toLength(lifts, minutes, profile.plan ?? {}, more) };
+    return { title: split.title, split: split.split, generated: true, room: minutes, exercises: toLength(lifts, minutes, { ...profile.plan, focus: focusTurn(state, day) }, more) };
   }
   const { exercises, pool } = fullBody(profile.plan, before, gymDaysAWeek, suits, name => withGear(currentKit(state, day), name));
   const title = blocked.length ? 'Modified session' : 'Full-body session';
@@ -1110,7 +1188,7 @@ function fullSession(state, day, anyway, again = false, minutes = state.details.
   if (!minutes) return { title, generated: true, exercises: moves };
   const kit = currentKit(state, day);
   const more = pool.filter(({ name }) => !kit || (needs(name) ?? []).every(item => kit.have.includes(item))).map(planned);
-  return { title, generated: true, room: minutes, exercises: toLength(moves, minutes, profile.plan ?? {}, more) };
+  return { title, generated: true, room: minutes, exercises: toLength(moves, minutes, { ...profile.plan, focus: focusTurn(state, day) }, more) };
 }
 
 // Fits a session to the saved limits, the pain history, and the equipment they have.
@@ -1147,7 +1225,7 @@ function ownChoices(state, moves, day, fits) {
     // A row stands in for a row, and a pull-up for a pulldown. Goal lifts have their own days.
     const pulls = name => (/\brow/i.test(name) ? 'row' : 'down');
     const alike = name => isMain(name) === isMain(move.name) && (areaOf(move.name).length ? areaOf(name)[0] === areaOf(move.name)[0] && (areaOf(name)[0] !== 'back' || pulls(name) === pulls(move.name)) : typeof sortOf(name) === 'number' && sortOf(name) === sortOf(move.name));
-    const found = [...done.values()].filter(({ name, days, last }) => days.size >= 2 && daysBetween(last, day) <= 21 && !isGoalLift(state, name) && !ours.has(exerciseKey(name)) && !used.has(name) && alike(name) && fits(name)).sort((first, second) => second.days.size - first.days.size)[0];
+    const found = [...done.values()].filter(({ name, days, last }) => days.size >= 2 && daysBetween(last, day) <= 21 && !isGoalLift(state, name) && !ours.has(exerciseKey(name)) && !lowering.test(name) && !used.has(name) && alike(name) && fits(name)).sort((first, second) => second.days.size - first.days.size)[0];
     if (!found) return [];
     used.add(found.name);
     return [{ from: move.name, to: found.name }];
@@ -1185,6 +1263,8 @@ function fitSession(state, full, day, patterns, swap = true) {
       return name ? { ...move, name } : move;
     });
   }
+  // Lowering from the bar comes before pulling up to it.
+  if (full.generated && swap && barTooHard(state, day)) fitted.moves = fitted.moves.map(move => (fullPullUp.test(move.name) && !isGoalLift(state, move.name) && possible('Negative pull-ups') && take('Negative pull-ups') ? { ...move, name: 'Negative pull-ups' } : move));
   // They do squats every time leg presses come up, so squats it is.
   const chosen = full.generated && swap && !full.hyrox ? ownChoices(state, fitted.moves, day, name => possible(name) && !taken.has(exerciseKey(name)) && (!kit || (needs(name) ?? []).every(item => kit.have.includes(item)))) : [];
   if (chosen.length) fitted.moves = fitted.moves.map(move => { const found = chosen.find(({ from }) => from === move.name); return found && take(found.to) ? { ...move, name: found.to } : move; });
@@ -1249,7 +1329,7 @@ function fitSession(state, full, day, patterns, swap = true) {
   // Saved under its title, a session changed to fit them doesn't look like a routine they chose themselves.
   const adapted = full.generated && fitted.moves.some(({ name, area }) => area !== 'Core' && !plannedMoves.some(planned => exerciseKey(planned) === exerciseKey(name)));
   // Swapped exercises can take longer than the ones they replace.
-  const final = full.room ? fitTime(moves, full.room, coachProfile(state).plan?.rest ?? 90) : moves;
+  const final = full.room ? fitTime(moves, full.room, coachProfile(state).plan?.rest ?? 90, focusTurn(state, day)) : moves;
   const theirs = chosen.filter(({ to }) => final.some(({ name }) => name === to));
   return {
     kit, adapted, moves: final.map(move => ({ ...move, main: isMain(move.name) })), possible,
@@ -1295,14 +1375,22 @@ function leftForLast(state, full, moves, day) {
   const missed = moves.filter((move, index) => index && !move.each && done.slice(-2).every(names => !names.has(keys[index])));
   return missed.length < moves.length - 1 ? missed.slice(0, 2) : [];
 }
-function fitTime(moves, minutes, rest) {
+function fitTime(moves, minutes, rest, focus = []) {
   const kept = moves.map(move => ({ ...move }));
+  // What they care about most stays in, next to one big lift.
+  const about = area => kept.filter(move => move.area && !move.cardio && inFocus([area], move.area));
+  const wanted = focus.map(area => about(area).find(({ main }) => main) ?? about(area)[0]).filter(Boolean);
+  const first = kept.find(move => move.main && !(move.area && focus.some(area => inFocus([area], move.area)))) ?? kept.find(({ main }) => main);
   while (lengthOf(kept, rest) > minutes) {
     const long = kept.findLastIndex(({ sets }) => sets > 2);
     if (long !== -1) kept[long].sets -= 1;
     else if (kept.length > 1) {
-      const small = kept.findLastIndex(({ main }) => !main);
-      kept.splice(small === -1 ? kept.length - 1 : small, 1);
+      const free = move => !wanted.includes(move) && move !== first;
+      const small = kept.findLastIndex(move => !move.main && free(move));
+      const other = kept.findLastIndex(free);
+      // The focus areas take turns at the front, so the last one waits for its turn.
+      const least = () => (wanted.length > 1 ? kept.indexOf(wanted.pop()) : kept.length - 1);
+      kept.splice(small !== -1 ? small : other !== -1 ? other : least(), 1);
     } else {
       kept[0].sets = 1;
       break;
@@ -1314,7 +1402,7 @@ function fitTime(moves, minutes, rest) {
 // Fills the time they usually have: more exercises first, then more sets, within what someone can recover from.
 function toLength(moves, minutes, plan, pool) {
   const rest = plan.rest ?? 90;
-  if (lengthOf(moves, rest) > minutes) return fitTime(moves, minutes, rest);
+  if (lengthOf(moves, rest) > minutes) return fitTime(moves, minutes, rest, plan.focus);
   const most = plan.experience === 'new' ? { moves: 7, sets: 3, all: 21 } : { moves: 9, sets: 5, all: 32 };
   let kept = moves;
   while (total(kept.map(({ sets }) => sets)) < most.all) {
@@ -1329,6 +1417,13 @@ function toLength(moves, minutes, plan, pool) {
   return kept;
 }
 
+// With several areas to care about, each one gets to go first in turn.
+function focusTurn(state, day) {
+  const focus = (coachProfile(state).plan?.focus ?? []).filter(area => area !== 'neck' || !unfit(state, 'Neck curl'));
+  const turn = focus.length && liftingDays(gymOnly(state).log.workouts.filter(workout => workout.day < day)) % focus.length;
+  return [...focus.slice(turn), ...focus.slice(0, turn)];
+}
+
 // With a quarter of an hour, three quick exercises in a row do more than one with long rests.
 const quick = {
   legs: ['Goblet squat', 'Dumbbell split squat', 'Kettlebell goblet squat', 'Bodyweight squat', 'Reverse lunge', 'Leg press', 'Glute bridge'],
@@ -1338,12 +1433,18 @@ const quick = {
 };
 function circuitFor(state, minutes, possible, kit, today, tired) {
   const last = name => state.log.workouts.findLast(({ day, exercises }) => day < today && exercises.some(exercise => exerciseKey(exercise.name) === exerciseKey(name)))?.day ?? '';
+  const plan = coachProfile(state).plan;
   const usable = name => possible(name) && suitsGoal(state, name) && (!kit || (needs(name) ?? []).every(item => kit.have.includes(item)));
   // The one they did longest ago comes next. Without anything to pull, core work takes its place.
   const groups = Object.values(quick).map(names => names.filter(usable).slice(0, 3).reduce((best, name) => (best === null || last(name) < last(best) ? name : best), null)).filter(Boolean);
   const picks = groups.slice(0, 3);
   while (minutes < 6 && picks.length > 2) picks.splice(picks.reduce((latest, name, index) => (last(name) > last(picks[latest]) ? index : latest), 0), 1);
   if (picks.length < 2) return null;
+  // Chest, back, and legs are in there already. Anything else they care about joins in, or takes the last place when it's very short.
+  const turns = liftingDays(state.log.workouts.filter(({ day }) => day < today));
+  const extra = focusTurn(state, today).filter(area => !['chest', 'back', 'legs', 'neck'].includes(area)).map(area => focusMoves([area], plan?.equipment, turns, picks).map(({ name }) => name).find(name => usable(name) && !/\b(?:barbell|hip thrust)\b/i.test(name)) ?? focusMoves([area], 'bodyweight', turns, picks).map(({ name }) => name).find(usable)).find(Boolean);
+  if (extra && minutes >= 13) picks.push(extra);
+  else if (extra) picks.splice(picks.length > 2 ? 1 + turns % 2 : 1, 1, extra);
   const rounds = Math.max(1, Math.min(4, Math.floor((minutes - 1.5) / (picks.length * 1.1))) - (tired ? 1 : 0));
   return { rounds, minutes: Math.round(1.5 + rounds * picks.length * 1.1), moves: picks.map((name, index) => ({ ...planned({ name, sets: rounds }), main: false, slot: index })) };
 }
@@ -1630,7 +1731,7 @@ function sessionToday(state, args, now) {
   const cardioTime = Math.round(total(work.map(minutesOf)));
   const circuit = brief <= 15 && full.generated && !going && !cardio.length ? circuitFor(state, brief, possible, kit, today, tired) : null;
   if (circuit) moves = circuit.moves;
-  else if (args.minutes && moves.length) moves = fitTime(moves, Math.max(5, args.minutes - cardioTime - standingTime), pause);
+  else if (args.minutes && moves.length) moves = fitTime(moves, Math.max(5, args.minutes - cardioTime - standingTime), pause, full.generated ? focusTurn(state, today) : []);
   if (notes.theirChoice && !notes.theirChoice.every(({ exercise }) => moves.some(({ name }) => name === exercise))) delete notes.theirChoice;
   const cut = circuit ? [] : allowed.filter(move => !cardio.includes(move) && !moves.some(({ slot }) => slot === move.slot)).map(({ name }) => name);
   const shortened = Boolean(circuit && args.minutes) || share < 1 || cut.length > 0 || (!circuit && !restart && total(moves.map(({ sets }) => sets)) < total(lifts.map(({ sets }) => sets)));

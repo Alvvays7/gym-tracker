@@ -241,7 +241,8 @@ export function suggestChanges(profile, review, feeling = 'right') {
     add('workoutDays', best || Math.min(2, Math.max(1, profile.workoutDays - 1)), 'Two weeks came in under the plan. A number you can hit beats one you can’t.');
   } else if (feeling === 'hard') {
     if (plan.sets > 2) add('sets', plan.sets - 1, 'Training felt too hard, so give yourself more room to recover.');
-    else add('rest', plan.rest + 30, 'Training felt too hard, so take longer between sets.');
+    // Beyond three minutes, longer breaks only make the session longer.
+    else if (plan.rest < 180) add('rest', Math.min(180, plan.rest + 30), 'Training felt too hard, so take longer between sets.');
   } else if (feeling === 'easy' && thisWeek >= profile.workoutDays && !changedLately) {
     add('sets', plan.sets + 1, 'You did every session and it felt easy, so there’s room for more.');
   } else if (feeling === 'right' && lifts.length >= 2 && !up && plan.calories >= 0 && thisWeek >= profile.workoutDays - 1 && !changedLately) {

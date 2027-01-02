@@ -191,9 +191,10 @@ const shortNames = [
   [/^ohp$|^(?:(?:standing|strict|barbell) )*(?:military|strict|overhead) press$/, 'overhead press'], [/\brdls?\b/, 'romanian deadlift'], [/\bsldls?\b/, 'stiff leg deadlift'], [/^cgbp$/, 'close grip bench press'], [/^bss$/, 'bulgarian split squat'],
   [/^((?:(?:flat|incline|decline|barbell|dumbbell|smith|smith machine|machine|paused|close grip|wide grip) )*)bench$/, '$1bench press'], [/^(incline|decline) dumbbell bench(?: press)?$|^dumbbell (incline|decline) bench(?: press)?$/, '$1$2 dumbbell press'],
   [/^(?:barbell )?(?:(?:high|low) bar )?(?:back )?squats?$/, 'squat'], [/^(?:conventional|regular) (?:barbell )?deadlifts?$/, 'deadlift'], [/^(?:lat )?pull ?downs?$|^lat pulls?$/, 'lat pulldown'], [/\blat(?=(?:eral)? raises?\b|s? raises?\b)\w*/, 'lateral'], [/\bleg ext\b/, 'leg extension'], [/^bi curls?$/, 'biceps curl'],
+  [/^bulgarians?$/, 'bulgarian split squat'], [/\bsmith (?!machine\b)/, 'smith machine '],
 ];
 export function fullName(name) {
-  const plain = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell').replace(/\bdead[\s-]+lift/g, 'deadlift').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
+  const plain = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell').replace(/\bkb\b/g, 'kettlebell').replace(/\bdead[\s-]+lift/g, 'deadlift').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
   const full = shortNames.reduce((said, [pattern, long]) => said.replace(pattern, long), plain);
   return full === plain ? null : full;
 }
@@ -208,6 +209,9 @@ const sameThing = [
   [/^(?:hip )?abduct(?:or|ors|ion|ions)(?: machine)?$|^machine hip abductions?$/, 'hip abduction machine'], [/^(?:hip )?adduct(?:or|ors|ion|ions)(?: machine)?$|^machine hip adductions?$/, 'hip adduction machine'], [/^((?:seated |lying )?leg (?:press|curls?|extensions?)|hack squat|lat pulldown) machine$|^machine ((?:seated |lying )?leg (?:press|curls?|extensions?)|hack squat|lat pulldown)$/, '$1$2'],
   [/^dumbbell (?:chest |flat )?fl(?:y|ye|yes|ies)$|^chest fl(?:y|ye|yes|ies) dumbbells?$/, 'dumbbell fly'], [/^(?:cable )?(?:chest )?cross ?overs?(?: cable)?$|^(?:cable chest|cable) fl(?:y|ye|yes|ies)$/, 'cable fly'], [/^(?:seated )?chest press(?: machine)?$|^seated machine chest press$/, 'machine chest press'],
   [/^dumbbell biceps? curls?$|^biceps? curls? dumbbells?$/, 'dumbbell curl'], [/^barbell biceps? curls?$/, 'barbell curl'], [/^ez(?: bar)? (?:biceps? )?curls?$/, 'ez bar curl'],
+  [/^(?:cable |rope )face pulls?$/, 'face pull'], [/^(?:(?:one|single) arm )?dumbbell rows?$/, 'one arm dumbbell row'], [/^dumbbell hammer curls?$/, 'hammer curl'], [/^ez bar preacher curls?$/, 'preacher curl'],
+  [/^(?:flat )?dumbbell (?:chest |flat )press(?:es)?$|^flat dumbbell press(?:es)?$/, 'dumbbell bench press'], [/^(?:glute drive|hip thrust machine|machine hip thrusts?)(?: machine)?$/, 'hip thrust machine'], [/^cable side raises?$/, 'cable lateral raise'],
+  [/^planks? holds?$/, 'plank'], [/^ab wheel roll ?outs?$|^ab roll ?outs?$/, 'ab wheel'], [/^(?:bodyweight|triceps?|parallel bar|chest) dips?$/, 'dip'], [/^(?:ab )?crunch(?:es)? machine$|^machine (?:ab )?crunch(?:es)?$/, 'machine crunch'], [/^nordic (?:hamstring )?curls?$/, 'nordic curl'],
 ];
 const everydayName = (name) => {
   const plain = name.toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell').replace(/\bkb\b/g, 'kettlebell').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
@@ -215,7 +219,7 @@ const everydayName = (name) => {
   return pattern ? plain.replace(pattern, same) : name;
 };
 const splitName = (name) => everydayName(fullName(name) ?? name).toLowerCase().replace(/\bdb\b/g, 'dumbbell').replace(/\bbb\b/g, 'barbell')
-  .replace(/\b(push|pull|chin|sit|step|muscle)[\s-]*(ups?|downs?|overs?)\b/g, '$1 $2').replace(/\bdead[\s-]+lift/g, 'deadlift')
+  .replace(/\bkb\b/g, 'kettlebell').replace(/\bsingle[\s-]+(arm|leg)/g, 'one $1').replace(/\bpress[\s-]*(ups?)\b/g, 'push $1').replace(/\b(push|pull|chin|sit|step|muscle)[\s-]*(ups?|downs?|overs?)\b/g, '$1 $2').replace(/\bdead[\s-]+lift/g, 'deadlift')
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const singular = (word) => (/(?:ss|sh|ch|x)es$/.test(word) ? word.slice(0, -2) : /[^s]s$/.test(word) && word.length > 2 ? word.slice(0, -1) : word);
 export const nameWords = (name) => splitName(name).map(singular);

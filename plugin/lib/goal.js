@@ -208,12 +208,21 @@ const hasSignal = (found) => Object.values(found).some(Boolean);
 export const saysWhat = (text) => hasSignal(readSignals(text));
 
 // Food changes are not something an app should suggest in these cases.
-export const aboutOthers = /\b(?:my|a|his|her|their)\s+(?:mom|mum|mother|dad|father|parents?|wife|husband|partner|girlfriend|boyfriend|sister|brother|son|daughter|kids?|child|friend|uncle|aunt|cousin|grand\w+|dog|cat)\b/;
+export const aboutOthers = /\b(?:my|a|his|her|their)\s+(?:mom|mum|mother|dad|father|parents?|wife|husband|partner|girlfriend|boyfriend|sister|brother|son|daughter|kids?|child|friend|uncle|aunt|cousin|grand\w+|dog|cat)\b|\b(?:mom|mum|mother|dad|father|grand(?:ma|pa|mother|father|dad|mum)|sister|brother|uncle|aunt) (?:died|had|has|got|was|is|passed)\b|\b(?:runs?|common|history) (?:of [\w ]+ )?in (?:my|our|the) family\b|\bfamily history\b/;
+// Where one thought ends. “My dad had a stroke and I have chest pain” is about two people.
+export const clauses = /[.!?;\n]|,\s|\bbut\b|\band (?=(?:i|i'm|i've)\b|(?:had|have|get|getting) chest\b)/;
+// Being pregnant now. Wanting a baby, or the weight left from a pregnancy, is something else.
+export const pregnantNow = new RegExp([
+  '(?<!\\b(?:trying|try|hoping|hope|plan|planning|want|wanting|like|ready) to (?:get|be|become|fall) )',
+  '(?<!\\b(?:before|prior to|so (?:that )?i can|so i could|until i|if i|once i|when i|(?:when|while) i was|i can|i could) (?:get |getting |be |being |become |becoming |fall |falling )?)',
+  '(?<!\\b(?:after|since|before|post|between)[ -](?:(?:my|the|a|first|second|third|last|two|three|four|both|having|being) ){0,2})',
+  '\\bpregnan(?:t|cy)\\b(?! (?:weight|belly|pounds|kilos|kgs?|fat|body|pouch)\\b(?! gain))',
+].join(''));
 export const denied = /\b(?:no|not|never|without|don't have|do not have|haven't|isn't)\b[^.,;]{0,20}$/;
 
 export function needsCare(text) {
   // Every message is checked, so skip what is about someone else or being ruled out.
-  for (const part of text.toLowerCase().replace(/’/g, "'").split(/[.!?;\n]|,\s|\bbut\b/)) {
+  for (const part of text.toLowerCase().replace(/’/g, "'").split(clauses)) {
     if (aboutOthers.test(part)) continue;
     const says = (pattern) => {
       const found = part.match(pattern);
@@ -223,8 +232,8 @@ export function needsCare(text) {
       ?? part.match(/\b(1\d)[\s-]*(?:years?[\s-]old|yo\b|y\/o)/)?.[1]);
     if (age && age < 18) return 'young';
     if (says(/\b(?:anorexi\w*|bulimi\w*|eating disorders?|bing(?:e|ed|ing)(?! ?-?watch\w*)|purg(?:e|ed|ing)|(?:make|making|made) myself (?:throw up|sick|vomit|puke)|(?:starve|starving|starved) myself)\b/)) return 'eating';
-    // Trying for a baby isn't being pregnant.
-    if (says(/\b(?:(?<!\b(?:trying|try|hoping|hope|plan|planning|want|wanting|like|ready) to (?:get|be|become|fall) )pregnan\w*|postpartum|breast ?feeding|diabet\w*|(?:take|taking|use|using|need|inject\w*|on) (?:my )?insulin|insulin pump|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
+    if (says(pregnantNow)) return 'medical';
+    if (says(/\b(?:postpartum|breast ?feeding|diabet\w*|(?:take|taking|use|using|need|inject\w*|on) (?:my )?insulin|insulin pump|kidney|renal|heart (?:disease|condition|problem\w*))\b/)) return 'medical';
   }
   return null;
 }
